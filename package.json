@@ -1,0 +1,23 @@
+{
+  "name": "design-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm -r --parallel --filter @design-agent/web --filter @design-agent/server run dev",
+    "build": "pnpm -r --filter './packages/*' run build",
+    "dev:web": "pnpm --filter @design-agent/web dev",
+    "dev:server": "pnpm --filter @design-agent/server dev",
+    "typecheck": "pnpm -r --filter './packages/*' run typecheck",
+    "test": "pnpm --filter @design-agent/agent-core test",
+    "sync-skill": "bash scripts/sync-skill.sh"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vitest": "^3.0.0"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@9.15.0"
+}

@@ -1,0 +1,121 @@
+/**
+ * Part builders — SDK content blocks → shared Part shapes.
+ * No truncation of text/reasoning; UI may truncate for display.
+ */
+import { randomUUID } from 'node:crypto'
+import type { Part, ToolPart, ToolState } from '@design-agent/shared'
+
+/** 剥离模型偶发泄漏的 think 标记；清洗后为空则视为不可展示。 */
+export function sanitizeAgentVisibleText(text: string): string {
+  return text
+    .replace(/<\/?think>/gi, '')
+    .replace(/\u200b/g, '')
+    .trim()
+}
+
+export function buildTextPart(
+  text: string,
+  parentToolUseId?: string | null,
+  id?: string,
+): Part | null {
+  const cleaned = sanitizeAgentVisibleText(text)
+  if (!cleaned) return null
+  return {
+    id: id ?? randomUUID(),
+    type: 'text',
+    text: cleaned,
+    parentToolUseId: parentToolUseId ?? null,
+  }
+}
+
+export function buildReasoningPart(
+  thinking: string,
+  parentToolUseId?: string | null,
+  id?: string,
+): Part | null {
+  const cleaned = sanitizeAgentVisibleText(thinking)
+  if (!cleaned) return null
+  return {
+    id: id ?? randomUUID(),
+    type: 'reasoning',
+    text: cleaned,
+    parentToolUseId: parentToolUseId ?? null,
+  }
+}
+
+export function buildToolPart(
+  block: Record<string, unknown>,
+  parentToolUseId?: string | null,
+  id?: string,
+): ToolPart {
+  const name = (block.name as string) || 'unknown'
+  const input = (block.input as Record<string, unknown>) || {}
+  const toolUseId = (block.id as string) || randomUUID()
+  return {
+    id: id ?? randomUUID(),
+    type: 'tool',
+    toolUseId,
+    name,
+    parentToolUseId: parentToolUseId ?? null,
+    state: { status: 'pending', input },
+  }
+}
+
+export function extractToolResultOutput(block: Record<string, unknown>): unknown {
+  const content = block.content
+  if (typeof content === 'string') return content
+  if (Array.isArray(content)) return content
+  return content ?? ''
+}
+
+export function extractToolResultText(block: Record<string, unknown>): string {
+  const content = block.content
+  if (typeof content === 'string') return content
+  if (Array.isArray(content)) {
+    return content
+      .map((c: Record<string, unknown>) => (typeof c.text === 'string' ? c.text : ''))
+      .join('\n')
+  }
+  return ''
+}
+
+/** Resolve tool_result is_error with Read false-positive heuristic. */
+export function resolveToolResultStatus(
+  toolName: string,
+  isError: boolean,
+  resultText: string,
+): 'completed' | 'error' {
+  if (!isError) return 'completed'
+  if (toolName === 'Read') {
+    const looksLikeFileContent = /^\s*\d+[\s→]/m.test(resultText)
+    if (looksLikeFileContent && resultText.length > 100) return 'completed'
+  }
+  return 'error'
+}
+
+export function applyToolResultToPart(
+  part: ToolPart,
+  block: Record<string, unknown>,
+  isError: boolean,
+): ToolPart {
+  const resultText = extractToolResultText(block)
+  const status = resolveToolResultStatus(part.name, isError, resultText)
+  const output = extractToolResultOutput(block)
+  const input = part.state.input
+  const state: ToolState =
+    status === 'error'
+      ? { status: 'error', input, error: resultText.slice(0, 2000) || '工具执行失败', output }
+      : { status: 'completed', input, output }
+  return { ...part, state }
+}
+
+export function withToolProgress(part: ToolPart, progress: string): ToolPart {
+  const input = part.state.input
+  if (part.state.status === 'completed' || part.state.status === 'error' || part.state.status === 'stopped') {
+    return part
+  }
+  return {
+    ...part,
+    state: { status: 'running', input, progress },
+  }
+}

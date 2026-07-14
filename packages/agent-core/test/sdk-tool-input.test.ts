@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest'
+import type { SSEEvent, ToolPart } from '@design-agent/shared'
+import { handleSDKMessage, type SdkMessageContext } from '../src/sdk-message-handler.js'
+
+function createCtx(onEvent: (e: SSEEvent) => void): SdkMessageContext {
+  return {
+    designSessionId: 's1',
+    assistantMessageId: 'a1',
+    onEvent,
+    onClaudeSessionId: () => {},
+    generatedFiles: new Map(),
+    workspacePath: '/tmp/ws',
+    toolUseMap: new Map(),
+    toolPartIds: new Map(),
+    toolInputMap: new Map(),
+    streamPartIds: new Map(),
+    promptQueue: { enqueue: () => {}, done: () => {} },
+    projectDeviceType: { current: 'desktop' },
+    turnSummary: { current: '' },
+    claudeSessionId: { current: null },
+  }
+}
+
+describe('live tool_result preserves tool input', () => {
+  it('keeps file_path after tool_result upsert', async () => {
+    const upserts: ToolPart[] = []
+    const ctx = createCtx((e) => {
+      if (e.type === 'part.upsert' && e.data.part.type === 'tool') {
+        upserts.push(e.data.part)
+      }
+    })
+
+    await handleSDKMessage(
+      {
+        type: 'assistant',
+        uuid: 'a1',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'tool_use', id: 'tu1', name: 'Read', input: { file_path: 'create-project.md' } },
+          ],
+        },
+      } as any,
+      ctx,
+    )
+
+    await handleSDKMessage(
+      {
+        type: 'user',
+        uuid: 'u1',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        message: {
+          role: 'user',
+          content: [
+            { type: 'tool_result', tool_use_id: 'tu1', content: 'file body', is_error: false },
+          ],
+        },
+      } as any,
+      ctx,
+    )
+
+    expect(upserts.length).toBeGreaterThanOrEqual(2)
+    const completed = upserts[upserts.length - 1]!
+    expect(completed.state.status).toBe('completed')
+    expect(completed.state.input).toEqual({ file_path: 'create-project.md' })
+  })
+
+  it('keeps Bash command after tool_result upsert', async () => {
+    const upserts: ToolPart[] = []
+    const ctx = createCtx((e) => {
+      if (e.type === 'part.upsert' && e.data.part.type === 'tool') {
+        upserts.push(e.data.part)
+      }
+    })
+
+    const command =
+      'mkdir -p /workspace/design-agent/assets /workspace/design-agent/pages /workspace/design-agent/partials'
+
+    await handleSDKMessage(
+      {
+        type: 'assistant',
+        uuid: 'a1',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        message: {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 'tu2', name: 'Bash', input: { command } }],
+        },
+      } as any,
+      ctx,
+    )
+
+    await handleSDKMessage(
+      {
+        type: 'user',
+        uuid: 'u2',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: 'tu2', content: '', is_error: false }],
+        },
+      } as any,
+      ctx,
+    )
+
+    const completed = upserts[upserts.length - 1]!
+    expect(completed.state.status).toBe('completed')
+    expect(completed.state.input).toEqual({ command })
+  })
+})

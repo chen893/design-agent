@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Design Agent</title>
+    <script>
+      // 防闪烁：在首帧前同步设置 data-color-scheme
+      (function () {
+        try {
+          var saved = localStorage.getItem('color-scheme');
+          var scheme = saved || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+          document.documentElement.setAttribute('data-color-scheme', scheme);
+        } catch (e) {
+          document.documentElement.setAttribute('data-color-scheme', 'light');
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <a href="#main-content" class="skip-link">跳转到主内容</a>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
