@@ -66,10 +66,10 @@ export function Sidebar({
       {/* Header - 仅保留品牌标识 + 设置入口 */}
       <div className="flex h-12 items-center justify-between border-b border-[var(--color-border-base)] px-3">
         <div className="flex items-center gap-2">
-          <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-gradient-to-br from-[var(--color-bg-accent)] to-[var(--color-bg-accent-secondary)] text-[11px] font-bold text-[var(--color-text-inverse)]">
+          <div className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--color-bg-contrast)] text-[11px] font-semibold text-[var(--color-text-contrast)]">
             D
           </div>
-          <span className="text-[14px] font-semibold tracking-tight" translate="no">Design Agent</span>
+          <span className="text-[13px] font-semibold tracking-tight" translate="no">Design Agent</span>
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -130,7 +130,7 @@ export function Sidebar({
               技能市场
             </span>
             {installedSkillsCount > 0 && (
-              <span className="rounded-full bg-[var(--color-state-info-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-text-accent)]">
+              <span className="tabular-nums text-[11px] text-[var(--color-text-faint)]">
                 {installedSkillsCount}
               </span>
             )}
@@ -139,7 +139,7 @@ export function Sidebar({
 
         {/* 任务列表标题 + 搜索切换 */}
         <div className="mb-2 mt-1 flex items-center justify-between px-3">
-          <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--color-text-faint)] tabular-nums">
+          <span className="text-[12px] text-[var(--color-text-faint)] tabular-nums">
             {listCountLabel}
           </span>
           <button
@@ -279,7 +279,7 @@ export function Sidebar({
 function SessionStatusBadge({ session }: { session: ChatSession }) {
   if (session.status === 'running') {
     return (
-      <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-bg-accent)] animate-pulse-dot" aria-label="运行中" />
+      <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-text-base)] animate-pulse-dot" aria-label="运行中" />
     )
   }
   if (session.status === 'error' || session.endedReason === 'watchdog'

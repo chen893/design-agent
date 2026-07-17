@@ -506,7 +506,17 @@ export function useSessionWorkspace(opts: {
     }])
 
     try {
-      await api.sendMessage(session.id, text, lib)
+      const { userMessageId } = await api.sendMessage(session.id, text, lib)
+      // 若 SSE 尚未到达，把乐观气泡换成权威 id；若已到达则只清掉残留 temp
+      setMessages((prev) => {
+        const withoutTemp = prev.filter((m) => !(m.role === 'user' && m.id.startsWith('temp-')))
+        if (withoutTemp.some((m) => m.id === userMessageId)) return withoutTemp
+        const temp = prev.find((m) => m.role === 'user' && m.id.startsWith('temp-'))
+        if (temp && temp.role === 'user') {
+          return [...withoutTemp, { ...temp, id: userMessageId }]
+        }
+        return withoutTemp
+      })
       if (lib !== session.designLibrary) {
         setCurrentSession(prev => prev ? { ...prev, designLibrary: lib, status: 'running' } : prev)
         setSessions(prev => prev.map(s => s.id === session.id ? { ...s, designLibrary: lib, status: 'running' } : s))

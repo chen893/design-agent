@@ -49,9 +49,9 @@ function bannerForSession(session: ChatSession | null): {
 }
 
 const TONE_CLASS: Record<Exclude<BannerTone, null>, string> = {
-  neutral: 'border-[var(--alpha-dark-8)] bg-[var(--alpha-dark-2)] text-[var(--color-text-secondary)]',
-  warning: 'border-[var(--color-state-warning-border,var(--alpha-dark-8))] bg-[var(--alpha-dark-2)] text-[var(--color-text-primary)]',
-  danger: 'border-[var(--color-state-danger-fg)]/30 bg-[var(--color-state-danger-fg)]/8 text-[var(--color-state-danger-fg)]',
+  neutral: 'text-[var(--color-text-muted)]',
+  warning: 'text-[var(--color-text-base)]',
+  danger: 'text-[var(--color-state-danger-fg)]',
 }
 
 export function SessionStatusBanner({
@@ -69,20 +69,20 @@ export function SessionStatusBanner({
   return (
     <div
       role="status"
-      className={`mx-4 mt-3 flex items-start gap-3 rounded-lg border px-3 py-2 text-sm ${TONE_CLASS[banner.tone]}`}
+      className={`mx-4 mt-2 flex items-center gap-3 border-b border-[var(--color-border-muted)] px-1 pb-2 text-[13px] ${TONE_CLASS[banner.tone]}`}
     >
       <div className="min-w-0 flex-1">
         <p className="font-medium">{banner.title}</p>
         {banner.detail ? (
-          <p className="mt-0.5 truncate text-xs opacity-80">{banner.detail}</p>
+          <p className="mt-0.5 truncate text-[12px] opacity-70">{banner.detail}</p>
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-3">
         {banner.tone === 'danger' && onRetryFocus ? (
           <button
             type="button"
             onClick={onRetryFocus}
-            className="text-xs underline-offset-2 hover:underline"
+            className="text-[12px] text-[var(--color-text-base)] underline-offset-2 hover:underline"
           >
             继续对话
           </button>
@@ -91,7 +91,7 @@ export function SessionStatusBanner({
           <button
             type="button"
             onClick={onDismiss}
-            className="text-xs opacity-70 hover:opacity-100"
+            className="text-[12px] opacity-60 hover:opacity-100"
             aria-label="关闭提示"
           >
             关闭

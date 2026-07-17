@@ -21,6 +21,7 @@ import {
   toPreviewDevice,
 } from '../../device'
 import { highlightHtml } from './highlight'
+import { injectPreviewBase } from './preview-base'
 
 interface Props {
   html: string
@@ -30,19 +31,6 @@ interface Props {
   onPreviewChange?: (html: string) => void
   onCloseMobile?: () => void
   onAddToConversation?: (page: CanvasPage) => void
-}
-
-function injectBase(html: string, sessionId: string | undefined): string {
-  if (!sessionId) return html
-  const baseHref = `/api/sessions/${sessionId}/workspace/`
-  const baseTag = `<base href="${baseHref}">`
-  if (/<head[^>]*>/i.test(html)) {
-    return html.replace(/<head[^>]*>/i, m => m + baseTag)
-  }
-  if (/<html[^>]*>/i.test(html)) {
-    return html.replace(/<html[^>]*>/i, m => m + `<head>${baseTag}</head>`)
-  }
-  return `${baseTag}${html}`
 }
 
 function isEmptyHtml(html: string | undefined): boolean {
@@ -150,6 +138,7 @@ export function PreviewCanvas({ html, canvasPages, isRunning, session, onPreview
     <CanvasShell onCloseMobile={onCloseMobile} session={session} onOpenFile={handleOpenFile}>
       <SinglePreview
         html={html}
+        pagePath={pages[0]?.path}
         deviceType={pages[0]?.deviceType}
         showCode={showCode}
         onToggleCode={() => setShowCode(!showCode)}
@@ -548,7 +537,7 @@ const CanvasPageCard = memo(function CanvasPageCard({ page, reloadKey, onOpen, s
           <div className="absolute inset-0 overflow-hidden rounded-lg">
             <iframe
               key={`${page.pageId}-${reloadKey}`}
-              srcDoc={injectBase(page.html, sessionId)}
+              srcDoc={injectPreviewBase(page.html, sessionId, page.path)}
               className="pointer-events-none"
               loading="lazy"
               style={{
@@ -816,7 +805,7 @@ function FullscreenPreview({
             <DeviceFrame kind={kind} title={page.title} sizeLabel={sizeLabel}>
               <iframe
                 key={`${reloadKey}-${page.pageId}-${size.w}x${size.h}`}
-                srcDoc={injectBase(html, sessionId)}
+                srcDoc={injectPreviewBase(html, sessionId, page.path)}
                 style={{ width: size.w, height: size.h, border: 0, display: 'block' }}
                 sandbox="allow-scripts allow-forms allow-popups"
                 title={page.title}
@@ -834,9 +823,10 @@ function FullscreenPreview({
 // ============================================================================
 
 function SinglePreview({
-  html, deviceType, showCode, onToggleCode, reloadKey, onReload, sessionId,
+  html, pagePath, deviceType, showCode, onToggleCode, reloadKey, onReload, sessionId,
 }: {
   html: string
+  pagePath?: string
   deviceType?: DesignDeviceType
   showCode: boolean
   onToggleCode: () => void
@@ -892,7 +882,7 @@ function SinglePreview({
             <DeviceFrame kind={kind} title="Preview" sizeLabel={`${size.w} × ${size.h}`}>
               <iframe
                 key={reloadKey}
-                srcDoc={injectBase(html, sessionId)}
+                srcDoc={injectPreviewBase(html, sessionId, pagePath)}
                 style={{ width: size.w, height: size.h, border: 0, display: 'block' }}
                 sandbox="allow-scripts allow-forms allow-popups"
                 title="preview"

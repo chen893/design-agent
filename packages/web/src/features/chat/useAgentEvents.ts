@@ -12,21 +12,39 @@ import type {
 import { isHtmlContentReady } from '@design-agent/shared'
 import { parseDesignDeviceType } from '../../device'
 
+function isTempMessageId(id: string): boolean {
+  return id.startsWith('temp-')
+}
+
 function upsertMessage(list: Message[], message: Message): Message[] {
-  const idx = list.findIndex((m) => m.id === message.id)
-  if (idx < 0) return [...list, message]
-  const next = [...list]
-  const prev = next[idx]!
-  // SSE 晚连时 transcript hydrate 可能先带 parts；空占位 upsert 不要抹掉
-  if (
-    message.role === 'assistant'
-    && prev.role === 'assistant'
-    && message.parts.length === 0
-    && prev.parts.length > 0
-  ) {
-    next[idx] = { ...message, parts: prev.parts }
+  let base = list
+  // SSE 真实 user 到达时去掉乐观 temp 气泡，避免同文案双条
+  if (message.role === 'user') {
+    base = list.filter(
+      (m) => !(m.role === 'user' && isTempMessageId(m.id) && m.text === message.text),
+    )
+  }
+  const idx = base.findIndex((m) => m.id === message.id)
+  let next: Message[]
+  if (idx < 0) {
+    next = [...base, message]
   } else {
-    next[idx] = message
+    next = [...base]
+    const prev = next[idx]!
+    // SSE 晚连时 transcript hydrate 可能先带 parts；空占位 upsert 不要抹掉
+    if (
+      message.role === 'assistant'
+      && prev.role === 'assistant'
+      && message.parts.length === 0
+      && prev.parts.length > 0
+    ) {
+      next[idx] = { ...message, parts: prev.parts }
+    } else {
+      next[idx] = message
+    }
+  }
+  if (message.role === 'assistant') {
+    next = dropPoorerOverlappingAssistants(next, message.id)
   }
   return next
 }
@@ -47,6 +65,17 @@ function ensureAssistant(
   return [...list, stub]
 }
 
+function dropPoorerOverlappingAssistants(list: Message[], keepId: string): Message[] {
+  const keep = list.find((m): m is AssistantMessage => m.id === keepId && m.role === 'assistant')
+  if (!keep || keep.parts.length === 0) return list
+  // keepId 是当前 SSE 目标：重叠的另一条（常为 Claude transcript UUID）一律丢掉，
+  // 不能因对方 parts 更多而保留，否则会与后续 part.* 分叉成双时间线。
+  return list.filter((m) => {
+    if (m.role !== 'assistant' || m.id === keepId) return true
+    return !assistantsOverlap(keep, m)
+  })
+}
+
 function upsertPart(
   list: Message[],
   messageId: string,
@@ -54,7 +83,7 @@ function upsertPart(
   sessionId: string | undefined,
 ): Message[] {
   const withMsg = ensureAssistant(list, messageId, sessionId)
-  return withMsg.map((m) => {
+  const updated = withMsg.map((m) => {
     if (m.id !== messageId || m.role !== 'assistant') return m
     const parts = [...m.parts]
     const idx = parts.findIndex((p) => p.id === part.id)
@@ -79,6 +108,7 @@ function upsertPart(
     }
     return { ...m, parts }
   })
+  return dropPoorerOverlappingAssistants(updated, messageId)
 }
 
 function hasMeaningfulToolInput(input: Record<string, unknown> | undefined): boolean {
@@ -97,19 +127,15 @@ function applyPartDelta(
   let withMsg = ensureAssistant(list, messageId, sessionId)
   const target = withMsg.find((m) => m.id === messageId && m.role === 'assistant')
   if (target && target.role === 'assistant' && !target.parts.some((p) => p.id === partId)) {
-    // delta 早于 upsert：先建空 part，再累加
-    const seed: Part =
-      field === 'reasoning'
-        ? { id: partId, type: 'reasoning', text: '' }
-        : field === 'text'
-          ? { id: partId, type: 'text', text: '' }
-          : {
-              id: partId,
-              type: 'tool',
-              toolUseId: partId,
-              name: 'unknown',
-              state: { status: 'pending', input: {} },
-            }
+    // opencode TUI：orphan delta 丢弃。工具 input 仍允许先建空 part（流式 JSON 常见）。
+    if (field !== 'input') return withMsg
+    const seed: Part = {
+      id: partId,
+      type: 'tool',
+      toolUseId: partId,
+      name: 'unknown',
+      state: { status: 'pending', input: {} },
+    }
     withMsg = upsertPart(withMsg, messageId, seed, sessionId)
   }
   return withMsg.map((m) => {
@@ -133,10 +159,50 @@ function applyPartDelta(
   })
 }
 
-/** 合并 transcript 与 live：同 id 取 parts 更多的一侧，避免晚到的空/短快照抹掉流式内容 */
+function pickRicherAssistant(a: AssistantMessage, b: AssistantMessage): AssistantMessage {
+  return a.parts.length >= b.parts.length ? a : b
+}
+
+function assistantsOverlap(a: AssistantMessage, b: AssistantMessage): boolean {
+  const aTools = new Set(
+    a.parts.filter((p): p is Extract<Part, { type: 'tool' }> => p.type === 'tool').map((p) => p.toolUseId),
+  )
+  for (const p of b.parts) {
+    if (p.type === 'tool' && aTools.has(p.toolUseId)) return true
+  }
+  const aTexts = a.parts.filter((p) => p.type === 'text').map((p) => p.text)
+  const bTexts = b.parts.filter((p) => p.type === 'text').map((p) => p.text)
+  for (const at of aTexts) {
+    for (const bt of bTexts) {
+      if (!at || !bt) continue
+      const n = Math.min(80, at.length, bt.length)
+      if (n >= 20 && at.slice(0, n) === bt.slice(0, n)) return true
+    }
+  }
+  const aReason = a.parts.filter((p) => p.type === 'reasoning').map((p) => p.text)
+  const bReason = b.parts.filter((p) => p.type === 'reasoning').map((p) => p.text)
+  for (const at of aReason) {
+    for (const bt of bReason) {
+      if (!at || !bt) continue
+      const n = Math.min(80, at.length, bt.length)
+      if (n >= 40 && at.slice(0, n) === bt.slice(0, n)) return true
+    }
+  }
+  return false
+}
+
+/** 合并 transcript 与 live：同 id 取 parts 更多的一侧；ID 不同但内容重叠的 assistant 折叠成一条 */
 export function mergeMessages(local: Message[], remote: Message[]): Message[] {
+  const remoteUserTexts = new Set(
+    remote.filter((m): m is Extract<Message, { role: 'user' }> => m.role === 'user').map((m) => m.text),
+  )
+  const locals = local.filter((m) => {
+    if (m.role === 'user' && isTempMessageId(m.id) && remoteUserTexts.has(m.text)) return false
+    return true
+  })
+
   const byId = new Map<string, Message>()
-  for (const m of local) byId.set(m.id, m)
+  for (const m of locals) byId.set(m.id, m)
   for (const m of remote) {
     const prev = byId.get(m.id)
     if (!prev) {
@@ -144,12 +210,36 @@ export function mergeMessages(local: Message[], remote: Message[]): Message[] {
       continue
     }
     if (m.role === 'assistant' && prev.role === 'assistant') {
-      byId.set(m.id, m.parts.length >= prev.parts.length ? m : prev)
+      byId.set(m.id, pickRicherAssistant(prev, m))
     } else {
       byId.set(m.id, m)
     }
   }
-  const order = [...remote.map((m) => m.id), ...local.map((m) => m.id)]
+
+  // live UUID ≠ Claude transcript UUID：按 toolUseId / 文本前缀折叠
+  const assistants = [...byId.values()].filter((m): m is AssistantMessage => m.role === 'assistant')
+  for (let i = 0; i < assistants.length; i++) {
+    for (let j = i + 1; j < assistants.length; j++) {
+      const a = assistants[i]!
+      const b = assistants[j]!
+      if (!byId.has(a.id) || !byId.has(b.id)) continue
+      if (!assistantsOverlap(a, b)) continue
+      const richer = pickRicherAssistant(a, b)
+      const localA = locals.some((m) => m.id === a.id)
+      const localB = locals.some((m) => m.id === b.id)
+      // 必须保留 live（local）id：SSE part.* 仍指向本轮 assistantMsgId，
+      // 即使 transcript UUID 一侧 parts 更多也不能丢掉 live id。
+      const keepId =
+        localA !== localB
+          ? (localA ? a.id : b.id)
+          : richer.id
+      const dropId = keepId === a.id ? b.id : a.id
+      byId.set(keepId, { ...richer, id: keepId })
+      byId.delete(dropId)
+    }
+  }
+
+  const order = [...remote.map((m) => m.id), ...locals.map((m) => m.id)]
   const seen = new Set<string>()
   const out: Message[] = []
   for (const id of order) {
@@ -157,6 +247,11 @@ export function mergeMessages(local: Message[], remote: Message[]): Message[] {
     seen.add(id)
     const msg = byId.get(id)
     if (msg) out.push(msg)
+  }
+  // remote/local 都未列出、但折叠后仍留在 byId 的（理论上不应发生）
+  for (const m of byId.values()) {
+    if (seen.has(m.id)) continue
+    out.push(m)
   }
   return out
 }
@@ -203,14 +298,14 @@ export function useAgentEvents(opts: {
 
   const restoreCanvasFromWorkspace = useCallback(async (
     sessionId: string,
-    opts?: { incompleteStatus?: 'generating' | 'error' },
+    opts?: { incompleteStatus?: 'generating' | 'error'; errorMessage?: string },
   ) => {
     const incompleteStatus = opts?.incompleteStatus ?? 'generating'
+    const errorMessage = opts?.errorMessage ?? '页面内容为空（生成可能未完成）'
     setRestoringCanvas(true)
     try {
       const files = await api.getWorkspaceFiles(sessionId, '/workspace')
       const htmlFiles = files.filter(f => f.endsWith('.html')).sort()
-      if (htmlFiles.length === 0) return
       const deviceType = await readWorkspaceDeviceType(sessionId)
       const results = await Promise.all(
         htmlFiles.map(async f => {
@@ -222,17 +317,15 @@ export function useAgentEvents(opts: {
           }
         }),
       )
-      const pages: CanvasPage[] = []
+      const fromWorkspace: CanvasPage[] = []
       let firstHtml = ''
       for (const r of results) {
         if (!r) continue
-        pages.push(toCanvasPage(r.file, r.content, deviceType, incompleteStatus))
-        if (!firstHtml) firstHtml = r.content
+        fromWorkspace.push(toCanvasPage(r.file, r.content, deviceType, incompleteStatus, errorMessage))
+        if (!firstHtml && isHtmlContentReady(r.content)) firstHtml = r.content
       }
-      if (pages.length > 0) {
-        setCanvasPages(pages)
-        setPreviewHtml(firstHtml)
-      }
+      setCanvasPages(prev => mergeWorkspacePages(prev, fromWorkspace, incompleteStatus, errorMessage))
+      if (firstHtml) setPreviewHtml(prev => prev || firstHtml)
     } catch {
       // ignore
     } finally {
@@ -241,7 +334,9 @@ export function useAgentEvents(opts: {
   }, [readWorkspaceDeviceType])
 
   const markGeneratingPagesAsError = useCallback((error?: string) => {
-    setCanvasPages(prev => prev.map(p => p.status === 'generating' ? { ...p, status: 'error' as const, error } : p))
+    setCanvasPages(prev => prev.map(p => (
+      p.status === 'generating' ? { ...p, status: 'error' as const, error } : p
+    )))
   }, [])
 
   function handleSSEEvent(event: SSEEvent) {
@@ -297,14 +392,15 @@ export function useAgentEvents(opts: {
         }
         onSessionRefresh()
         setPendingQuestion(null)
+        const terminalError =
+          outcome === 'aborted' ? '已停止' : (finishData.summary || '生成未完成')
         if (outcome !== 'ok') {
-          markGeneratingPagesAsError(
-            outcome === 'aborted' ? '已停止' : (finishData.summary || '生成未完成'),
-          )
+          markGeneratingPagesAsError(terminalError)
         }
         if (currentSessionId) {
           void restoreCanvasFromWorkspace(currentSessionId, {
             incompleteStatus: outcome === 'ok' ? 'generating' : 'error',
+            ...(outcome !== 'ok' ? { errorMessage: terminalError } : {}),
           })
         }
         onAgentFinish?.(outcome)
@@ -331,23 +427,7 @@ export function useAgentEvents(opts: {
     path?: string
     deviceType?: DesignDeviceType
   }) {
-    setCanvasPages(prev => {
-      const existing = prev.find(p => p.pageId === data.pageId || (data.path && p.path === data.path))
-      if (existing) {
-        return prev.map(p => p.pageId === existing.pageId
-          ? { ...p, deviceType: data.deviceType ?? p.deviceType, title: data.title || p.title, path: data.path || p.path }
-          : p)
-      }
-      return [...prev, {
-        pageId: data.pageId,
-        title: data.title,
-        description: data.description,
-        path: data.path,
-        deviceType: data.deviceType,
-        status: 'generating' as const,
-        timestamp: Date.now(),
-      }]
-    })
+    setCanvasPages(prev => upsertGeneratingPage(prev, data))
   }
 
   function handlePageGenerated(data: {
@@ -381,15 +461,15 @@ export function useAgentEvents(opts: {
       errData?.error?.detail ? `详情: ${errData.error.detail}` : '',
       `原始: ${JSON.stringify(errData).slice(0, 500)}`,
     ].filter(Boolean).join('\n')
+    // Tool / mid-turn errors are transient while the agent may still retry.
+    // Canvas page error is reserved for turn.finish (and workspace restore).
     if (isToolError) {
       showToast('error', errMsg.slice(0, 100), detail)
-      markGeneratingPagesAsError(errMsg)
-    } else {
-      showToast('error', `Agent 错误: ${errMsg.slice(0, 100)}`, detail)
-      onSessionRefresh()
-      setPendingQuestion(null)
-      markGeneratingPagesAsError(errMsg)
+      return
     }
+    showToast('error', `Agent 错误: ${errMsg.slice(0, 100)}`, detail)
+    onSessionRefresh()
+    setPendingQuestion(null)
   }
 
   return {
@@ -406,27 +486,121 @@ export function useAgentEvents(opts: {
   }
 }
 
+/** Normalize workspace-relative HTML paths for stable canvas identity. */
+function normalizePagePath(path?: string): string | undefined {
+  if (!path) return undefined
+  const cleaned = path
+    .replace(/^\/workspace\//, '')
+    .replace(/^\.\//, '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .trim()
+  return cleaned || undefined
+}
+
+/** Identity keys so page-index ↔ index ↔ pages/index.html collapse to one card. */
+function pageIdentityKeys(page: {
+  pageId: string
+  path?: string
+  description?: string
+}): Set<string> {
+  const keys = new Set<string>()
+  const add = (raw?: string) => {
+    if (!raw) return
+    const v = raw.trim()
+    if (!v) return
+    keys.add(v)
+    const noHtml = v.replace(/\.html$/i, '')
+    if (noHtml !== v) keys.add(noHtml)
+    const base = v.split('/').pop()
+    if (base) {
+      keys.add(base)
+      keys.add(base.replace(/\.html$/i, ''))
+    }
+    const m = v.match(/^page-(.+)$/i)
+    if (m?.[1]) keys.add(m[1])
+    else if (!v.includes('/')) keys.add(`page-${v.replace(/\.html$/i, '')}`)
+  }
+  add(page.pageId)
+  add(normalizePagePath(page.path))
+  add(normalizePagePath(page.description))
+  return keys
+}
+
+function findCanvasPage(
+  pages: CanvasPage[],
+  probe: { pageId: string; path?: string; description?: string },
+): CanvasPage | undefined {
+  const probeKeys = pageIdentityKeys(probe)
+  return pages.find((p) => {
+    for (const k of pageIdentityKeys(p)) {
+      if (probeKeys.has(k)) return true
+    }
+    return false
+  })
+}
+
 function toCanvasPage(
   filePath: string,
   content: string,
   deviceType?: DesignDeviceType,
   incompleteStatus: 'generating' | 'error' = 'generating',
+  errorMessage = '页面内容为空（生成可能未完成）',
 ): CanvasPage {
-  const pageId = filePath.replace('/workspace/', '').replace(/\.html$/, '')
+  const path = normalizePagePath(filePath) || filePath
+  const slug = path.split('/').pop()?.replace(/\.html$/i, '') || path
+  const pageId = slug.startsWith('page-') ? slug : `page-${slug}`
   const titleMatch = content.match(/<title>(.*?)<\/title>/)
   const ready = isHtmlContentReady(content)
   return {
     pageId,
-    title: titleMatch?.[1] || pageId,
+    title: titleMatch?.[1] || slug,
     status: ready ? 'done' as const : incompleteStatus,
     html: content,
-    path: filePath.replace('/workspace/', ''),
+    path,
     deviceType,
     timestamp: Date.now(),
-    error: ready || incompleteStatus !== 'error'
-      ? undefined
-      : '页面内容为空（生成可能未完成）',
+    error: ready || incompleteStatus !== 'error' ? undefined : errorMessage,
   }
+}
+
+function upsertGeneratingPage(
+  prev: CanvasPage[],
+  data: {
+    pageId: string
+    title: string
+    description?: string
+    path?: string
+    deviceType?: DesignDeviceType
+  },
+): CanvasPage[] {
+  const path = normalizePagePath(data.path) || normalizePagePath(data.description)
+  const existing = findCanvasPage(prev, { pageId: data.pageId, path, description: data.description })
+  if (existing) {
+    return prev.map((p) => (
+      p.pageId === existing.pageId
+        ? {
+            ...p,
+            // Regenerating: always leave done → generating so canvas stops showing stale preview
+            status: 'generating' as const,
+            error: undefined,
+            deviceType: data.deviceType ?? p.deviceType,
+            title: data.title || p.title,
+            path: path || p.path,
+            description: data.description ?? p.description,
+          }
+        : p
+    ))
+  }
+  return [...prev, {
+    pageId: data.pageId,
+    title: data.title,
+    description: data.description,
+    path,
+    deviceType: data.deviceType,
+    status: 'generating' as const,
+    timestamp: Date.now(),
+  }]
 }
 
 function upsertGeneratedPage(
@@ -435,41 +609,69 @@ function upsertGeneratedPage(
 ): CanvasPage[] {
   const ready = isHtmlContentReady(data.html)
   const status = ready ? 'done' as const : 'generating' as const
-  const byId = prev.find(p => p.pageId === data.pageId)
-  const byPath = data.path
-    ? prev.find(p => p.path === data.path || p.description === data.path)
-    : undefined
-  const existing = byId || byPath
+  const path = normalizePagePath(data.path) || data.path
+  const existing = findCanvasPage(prev, { pageId: data.pageId, path })
   if (existing) {
-    return prev.map(p => p.pageId === existing.pageId ? {
-      ...p,
-      status,
-      html: data.html,
-      path: data.path,
-      title: data.title || p.title,
-      deviceType: data.deviceType ?? p.deviceType,
-      error: undefined,
-    } : p)
-  }
-  const lastGenerating = [...prev].reverse().find(p => p.status === 'generating')
-  if (lastGenerating) {
-    return prev.map(p => p.pageId === lastGenerating.pageId ? {
-      ...p,
-      status,
-      html: data.html,
-      path: data.path,
-      title: data.title || p.title,
-      deviceType: data.deviceType ?? p.deviceType,
-      error: undefined,
-    } : p)
+    return prev.map((p) => (
+      p.pageId === existing.pageId
+        ? {
+            ...p,
+            status,
+            html: data.html,
+            path,
+            title: data.title || p.title,
+            deviceType: data.deviceType ?? p.deviceType,
+            error: undefined,
+          }
+        : p
+    ))
   }
   return [...prev, {
     pageId: data.pageId,
     title: data.title,
     status,
     html: data.html,
-    path: data.path,
+    path,
     deviceType: data.deviceType,
     timestamp: Date.now(),
   }]
+}
+
+/** Merge disk HTML into live canvas cards by identity — never stack a second project. */
+function mergeWorkspacePages(
+  prev: CanvasPage[],
+  fromWorkspace: CanvasPage[],
+  incompleteStatus: 'generating' | 'error',
+  errorMessage: string,
+): CanvasPage[] {
+  let next = [...prev]
+  for (const wp of fromWorkspace) {
+    const existing = findCanvasPage(next, wp)
+    if (existing) {
+      next = next.map((p) => (
+        p.pageId === existing.pageId
+          ? {
+              ...p,
+              status: wp.status,
+              html: wp.html ?? p.html,
+              path: wp.path || p.path,
+              title: wp.title || p.title,
+              deviceType: wp.deviceType ?? p.deviceType,
+              error: wp.status === 'error' ? (wp.error || errorMessage) : undefined,
+              timestamp: wp.timestamp,
+            }
+          : p
+      ))
+    } else {
+      next = [...next, wp]
+    }
+  }
+  if (incompleteStatus === 'error') {
+    next = next.map((p) => (
+      p.status === 'generating' || (p.status !== 'done' && !isHtmlContentReady(p.html))
+        ? { ...p, status: 'error' as const, error: p.error || errorMessage }
+        : p
+    ))
+  }
+  return next
 }

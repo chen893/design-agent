@@ -46,6 +46,11 @@ export interface SdkMessageContext {
   toolInputMap: Map<string, Record<string, unknown>>
   /** stream_event content block index → part id */
   streamPartIds: Map<number, string>
+  /**
+   * SDK assistant message uuid currently being streamed.
+   * When it changes, streamPartIds resets so the next message does not reuse ids.
+   */
+  streamAssistantUuid: { current: string | null }
   promptQueue: { enqueue: (msg: any) => void; done: () => void }
   projectDeviceType: { current: DesignDeviceType }
   /** Last main-agent result summary (for turn.finish) */
@@ -136,6 +141,14 @@ function emitPartDelta(
   })
 }
 
+/** New SDK assistant uuid → drop prior stream block→part map (indices restart per message). */
+function bindStreamAssistantUuid(ctx: SdkMessageContext, uuid: string | undefined): void {
+  if (!uuid) return
+  if (ctx.streamAssistantUuid.current === uuid) return
+  ctx.streamPartIds.clear()
+  ctx.streamAssistantUuid.current = uuid
+}
+
 // ============================================================================
 // stream_event
 // ============================================================================
@@ -143,6 +156,7 @@ function emitPartDelta(
 function handleStreamEvent(msg: SDKMessage, ctx: SdkMessageContext): void {
   const partial = msg as {
     type: 'stream_event'
+    uuid?: string
     event?: {
       type?: string
       index?: number
@@ -151,6 +165,7 @@ function handleStreamEvent(msg: SDKMessage, ctx: SdkMessageContext): void {
     }
     parent_tool_use_id?: string | null
   }
+  bindStreamAssistantUuid(ctx, partial.uuid)
   const event = partial.event
   if (!event) return
   const parentToolUseId = partial.parent_tool_use_id ?? null
@@ -185,6 +200,7 @@ function handleStreamEvent(msg: SDKMessage, ctx: SdkMessageContext): void {
   if (event.type === 'content_block_delta' && event.delta) {
     const index = event.index ?? 0
     const partId = ctx.streamPartIds.get(index)
+    // opencode：orphan delta 静默丢弃（无 preceding start）
     if (!partId) return
     const d = event.delta
     if (d.type === 'text_delta' && d.text) {
@@ -194,7 +210,11 @@ function handleStreamEvent(msg: SDKMessage, ctx: SdkMessageContext): void {
     } else if (d.type === 'input_json_delta' && d.partial_json) {
       emitPartDelta(ctx, partId, 'input', d.partial_json)
     }
+    return
   }
+
+  // content_block_stop：与 opencode text-end / reasoning-end 对齐。
+  // 正文已由 delta 推到客户端；完整 assistant 消息会用同 id finalize，此处无需再 emit。
 }
 
 // ============================================================================
@@ -205,23 +225,36 @@ async function handleAssistantMessage(msg: SDKMessage, ctx: SdkMessageContext): 
   const content = (msg as { message?: { content?: unknown } }).message?.content
   if (!Array.isArray(content)) return
 
+  bindStreamAssistantUuid(ctx, (msg as { uuid?: string }).uuid)
+
   const parentToolUseId =
     ((msg as { parent_tool_use_id?: string | null }).parent_tool_use_id as string | null) || null
 
-  for (const block of content) {
-    const b = block as Record<string, unknown>
+  // opencode 模型：start 建 part → delta 追加 → end/complete 同 id finalize。
+  // includePartialMessages 下完整 assistant 必须复用 streamPartIds，禁止新建 UUID。
+  for (let i = 0; i < content.length; i++) {
+    const b = content[i] as Record<string, unknown>
     const blockType = b.type as string
+    const streamId = ctx.streamPartIds.get(i)
 
-    if (blockType === 'thinking') {
-      const part = buildReasoningPart((b.thinking as string) || '', parentToolUseId)
+    if (blockType === 'thinking' || blockType === 'reasoning') {
+      const raw = (b.thinking as string) || (b.text as string) || ''
+      // 已流式过：仅同 id finalize；未流式（无 partial）：新建
+      const part = buildReasoningPart(raw, parentToolUseId, streamId ?? undefined)
+        ?? (streamId
+          ? { id: streamId, type: 'reasoning' as const, text: raw, parentToolUseId }
+          : null)
       if (part) emitPartUpsert(ctx, part)
     } else if (blockType === 'text') {
       const text = (b.text as string) || ''
       if (text.trim().startsWith('```')) continue
-      const part = buildTextPart(text, parentToolUseId)
+      const part = buildTextPart(text, parentToolUseId, streamId ?? undefined)
+        ?? (streamId
+          ? { id: streamId, type: 'text' as const, text, parentToolUseId }
+          : null)
       if (part) emitPartUpsert(ctx, part)
     } else if (blockType === 'tool_use') {
-      await handleToolUseBlock(b, msg, parentToolUseId, ctx)
+      await handleToolUseBlock(b, msg, parentToolUseId, ctx, streamId)
     }
   }
 }
@@ -231,6 +264,7 @@ async function handleToolUseBlock(
   msg: SDKMessage,
   parentToolUseId: string | null,
   ctx: SdkMessageContext,
+  streamPartId?: string,
 ): Promise<void> {
   const name = b.name as string
   const input = (b.input as Record<string, unknown>) || {}
@@ -254,7 +288,8 @@ async function handleToolUseBlock(
   }
 
   // Reuse stream-allocated part id when present
-  const existingId = toolUseId ? ctx.toolPartIds.get(toolUseId) : undefined
+  const existingId =
+    (toolUseId ? ctx.toolPartIds.get(toolUseId) : undefined) || streamPartId
   const part = buildToolPart(b, parentToolUseId, existingId)
   emitPartUpsert(ctx, part)
 }
@@ -275,7 +310,10 @@ function handleWriteTool(
   const relPath = filePath.startsWith(ctx.workspacePath)
     ? filePath.slice(ctx.workspacePath.length).replace(/^\//, '')
     : filePath
+  const prev = ctx.generatedFiles.get(relPath)
   ctx.generatedFiles.set(relPath, fileContent)
+  // Identical rewrite: do not re-broadcast canvas inventory (avoids duplicate cards).
+  if (prev === fileContent) return
 
   if (relPath.endsWith('.html')) {
     emitHtmlWriteCanvasEvents(

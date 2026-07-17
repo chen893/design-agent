@@ -135,13 +135,13 @@ export function SkillsMarket({ open, onClose, onChanged, showToast }: Props) {
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--color-border-base)] px-5 py-4">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[var(--color-bg-accent)] to-[var(--color-bg-accent-secondary)] text-[var(--color-text-inverse)]">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--color-bg-layer-2)] text-[var(--color-text-muted)]">
               <Sparkles size={16} aria-hidden="true" />
             </div>
             <div>
-              <div className="text-[16px] font-semibold">技能市场</div>
+              <div className="text-[15px] font-semibold">技能市场</div>
               <div className="text-[12px] text-[var(--color-text-faint)]" translate="no">
-                点击 + 安装到当前项目
+                点击安装到当前项目
               </div>
             </div>
           </div>
@@ -187,26 +187,26 @@ export function SkillsMarket({ open, onClose, onChanged, showToast }: Props) {
             <div className="space-y-5">
               {categories.map((cat) => (
                 <div key={cat}>
-                  <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-[var(--color-text-faint)]">
+                  <div className="mb-2 text-[12px] text-[var(--color-text-faint)]">
                     {cat}
                   </div>
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
                     {filtered.filter(s => (s.category || '其他') === cat).map((skill) => (
                       <div
                         key={skill.id}
-                        className="flex flex-col rounded-xl border border-[var(--color-border-base)] bg-[var(--color-bg-base)] p-3.5 transition-[border-color,box-shadow] hover:border-[var(--color-text-accent)]/30 hover:shadow-sm"
+                        className="flex flex-col rounded-[12px] px-3.5 py-3 transition-colors hover:bg-[var(--color-bg-layer-2)]"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
-                              <span className="truncate text-[14px] font-medium">{skill.name}</span>
+                              <span className="truncate text-[13px] font-semibold">{skill.name}</span>
                               {skill.installed && (
-                                <span className="flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--color-state-info-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-text-accent)]">
-                                  <Check size={9} aria-hidden="true" /> 已安装
+                                <span className="flex shrink-0 items-center gap-0.5 text-[11px] text-[var(--color-text-muted)]">
+                                  <Check size={11} aria-hidden="true" /> 已安装
                                 </span>
                               )}
                             </div>
-                            <div className="mt-1 text-[12px] leading-relaxed text-[var(--color-text-faint)]">
+                            <div className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-[var(--color-text-muted)]">
                               {skill.description}
                             </div>
                           </div>
@@ -214,7 +214,7 @@ export function SkillsMarket({ open, onClose, onChanged, showToast }: Props) {
                         {skill.tags && skill.tags.length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-1">
                             {skill.tags.map(t => (
-                              <span key={t} className="rounded bg-[var(--color-bg-layer-2)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-faint)]">
+                              <span key={t} className="text-[11px] text-[var(--color-text-faint)]">
                                 {t}
                               </span>
                             ))}
@@ -228,7 +228,7 @@ export function SkillsMarket({ open, onClose, onChanged, showToast }: Props) {
                             <button
                               onClick={() => handleUninstall(skill)}
                               disabled={busyId === skill.id}
-                              className="flex items-center gap-1 rounded-lg border border-[var(--color-border-base)] px-2.5 py-1 text-[12px] text-[var(--color-text-faint)] transition-colors hover:border-[var(--color-state-danger-fg)]/40 hover:text-[var(--color-state-danger-fg)] disabled:opacity-40"
+                              className="flex items-center gap-1 rounded-[8px] px-2.5 py-1 text-[12px] text-[var(--color-text-faint)] transition-colors hover:bg-[var(--color-bg-base)] hover:text-[var(--color-state-danger-fg)] disabled:opacity-40"
                               aria-label={`卸载技能 ${skill.name}`}
                             >
                               {busyId === skill.id ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <Trash2 size={12} aria-hidden="true" />}
@@ -238,7 +238,7 @@ export function SkillsMarket({ open, onClose, onChanged, showToast }: Props) {
                             <button
                               onClick={() => handleInstall(skill)}
                               disabled={busyId === skill.id}
-                              className="flex items-center gap-1 rounded-lg bg-[var(--color-bg-accent)] px-2.5 py-1 text-[12px] font-medium text-[var(--color-text-inverse)] transition-colors active:scale-95 disabled:opacity-40"
+                              className="flex items-center gap-1 rounded-[8px] bg-[var(--color-bg-contrast)] px-2.5 py-1 text-[12px] font-medium text-[var(--color-text-contrast)] transition-opacity hover:opacity-90 active:scale-[0.98] disabled:opacity-40"
                               aria-label={`安装技能 ${skill.name}`}
                             >
                               {busyId === skill.id ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <span className="text-[14px] leading-none" aria-hidden="true">+</span>}

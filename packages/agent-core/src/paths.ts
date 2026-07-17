@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { existsSync, lstatSync, mkdirSync, readlinkSync, symlinkSync, unlinkSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
  *   <repo>/
  *     packages/agent-core/src/paths.ts  ← here
  *     skills/solo-design/
+ *     skills/solo-prototype/
  *     .data/sessions/...
  */
 
@@ -17,7 +18,13 @@ const __filename = fileURLToPath(import.meta.url)
 export const REPO_ROOT = resolve(dirname(__filename), '../../..')
 
 export const SOLO_DESIGN_SKILL_DIR = join(REPO_ROOT, 'skills', 'solo-design')
+export const SOLO_PROTOTYPE_SKILL_DIR = join(REPO_ROOT, 'skills', 'solo-prototype')
+/** @deprecated solo-design scripts; prefer PROTOTYPE_SCRIPT_DIR */
 export const SCRIPT_DIR = join(SOLO_DESIGN_SKILL_DIR, 'script')
+export const PROTOTYPE_SCRIPT_DIR = join(SOLO_PROTOTYPE_SKILL_DIR, 'script')
+
+/** Official skill script roots allowed by bash permission gate */
+export const ALLOWED_SCRIPT_DIRS = [PROTOTYPE_SCRIPT_DIR] as const
 
 /** 仓库内 bundled 资源根：默认提供的设计库、icon、模板等（git 共享） */
 export const ASSETS_DIR = join(REPO_ROOT, 'assets')
@@ -28,6 +35,8 @@ export const BUNDLED_DESIGN_LIBRARIES_DIR = join(ASSETS_DIR, 'design-libraries')
 export const PROJECT_CLAUDE_DIR = join(REPO_ROOT, '.claude')
 export const PROJECT_SKILLS_DIR = join(PROJECT_CLAUDE_DIR, 'skills')
 export const PROJECT_SETTINGS_PATH = join(PROJECT_CLAUDE_DIR, 'settings.json')
+/** SDK Skill 工具发现路径：.claude/skills/solo-prototype → skills/solo-prototype */
+export const SOLO_PROTOTYPE_SKILL_LINK = join(PROJECT_SKILLS_DIR, 'solo-prototype')
 
 /** Alias kept for callers that used PROJECT_ROOT */
 export const PROJECT_ROOT = REPO_ROOT
@@ -56,6 +65,46 @@ export const SESSIONS_ROOT = getSessionsRoot()
 /** @deprecated prefer getDesignLibrariesRoot() */
 export const DESIGN_LIBRARIES_ROOT = getDesignLibrariesRoot()
 
+/**
+ * Ensure SDK can discover vendored solo-prototype via Skill tool.
+ * Creates `.claude/skills/solo-prototype` → `../../skills/solo-prototype` (relative symlink).
+ */
+export function ensureSoloPrototypeSkillLink(): void {
+  if (!existsSync(SOLO_PROTOTYPE_SKILL_DIR)) {
+    console.warn(`[paths] solo-prototype skill missing: ${SOLO_PROTOTYPE_SKILL_DIR}`)
+    return
+  }
+  if (!existsSync(PROJECT_SKILLS_DIR)) {
+    mkdirSync(PROJECT_SKILLS_DIR, { recursive: true })
+  }
+
+  const linkPath = SOLO_PROTOTYPE_SKILL_LINK
+  const targetAbs = resolve(SOLO_PROTOTYPE_SKILL_DIR)
+  const desiredRel = relative(PROJECT_SKILLS_DIR, SOLO_PROTOTYPE_SKILL_DIR) || '.'
+
+  try {
+    const st = lstatSync(linkPath)
+    if (st.isSymbolicLink()) {
+      const current = readlinkSync(linkPath)
+      const currentAbs = resolve(PROJECT_SKILLS_DIR, current)
+      if (currentAbs === targetAbs) return
+      unlinkSync(linkPath)
+    } else if (st.isDirectory() || st.isFile()) {
+      // Real install / copy — leave alone; Skill tool can still load it.
+      console.warn(
+        `[paths] ${linkPath} exists and is not a symlink; leave as-is (SDK will use this copy)`,
+      )
+      return
+    }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code !== 'ENOENT') throw err
+  }
+
+  symlinkSync(desiredRel, linkPath)
+  console.log(`[paths] linked ${linkPath} → ${desiredRel}`)
+}
+
 export function ensureDataRoot(): void {
   // 注意：getDesignLibrariesRoot() 可能指向仓库 bundled assets（git 共享），
   // 这里不自动 mkdir，避免意外在仓库里创建空目录。bundled 缺失即视为环境问题。
@@ -68,6 +117,7 @@ export function ensureDataRoot(): void {
   if (!existsSync(getDesignLibrariesRoot())) {
     console.warn(`[paths] design libraries root missing: ${getDesignLibrariesRoot()}`)
   }
+  ensureSoloPrototypeSkillLink()
 }
 
 export function sessionDir(sessionId: string): string {
@@ -94,5 +144,5 @@ export function ensureWorkspaceRoot(): void {
 /** @deprecated use getSessionsRoot / sessionWorkspacePath */
 export const WORKSPACE_ROOT = SESSIONS_ROOT
 
-/** @deprecated use SOLO_DESIGN_SKILL_DIR */
-export const SKILL_ROOT = SOLO_DESIGN_SKILL_DIR
+/** @deprecated use SOLO_PROTOTYPE_SKILL_DIR */
+export const SKILL_ROOT = SOLO_PROTOTYPE_SKILL_DIR

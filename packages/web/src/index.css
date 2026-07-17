@@ -94,26 +94,26 @@
   --color-bg-inverse: var(--color-grey-1100);
   --color-bg-contrast: var(--color-grey-1000);
   --color-bg-button: var(--color-grey-50);
-  --color-bg-accent: var(--color-blue-600);
-  --color-bg-accent-secondary: var(--color-purple-700);
+  --color-bg-accent: var(--color-grey-1000);
+  --color-bg-accent-secondary: var(--color-grey-700);
 
   --color-text-base: var(--color-grey-1100);
   --color-text-muted: var(--color-grey-700);
   --color-text-faint: var(--color-grey-600);
   --color-text-inverse: var(--color-grey-50);
   --color-text-contrast: var(--color-grey-50);
-  --color-text-accent: var(--color-blue-600);
-  --color-text-accent-hover: var(--color-blue-700);
+  --color-text-accent: var(--color-grey-800);
+  --color-text-accent-hover: var(--color-grey-1100);
 
   --color-icon-base: var(--color-grey-800);
   --color-icon-muted: var(--color-grey-600);
-  --color-icon-accent: var(--color-blue-600);
+  --color-icon-accent: var(--color-grey-800);
 
   /* border-* → 边框（用 alpha 而非实色，跨主题通用）*/
   --color-border-muted: var(--alpha-dark-8);
   --color-border-base: var(--alpha-dark-10);
   --color-border-strong: var(--alpha-dark-20);
-  --color-border-focus: var(--color-blue-500);
+  --color-border-focus: var(--alpha-dark-40);
 
   /* state-* → 语义状态色 */
   --color-state-success-bg: var(--color-green-100);
@@ -122,8 +122,8 @@
   --color-state-warning-fg: var(--color-yellow-800);
   --color-state-danger-bg: var(--color-red-100);
   --color-state-danger-fg: var(--color-red-800);
-  --color-state-info-bg: var(--color-blue-100);
-  --color-state-info-fg: var(--color-blue-800);
+  --color-state-info-bg: var(--color-grey-200);
+  --color-state-info-fg: var(--color-grey-800);
 
   /* ── 字体 ── */
   --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
@@ -209,25 +209,25 @@
   --color-bg-inverse: var(--color-grey-50);
   --color-bg-contrast: var(--color-grey-700);
   --color-bg-button: var(--alpha-light-6);
-  --color-bg-accent: var(--color-blue-600);
-  --color-bg-accent-secondary: var(--color-purple-400);
+  --color-bg-accent: var(--color-grey-100);
+  --color-bg-accent-secondary: var(--color-grey-400);
 
   --color-text-base: var(--color-grey-100);
   --color-text-muted: var(--color-grey-500);
   --color-text-faint: var(--color-grey-600);
   --color-text-inverse: var(--color-grey-1100);
   --color-text-contrast: var(--color-grey-50);
-  --color-text-accent: var(--color-blue-400);
-  --color-text-accent-hover: var(--color-blue-300);
+  --color-text-accent: var(--color-grey-300);
+  --color-text-accent-hover: var(--color-grey-100);
 
   --color-icon-base: var(--color-grey-400);
   --color-icon-muted: var(--color-grey-600);
-  --color-icon-accent: var(--color-blue-400);
+  --color-icon-accent: var(--color-grey-300);
 
   --color-border-muted: var(--alpha-light-8);
   --color-border-base: var(--alpha-light-10);
   --color-border-strong: var(--alpha-light-20);
-  --color-border-focus: var(--color-blue-500);
+  --color-border-focus: var(--alpha-light-40);
 
   --color-state-success-bg: var(--color-green-1200);
   --color-state-success-fg: var(--color-green-500);
@@ -235,8 +235,8 @@
   --color-state-warning-fg: var(--color-yellow-500);
   --color-state-danger-bg: var(--color-red-1200);
   --color-state-danger-fg: var(--color-red-500);
-  --color-state-info-bg: var(--color-blue-100);
-  --color-state-info-fg: var(--color-blue-400);
+  --color-state-info-bg: var(--color-grey-900);
+  --color-state-info-fg: var(--color-grey-300);
 
   --elevation-raised:
     0px 2px 4px 0px var(--alpha-dark-30),
@@ -399,18 +399,18 @@
     background-image: linear-gradient(var(--alpha-light-24), var(--alpha-light-24)), linear-gradient(var(--color-bg-contrast), var(--color-bg-contrast));
   }
 
-  /* accent 变体（蓝色强调）*/
+  /* accent 变体 → 近黑主 CTA（Claude Code 风格，不再用蓝）*/
   [data-component="button"][data-variant="accent"] {
-    background: var(--color-bg-accent);
-    color: var(--color-text-inverse);
+    background: var(--color-bg-contrast);
+    color: var(--color-text-contrast);
     box-shadow: var(--elevation-button-contrast);
     text-shadow: 0 0.5px 0.5px rgba(0,0,0,0.3);
   }
   [data-component="button"][data-variant="accent"]:hover {
-    background-image: linear-gradient(var(--alpha-light-12), var(--alpha-light-12)), linear-gradient(var(--color-bg-accent), var(--color-bg-accent));
+    background-image: linear-gradient(var(--alpha-light-12), var(--alpha-light-12)), linear-gradient(var(--color-bg-contrast), var(--color-bg-contrast));
   }
   [data-component="button"][data-variant="accent"]:active {
-    background-image: linear-gradient(var(--alpha-light-24), var(--alpha-light-24)), linear-gradient(var(--color-bg-accent), var(--color-bg-accent));
+    background-image: linear-gradient(var(--alpha-light-24), var(--alpha-light-24)), linear-gradient(var(--color-bg-contrast), var(--color-bg-contrast));
   }
 
   /* danger 变体 */
@@ -1049,9 +1049,318 @@
   color: var(--color-blue-300);
 }
 
-/* ── AskUserQuestion：停靠在输入框上方（非对话流悬浮提示）── */
+/* ── AskUserQuestion：Claude Code 风格卡片（停靠输入框上方）── */
 .ask-user-dock {
   margin-bottom: 10px;
+}
+
+.ask-user-card,
+[data-component="ask-user-card"] {
+  width: 100%;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 0.5px solid var(--color-border-base);
+  background: var(--color-bg-base);
+  box-shadow: var(--elevation-floating, 0 8px 28px rgba(0, 0, 0, 0.08));
+  font-family: var(--font-sans);
+}
+
+[data-slot="ask-user-header"] {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 16px 8px;
+}
+
+[data-slot="ask-user-title-block"] {
+  min-width: 0;
+  flex: 1;
+}
+
+[data-slot="ask-user-header-label"] {
+  margin-bottom: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--color-text-faint);
+}
+
+[data-slot="ask-user-question"] {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+  letter-spacing: -0.01em;
+  color: var(--color-text-base);
+}
+
+[data-slot="ask-user-hint"] {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--color-text-faint);
+}
+
+[data-slot="ask-user-header-actions"] {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+[data-slot="ask-user-stepper"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--color-text-faint);
+}
+
+[data-slot="ask-user-step-label"] {
+  min-width: 3.2em;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+
+[data-slot="ask-user-step-btn"],
+[data-slot="ask-user-close"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-faint);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+[data-slot="ask-user-step-btn"]:hover:not(:disabled),
+[data-slot="ask-user-close"]:hover:not(:disabled) {
+  background: var(--color-bg-layer-2);
+  color: var(--color-text-base);
+}
+
+[data-slot="ask-user-step-btn"]:disabled,
+[data-slot="ask-user-close"]:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+[data-slot="ask-user-options"] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 10px 8px;
+}
+
+[data-slot="ask-user-option"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+[data-slot="ask-user-option"]:hover,
+[data-slot="ask-user-option"][data-focused="true"],
+[data-slot="ask-user-option"][data-picked="true"] {
+  background: var(--color-bg-layer-2);
+}
+
+[data-slot="ask-user-option-main"] {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+[data-slot="ask-user-option-label"] {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--color-text-base);
+}
+
+[data-slot="ask-user-option-desc"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 440;
+  line-height: 18px;
+  color: var(--color-text-muted);
+}
+
+[data-slot="ask-user-option-check"] {
+  flex-shrink: 0;
+  color: var(--color-text-base);
+}
+
+[data-slot="ask-user-option-keys"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+[data-slot="ask-kbd-mini"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--color-bg-base);
+  border: 0.5px solid var(--color-border-base);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--color-text-faint);
+}
+
+[data-slot="ask-user-other"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 10px 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  cursor: text;
+  transition: background-color 0.12s ease;
+}
+
+[data-slot="ask-user-other"][data-focused="true"],
+[data-slot="ask-user-other"][data-picked="true"] {
+  background: var(--color-bg-layer-2);
+}
+
+[data-slot="ask-user-other-label"] {
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-base);
+}
+
+[data-slot="ask-user-other-input"] {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  border-bottom: 1px solid var(--color-border-base);
+  border-radius: 0;
+  background: transparent;
+  padding: 2px 0 4px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--color-text-base);
+  outline: none;
+}
+
+[data-slot="ask-user-other-input"]::placeholder {
+  color: var(--color-text-faint);
+}
+
+[data-slot="ask-user-other-input"]:focus {
+  border-bottom-color: var(--color-text-muted);
+}
+
+[data-slot="ask-user-other-count"] {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-faint);
+}
+
+[data-slot="ask-user-footer"] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px 14px;
+}
+
+[data-slot="ask-user-btn-cancel"],
+[data-slot="ask-user-btn-primary"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px 0 14px;
+  border: none;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: opacity 0.12s ease, transform 0.1s ease;
+}
+
+[data-slot="ask-user-btn-cancel"] {
+  background: var(--color-bg-layer-2);
+  color: var(--color-text-base);
+}
+
+[data-slot="ask-user-btn-primary"] {
+  background: var(--color-grey-1000, #1a1a1a);
+  color: var(--color-grey-50, #fafafa);
+}
+
+[data-color-scheme="dark"] [data-slot="ask-user-btn-primary"] {
+  background: var(--color-grey-100, #f0f0f0);
+  color: var(--color-grey-1000, #141414);
+}
+
+[data-slot="ask-user-btn-cancel"]:hover:not(:disabled),
+[data-slot="ask-user-btn-primary"]:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+[data-slot="ask-user-btn-cancel"]:active:not(:disabled),
+[data-slot="ask-user-btn-primary"]:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+[data-slot="ask-user-btn-cancel"]:disabled,
+[data-slot="ask-user-btn-primary"]:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+[data-slot="ask-kbd"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-bg-base) 55%, transparent);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--color-text-muted);
+}
+
+[data-slot="ask-kbd"][data-on-dark="true"] {
+  background: color-mix(in srgb, #fff 18%, transparent);
+  color: color-mix(in srgb, #fff 85%, transparent);
+}
+
+[data-color-scheme="dark"] [data-slot="ask-kbd"][data-on-dark="true"] {
+  background: color-mix(in srgb, #000 12%, transparent);
+  color: color-mix(in srgb, #000 70%, transparent);
 }
 
 /* ── user-message：右对齐气泡（opencode new-layout 规范）── */
@@ -1131,8 +1440,144 @@
   font-size: 13px;
   line-height: 1.7;
   color: var(--color-text-base);
-  white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* 纯文本兜底（无 markdown 时） */
+[data-slot="text-part-body"]:not([data-markdown="true"]) {
+  white-space: pre-wrap;
+}
+
+/* assistant markdown：安静、近 mono 工具风，不做大字号博客排版 */
+[data-slot="text-part-body"][data-markdown="true"] > :first-child {
+  margin-top: 0;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] > :last-child {
+  margin-bottom: 0;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] p {
+  margin: 0.55em 0;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] h1,
+[data-slot="text-part-body"][data-markdown="true"] h2,
+[data-slot="text-part-body"][data-markdown="true"] h3,
+[data-slot="text-part-body"][data-markdown="true"] h4 {
+  margin: 1em 0 0.4em;
+  font-weight: 600;
+  color: var(--color-text-base);
+  letter-spacing: -0.01em;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] h1 {
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] h2 {
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] h3,
+[data-slot="text-part-body"][data-markdown="true"] h4 {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] ul,
+[data-slot="text-part-body"][data-markdown="true"] ol {
+  margin: 0.45em 0;
+  padding-left: 1.25em;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] li {
+  margin: 0.2em 0;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] li > p {
+  margin: 0.15em 0;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] strong {
+  font-weight: 600;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] a {
+  color: var(--color-text-base);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: var(--color-border-strong);
+}
+
+[data-slot="text-part-body"][data-markdown="true"] a:hover {
+  text-decoration-color: var(--color-text-muted);
+}
+
+[data-slot="text-part-body"][data-markdown="true"] hr {
+  margin: 0.9em 0;
+  border: none;
+  border-top: 1px solid var(--color-border-muted);
+}
+
+[data-slot="text-part-body"][data-markdown="true"] blockquote {
+  margin: 0.55em 0;
+  padding-left: 0.75em;
+  border-left: 2px solid var(--color-border-muted);
+  color: var(--color-text-muted);
+}
+
+[data-slot="md-inline-code"] {
+  padding: 0.1em 0.35em;
+  border-radius: 3px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  background: var(--color-bg-layer-2);
+  color: var(--color-text-base);
+}
+
+[data-slot="md-code-block"] {
+  margin: 0.65em 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-muted);
+  background: var(--color-bg-layer-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+  white-space: pre;
+}
+
+[data-slot="md-code-block"] code {
+  font-family: inherit;
+  font-size: inherit;
+  background: transparent;
+  padding: 0;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] table {
+  display: block;
+  width: 100%;
+  margin: 0.65em 0;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] th,
+[data-slot="text-part-body"][data-markdown="true"] td {
+  padding: 4px 8px;
+  border: 1px solid var(--color-border-muted);
+  text-align: left;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] th {
+  font-weight: 600;
+  background: var(--color-bg-layer-2);
 }
 
 [data-slot="text-part-copy-wrapper"] {
@@ -1297,7 +1742,9 @@
 [data-component="tool-param-tooltip"] {
   position: fixed;
   z-index: 80;
-  max-width: min(420px, 70vw);
+  max-width: min(560px, 85vw);
+  max-height: min(320px, 50vh);
+  overflow-y: auto;
   padding: 8px 10px;
   border-radius: 8px;
   background: var(--color-grey-1000);
@@ -1489,6 +1936,22 @@
   margin-top: 4px;
 }
 
+[data-slot="bash-copy"] {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+[data-component="bash-output"]:hover [data-slot="bash-copy"],
+[data-component="bash-output"]:focus-within [data-slot="bash-copy"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 [data-slot="bash-scroll"] {
   width: 100%;
   overflow-y: auto;
@@ -1499,6 +1962,10 @@
 
 [data-slot="bash-scroll"]::-webkit-scrollbar {
   display: none;
+}
+
+[data-slot="reasoning-scroll"] {
+  scrollbar-width: thin;
 }
 
 [data-slot="bash-pre"] {

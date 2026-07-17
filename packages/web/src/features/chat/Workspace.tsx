@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, forwardRef, useCallback, useMemo } from 'react'
-import { Send, Loader2, Square, Sparkles, Layout, ShoppingBag, Palette, Check, ChevronDown, PanelLeft, PanelRight, X, Copy, ArrowDown, Monitor } from 'lucide-react'
+import { Send, Loader2, Square, Palette, Check, ChevronDown, ChevronUp, PanelLeft, PanelRight, X, Copy, ArrowDown, Monitor } from 'lucide-react'
 import type { ChatSession, Message, AskUserQuestionItem, DesignLibrary, Part } from '../../types'
 import { messagePreviewText } from '../../types'
 import { AgentTimeline } from './AgentTimeline'
@@ -107,6 +107,19 @@ export function Workspace({
     }
   }
 
+  /** 取消 = 提交空答案 → agent deny AskUserQuestion（与 SDK canUseTool 约定一致） */
+  async function handleCancelAnswers() {
+    if (!pendingQuestion || answering) return
+    setAnswering(true)
+    try {
+      await onAnswer(pendingQuestion.questions.map(() => ''))
+      setQuestionAnswers([])
+      setCustomTexts([])
+    } catch {
+      setAnswering(false)
+    }
+  }
+
   function selectAnswer(questionIndex: number, label: string, multiSelect: boolean) {
     setQuestionAnswers(prev => {
       const next = [...prev]
@@ -120,6 +133,14 @@ export function Workspace({
       }
       return next
     })
+    // 选预设选项时清空「其他」草稿（单选）
+    if (!multiSelect && label !== CUSTOM_OPTION) {
+      setCustomTexts(prev => {
+        const next = [...prev]
+        next[questionIndex] = ''
+        return next
+      })
+    }
   }
 
   function setCustomText(questionIndex: number, text: string) {
@@ -128,16 +149,33 @@ export function Workspace({
       next[questionIndex] = text
       return next
     })
+    const multi = pendingQuestion?.questions[questionIndex]?.multiSelect ?? false
+    setQuestionAnswers(prev => {
+      const next = [...prev]
+      const current = next[questionIndex] || []
+      if (text.trim()) {
+        if (multi) {
+          next[questionIndex] = current.includes(CUSTOM_OPTION) ? current : [...current, CUSTOM_OPTION]
+        } else {
+          next[questionIndex] = [CUSTOM_OPTION]
+        }
+      } else {
+        next[questionIndex] = current.filter(a => a !== CUSTOM_OPTION)
+      }
+      return next
+    })
   }
 
   const isRunning = session?.status === 'running'
   const selectedLib = libraries.find(l => l.id === selectedLibrary)
   const allQuestionsAnswered = pendingQuestion
     ? pendingQuestion.questions.every((_, i) => {
+        const custom = (customTexts[i] || '').trim()
+        if (custom) return true
         const selected = questionAnswers[i] || []
         if (selected.length === 0) return false
         if (selected.includes(CUSTOM_OPTION)) {
-          return (customTexts[i] || '').trim().length > 0
+          return custom.length > 0
         }
         return true
       })
@@ -170,8 +208,8 @@ export function Workspace({
               {session?.title || '新建设计'}
             </h1>
             {isRunning && (
-              <div className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--color-state-info-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-text-accent)]">
-                <Loader2 size={10} className="animate-spin" aria-hidden="true" />
+              <div className="flex shrink-0 items-center gap-1.5 text-[12px] text-[var(--color-text-muted)]">
+                <Loader2 size={11} className="animate-spin" aria-hidden="true" />
                 执行中
               </div>
             )}
@@ -191,7 +229,7 @@ export function Workspace({
               >
                 <PanelRight size={15} aria-hidden="true" />
                 {!!canvasPageCount && canvasPageCount > 0 && !rightPanelOpen && (
-                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--color-bg-accent)] px-1 text-[9px] font-bold text-[var(--color-text-inverse)]">
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-md bg-[var(--color-bg-layer-3)] px-1 text-[9px] font-medium tabular-nums text-[var(--color-text-base)]">
                     {canvasPageCount}
                   </span>
                 )}
@@ -231,13 +269,15 @@ export function Workspace({
                   onSelect={selectAnswer}
                   onCustomText={setCustomText}
                   onSubmit={handleSubmitAnswers}
+                  onCancel={handleCancelAnswers}
                   canSubmit={allQuestionsAnswered && !answering}
                   submitting={answering}
                 />
               </div>
             )}
             <div
-              className="rounded-xl border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-raised)] transition-[border-color,box-shadow] focus-within:border-[var(--color-border-focus)] focus-within:shadow-[0_0_0_3px_var(--alpha-dark-8),var(--elevation-raised)]"
+              data-component="composer-shell"
+              className="rounded-[16px] border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-raised)] transition-[border-color,box-shadow] focus-within:border-[var(--color-border-strong)]"
             >
               <ComposerEditor
                 editorRef={editorRef}
@@ -262,8 +302,8 @@ export function Workspace({
                     onToggle={() => setShowPacks(v => !v)}
                     onSelect={(id) => { onSelectLibrary(id); setShowPacks(false) }}
                   />
-                  <div className="hidden items-center gap-1 text-[11px] text-[var(--color-text-faint)] sm:flex">
-                    <kbd className="rounded border border-[var(--color-border-base)] bg-[var(--color-bg-layer-2)] px-1.5 py-0.5 font-sans text-[10px]">Enter</kbd>
+                  <div className="hidden items-center gap-1.5 text-[11px] text-[var(--color-text-faint)] sm:flex">
+                    <kbd data-slot="ask-kbd">↵</kbd>
                     <span>发送</span>
                   </div>
                 </div>
@@ -272,20 +312,20 @@ export function Workspace({
                     <button
                       onClick={onStop}
                       disabled={stopping}
-                      className="flex h-7 items-center gap-1.5 rounded-md bg-[var(--color-state-danger-fg)] px-3 text-[12px] font-medium text-[var(--color-text-inverse)] transition-colors active:scale-95 disabled:opacity-60"
+                      className="flex h-8 items-center gap-1.5 rounded-[10px] bg-[var(--color-bg-layer-2)] px-3 text-[12px] font-medium text-[var(--color-text-base)] transition-opacity hover:opacity-90 active:scale-[0.98] disabled:opacity-50"
                       title="停止执行"
                       aria-label="停止执行"
                     >
                       {stopping
                         ? <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-                        : <Square size={12} className="fill-current" aria-hidden="true" />}
+                        : <Square size={11} className="fill-current" aria-hidden="true" />}
                       停止
                     </button>
                   )}
                   <button
                     onClick={handleSubmit}
                     disabled={!canSend}
-                    className="flex h-7 w-7 items-center justify-center rounded-md bg-[var(--color-bg-accent)] text-[var(--color-text-inverse)] transition-colors active:scale-95 disabled:opacity-30"
+                    className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-[var(--color-bg-contrast)] text-[var(--color-text-contrast)] transition-opacity hover:opacity-90 active:scale-[0.98] disabled:opacity-30"
                     title={isRunning ? '追加指令（注入当前会话）' : '发送'}
                     aria-label="发送消息"
                   >
@@ -326,7 +366,7 @@ function ResourcePackPicker({
         aria-haspopup="listbox"
         className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
           selectedLib
-            ? 'bg-[var(--color-state-info-bg)] text-[var(--color-text-accent)]'
+            ? 'bg-[var(--color-bg-layer-2)] text-[var(--color-text-base)]'
             : 'text-[var(--color-text-faint)] hover:bg-[var(--color-bg-layer-2)] hover:text-[var(--color-text-base)]'
         }`}
         title="选择设计系统"
@@ -376,12 +416,12 @@ function ResourcePackPicker({
                   onClick={() => onSelect(lib.id)}
                   onMouseEnter={() => setHoveredId(lib.id)}
                   onFocus={() => setHoveredId(lib.id)}
-                  className={`flex w-full items-center gap-2 border-t border-[var(--color-border-muted)] px-3 py-2 text-left hover:bg-[var(--alpha-dark-4)] ${lib.id === selectedLibrary ? 'bg-[var(--color-state-info-bg)]' : ''}`}
+                  className={`flex w-full items-center gap-2 border-t border-[var(--color-border-muted)] px-3 py-2 text-left hover:bg-[var(--alpha-dark-4)] ${lib.id === selectedLibrary ? 'bg-[var(--color-bg-layer-2)]' : ''}`}
                 >
-                  <span className={`min-w-0 flex-1 truncate text-[12px] font-medium ${lib.id === selectedLibrary ? 'text-[var(--color-text-accent)]' : 'text-[var(--color-text-base)]'}`}>
+                  <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-[var(--color-text-base)]">
                     {lib.name}
                   </span>
-                  {lib.id === selectedLibrary && <Check size={12} className="shrink-0 text-[var(--color-text-accent)]" aria-hidden="true" />}
+                  {lib.id === selectedLibrary && <Check size={12} className="shrink-0 text-[var(--color-text-muted)]" aria-hidden="true" />}
                 </button>
               ))}
             </div>
@@ -411,67 +451,50 @@ function ResourcePackPicker({
 function WelcomeState({ onPick, disabled }: { onPick: (text: string) => void; disabled: boolean }) {
   const examples = [
     {
-      icon: Layout,
       title: 'SaaS 着陆页',
       desc: 'Hero + 功能卡片 + 定价方案 + Footer',
       prompt: '设计一个 SaaS 产品着陆页，包含导航栏、Hero 区域、功能特性（3 列卡片）、定价方案（3 个套餐）、客户评价、Footer',
-      gradient: 'from-sky-100 via-cyan-100 to-blue-100',
     },
     {
-      icon: ShoppingBag,
       title: '电商详情页',
       desc: '商品图 + 规格 + 评价 + 购买',
       prompt: '设计一个电商商品详情页，包含商品图片、标题、价格、规格选择、购买按钮、商品描述、评价区域',
-      gradient: 'from-orange-100 via-rose-100 to-amber-100',
     },
     {
-      icon: Sparkles,
       title: '单按钮组件',
       desc: '渐变色 + hover 动效',
       prompt: '设计一个现代风格的蓝色渐变按钮，带 hover 效果和点击动画',
-      gradient: 'from-violet-100 via-fuchsia-100 to-purple-100',
     },
   ]
   return (
-    <div className="flex flex-1 items-center justify-center overflow-y-auto px-6 py-8">
-      <div className="w-full max-w-[560px]">
-        <div className="mb-6 text-center">
-          <div className="mb-3 inline-flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-[var(--color-bg-accent)] to-[var(--color-bg-accent-secondary)] shadow-[var(--elevation-raised)]">
-            <Sparkles size={22} className="text-[var(--color-text-inverse)]" aria-hidden="true" />
-          </div>
-          <h2 className="mb-1.5 text-[20px] font-semibold tracking-tight">
+    <div className="flex flex-1 items-center justify-center overflow-y-auto px-6 py-10">
+      <div className="w-full max-w-[480px]">
+        <div className="mb-8">
+          <h2 className="mb-1.5 text-[18px] font-semibold tracking-tight text-[var(--color-text-base)]">
             用 AI 做设计
           </h2>
-          <p className="text-[13px] text-[var(--color-text-faint)]">
+          <p className="text-[13px] leading-5 text-[var(--color-text-muted)]">
             描述需求，生成可预览的 HTML 页面原型
           </p>
         </div>
-        <p className="mb-3 text-[11px] font-medium uppercase tracking-wider text-[var(--color-text-faint)]">
-          快速开始
-        </p>
-        <div className="grid grid-cols-1 gap-2.5">
-          {examples.map((ex) => {
-            const Icon = ex.icon
-            return (
-              <button
-                key={ex.title}
-                onClick={() => !disabled && onPick(ex.prompt)}
-                disabled={disabled}
-                className="group flex items-center gap-3 overflow-hidden rounded-lg border border-[var(--color-border-muted)] bg-[var(--color-bg-base)] p-3 text-left transition-[border-color,box-shadow,transform] hover:border-[var(--color-text-accent)]/30 hover:shadow-[var(--elevation-raised)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br ${ex.gradient}`}>
-                  <Icon size={18} className="text-[var(--color-text-muted)] opacity-70 transition-transform group-hover:scale-110" aria-hidden="true" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-medium text-[var(--color-text-base)]">{ex.title}</div>
-                  <div className="mt-0.5 truncate text-[12px] text-[var(--color-text-faint)]">{ex.desc}</div>
-                </div>
-              </button>
-            )
-          })}
+        <div className="flex flex-col gap-0.5">
+          {examples.map((ex) => (
+            <button
+              key={ex.title}
+              type="button"
+              onClick={() => !disabled && onPick(ex.prompt)}
+              disabled={disabled}
+              className="group flex w-full items-center gap-3 rounded-[10px] px-3 py-2.5 text-left transition-colors hover:bg-[var(--color-bg-layer-2)] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-semibold text-[var(--color-text-base)]">{ex.title}</div>
+                <div className="mt-0.5 truncate text-[12px] text-[var(--color-text-muted)]">{ex.desc}</div>
+              </div>
+            </button>
+          ))}
         </div>
-        <p className="mt-4 text-center text-[12px] text-[var(--color-text-faint)]">
-          或在下方输入框直接描述你的设计需求
+        <p className="mt-6 text-[12px] text-[var(--color-text-faint)]">
+          或在下方输入框直接描述需求
         </p>
       </div>
     </div>
@@ -629,11 +652,13 @@ function MessageRow({ message, streaming }: {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// 问题面板 — Agent 向用户提问
+// 问题面板 — Claude Code 风格 AskUserQuestion（扁平行 + 键盘提示）
 // ════════════════════════════════════════════════════════════════════════════
 
+const CUSTOM_MAX_LEN = 500
+
 function QuestionsPanel({
-  questions, answers, customTexts, onSelect, onCustomText, onSubmit, canSubmit, submitting,
+  questions, answers, customTexts, onSelect, onCustomText, onSubmit, onCancel, canSubmit, submitting,
 }: {
   questions: AskUserQuestionItem[]
   answers: string[][]
@@ -641,180 +666,261 @@ function QuestionsPanel({
   onSelect: (questionIndex: number, label: string, multiSelect: boolean) => void
   onCustomText: (questionIndex: number, text: string) => void
   onSubmit: () => void
+  onCancel: () => void
   canSubmit: boolean
   submitting?: boolean
 }) {
   const [tab, setTab] = useState(0)
+  /** 键盘高亮行：0..options.length-1 为预设，options.length 为「其他」 */
+  const [focusIdx, setFocusIdx] = useState(0)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const otherInputRef = useRef<HTMLInputElement>(null)
   const total = questions.length
-  // 新一轮提问到来时回到第一题（questions 引用变化即触发）
-  useEffect(() => { setTab(0) }, [questions])
+
+  useEffect(() => {
+    setTab(0)
+    setFocusIdx(0)
+  }, [questions])
 
   const current = Math.min(tab, total - 1)
   const q = questions[current]
+  const multi = q?.multiSelect ?? false
+  const selected = answers[current] || []
+  const customText = customTexts[current] || ''
+  const customPicked = selected.includes(CUSTOM_OPTION) || customText.trim().length > 0
+  const optionCount = q?.options.length ?? 0
+  const rowCount = optionCount + 1 // + 其他
+  const isLast = current >= total - 1
+  const currentAnswered = (() => {
+    if (!q) return false
+    if (customText.trim()) return true
+    const sel = selected.filter((l) => l !== CUSTOM_OPTION)
+    return sel.length > 0
+  })()
+
+  const goNext = useCallback(() => {
+    if (isLast) {
+      if (canSubmit && !submitting) onSubmit()
+      return
+    }
+    if (!currentAnswered) return
+    setTab((t) => Math.min(t + 1, total - 1))
+    setFocusIdx(0)
+  }, [isLast, canSubmit, submitting, onSubmit, currentAnswered, total])
+
+  const goPrev = useCallback(() => {
+    setTab((t) => Math.max(t - 1, 0))
+    setFocusIdx(0)
+  }, [])
+
+  const pickFocused = useCallback(() => {
+    if (!q) return
+    if (focusIdx >= optionCount) {
+      otherInputRef.current?.focus()
+      return
+    }
+    const opt = q.options[focusIdx]
+    if (opt) onSelect(current, opt.label, multi)
+  }, [q, focusIdx, optionCount, onSelect, current, multi])
+
+  useEffect(() => {
+    const el = panelRef.current
+    if (!el) return
+    el.focus({ preventScroll: true })
+  }, [current, questions])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (submitting) return
+      const target = e.target as HTMLElement | null
+      const inOther = target === otherInputRef.current
+        || otherInputRef.current?.contains(target ?? null)
+
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onCancel()
+        return
+      }
+
+      if (e.key === 'Enter' && !e.shiftKey) {
+        if (inOther && !customText.trim() && !currentAnswered) return
+        e.preventDefault()
+        goNext()
+        return
+      }
+
+      if (inOther) return
+
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        setFocusIdx((i) => Math.min(i + 1, rowCount - 1))
+        return
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        setFocusIdx((i) => Math.max(i - 1, 0))
+        return
+      }
+      if (e.key === ' ' || e.key === 'Spacebar') {
+        e.preventDefault()
+        pickFocused()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [
+    submitting, onCancel, goNext, pickFocused, rowCount, customText, currentAnswered,
+  ])
+
+  // 切题后若 focus 越界则归零
+  useEffect(() => {
+    setFocusIdx((i) => Math.min(i, Math.max(0, rowCount - 1)))
+  }, [rowCount, current])
+
   if (!q) return null
 
-  const multi = q.multiSelect ?? false
-  const selected = answers[current] || []
-  const customPicked = selected.includes(CUSTOM_OPTION)
-  const answered = (i: number) => {
-    const sel = answers[i] || []
-    if (sel.length === 0) return false
-    if (sel.includes(CUSTOM_OPTION)) return (customTexts[i] || '').trim().length > 0
-    return true
-  }
-  const isLast = current >= total - 1
-
-  const goNext = () => {
-    if (isLast) { onSubmit(); return }
-    setTab(t => Math.min(t + 1, total - 1))
-  }
-  const goBack = () => setTab(t => Math.max(t - 1, 0))
-
-  function renderChoice(
-    key: string,
-    label: string,
-    description: string | undefined,
-    picked: boolean,
-    onClick: () => void,
-  ) {
-    return (
-      <button
-        key={key}
-        type="button"
-        onClick={onClick}
-        aria-pressed={picked}
-        className={`flex items-start gap-3 rounded-lg border p-3 text-left transition-[border-color,background-color,box-shadow] ${
-          picked
-            ? 'border-[var(--color-text-accent)]/30 bg-[var(--color-state-info-bg)]'
-            : 'border-[var(--color-border-base)] bg-[var(--color-bg-layer-1)] hover:bg-[var(--color-bg-base)]'
-        }`}
-      >
-        <span className="mt-px flex h-4 w-4 shrink-0 items-center justify-center">
-          {multi ? (
-            <span
-              className={`flex h-4 w-4 items-center justify-center rounded-[4px] border transition-colors ${
-                picked
-                  ? 'border-[var(--color-bg-accent)] bg-[var(--color-bg-accent)] text-[var(--color-text-inverse)]'
-                  : 'border-[var(--color-border-strong)]'
-              }`}
-            >
-              {picked && <Check size={11} strokeWidth={3} aria-hidden="true" />}
-            </span>
-          ) : (
-            <span
-              className={`flex h-4 w-4 items-center justify-center rounded-full border transition-colors ${
-                picked ? 'border-[var(--color-bg-accent)]' : 'border-[var(--color-border-strong)]'
-              }`}
-            >
-              {picked && <span className="h-2 w-2 rounded-full bg-[var(--color-bg-accent)]" aria-hidden="true" />}
-            </span>
-          )}
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-[13px] font-medium leading-relaxed text-[var(--color-text-base)]">{label}</span>
-          {description && (
-            <span className="text-[12px] leading-relaxed text-[var(--color-text-faint)]">{description}</span>
-          )}
-        </span>
-      </button>
-    )
-  }
+  const primaryLabel = submitting ? '提交中…' : isLast ? '提交' : '下一步'
+  const primaryDisabled = submitting || (isLast ? !canSubmit : !currentAnswered)
 
   return (
-    <div className="mb-6 animate-slide-in overflow-hidden rounded-xl border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-raised)]">
-      <div className="px-4 pt-3 pb-2">
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-accent)]">
-            {total > 1 ? `问题 ${current + 1} / ${total}` : '需要你的确认'}
-          </div>
+    <div
+      ref={panelRef}
+      tabIndex={-1}
+      data-component="ask-user-card"
+      className="ask-user-card animate-slide-in outline-none"
+      role="dialog"
+      aria-label={q.question}
+    >
+      <div data-slot="ask-user-header">
+        <div data-slot="ask-user-title-block">
+          {q.header && <div data-slot="ask-user-header-label">{q.header}</div>}
+          <h2 data-slot="ask-user-question">{q.question}</h2>
+          {multi && <div data-slot="ask-user-hint">可多选</div>}
+        </div>
+        <div data-slot="ask-user-header-actions">
           {total > 1 && (
-            <div className="flex items-center gap-1.5" role="tablist" aria-label="问题进度">
-              {questions.map((_, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => setTab(i)}
-                  aria-label={`跳到问题 ${i + 1}`}
-                  aria-current={i === current ? 'true' : undefined}
-                  className="group flex h-3 w-3 items-center justify-center rounded-full"
-                >
-                  <span
-                    className={`block h-[3px] w-3 rounded-full transition-colors ${
-                      i === current
-                        ? 'bg-[var(--color-bg-accent)]'
-                        : answered(i)
-                          ? 'bg-[var(--color-text-accent)]'
-                          : 'bg-[var(--color-border-strong)] group-hover:bg-[var(--color-text-faint)]'
-                    }`}
-                  />
-                </button>
-              ))}
+            <div data-slot="ask-user-stepper" role="group" aria-label="问题进度">
+              <button
+                type="button"
+                data-slot="ask-user-step-btn"
+                onClick={goPrev}
+                disabled={current <= 0}
+                aria-label="上一题"
+              >
+                <ChevronUp size={14} aria-hidden="true" />
+              </button>
+              <span data-slot="ask-user-step-label">{current + 1} of {total}</span>
+              <button
+                type="button"
+                data-slot="ask-user-step-btn"
+                onClick={() => {
+                  if (currentAnswered) goNext()
+                }}
+                disabled={current >= total - 1 || !currentAnswered}
+                aria-label="下一题"
+              >
+                <ChevronDown size={14} aria-hidden="true" />
+              </button>
             </div>
           )}
-        </div>
-
-        {q.header && (
-          <div className="text-[12px] font-medium text-[var(--color-text-faint)]">{q.header}</div>
-        )}
-        <div className="mt-0.5 text-[14px] font-medium leading-relaxed text-[var(--color-text-base)]">
-          {q.question}
-        </div>
-        <div className="mb-2 mt-1 text-[12px] text-[var(--color-text-faint)]">
-          {multi ? '可多选' : '单选'}
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          {q.options.map((opt) =>
-            renderChoice(
-              opt.label,
-              opt.label,
-              opt.description,
-              selected.includes(opt.label),
-              () => onSelect(current, opt.label, multi),
-            ),
-          )}
-          {renderChoice(
-            CUSTOM_OPTION,
-            '其他 / 自定义',
-            '输入你自己的答案',
-            customPicked,
-            () => onSelect(current, CUSTOM_OPTION, multi),
-          )}
-          {customPicked && (
-            <textarea
-              value={customTexts[current] || ''}
-              onChange={(e) => onCustomText(current, e.target.value)}
-              placeholder="请输入自定义答案…"
-              rows={2}
-              className="mt-0.5 w-full resize-none rounded-lg border border-[var(--color-border-base)] bg-[var(--color-bg-layer-1)] px-3 py-2 text-[13px] text-[var(--color-text-base)] placeholder:text-[var(--color-text-faint)] focus:border-[var(--color-border-focus)] focus:outline-none"
-              aria-label="自定义答案"
-            />
-          )}
+          <button
+            type="button"
+            data-slot="ask-user-close"
+            onClick={onCancel}
+            disabled={!!submitting}
+            aria-label="取消提问"
+          >
+            <X size={16} strokeWidth={1.75} aria-hidden="true" />
+          </button>
         </div>
       </div>
 
-      <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border-base)] bg-[var(--color-bg-layer-1)] px-4 py-2.5">
-        {current > 0 && (
-          <button
-            type="button"
-            onClick={goBack}
-            className="rounded-md px-3 py-1.5 text-[13px] font-medium text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-base)] hover:text-[var(--color-text-base)]"
-          >
-            上一题
-          </button>
-        )}
+      <div data-slot="ask-user-options" role="listbox" aria-multiselectable={multi || undefined}>
+        {q.options.map((opt, i) => {
+          const picked = selected.includes(opt.label)
+          const focused = focusIdx === i
+          return (
+            <button
+              key={opt.label}
+              type="button"
+              role="option"
+              aria-selected={picked}
+              data-slot="ask-user-option"
+              data-picked={picked ? 'true' : undefined}
+              data-focused={focused ? 'true' : undefined}
+              onClick={() => {
+                setFocusIdx(i)
+                onSelect(current, opt.label, multi)
+              }}
+              onMouseEnter={() => setFocusIdx(i)}
+            >
+              <span data-slot="ask-user-option-main">
+                <span data-slot="ask-user-option-label">{opt.label}</span>
+                {opt.description && (
+                  <span data-slot="ask-user-option-desc" title={opt.description}>
+                    {opt.description}
+                  </span>
+                )}
+              </span>
+              {multi && picked && (
+                <Check size={14} data-slot="ask-user-option-check" aria-hidden="true" />
+              )}
+              {focused && !multi && (
+                <span data-slot="ask-user-option-keys" aria-hidden="true">
+                  <span data-slot="ask-kbd-mini">↑</span>
+                  <span data-slot="ask-kbd-mini">↓</span>
+                </span>
+              )}
+            </button>
+          )
+        })}
+      </div>
+
+      <div
+        data-slot="ask-user-other"
+        data-focused={focusIdx === optionCount ? 'true' : undefined}
+        data-picked={customPicked ? 'true' : undefined}
+        onClick={() => {
+          setFocusIdx(optionCount)
+          otherInputRef.current?.focus()
+        }}
+      >
+        <span data-slot="ask-user-other-label">其他</span>
+        <input
+          ref={otherInputRef}
+          data-slot="ask-user-other-input"
+          type="text"
+          value={customText}
+          maxLength={CUSTOM_MAX_LEN}
+          placeholder="请输入"
+          aria-label="其他答案"
+          onChange={(e) => onCustomText(current, e.target.value)}
+          onFocus={() => setFocusIdx(optionCount)}
+        />
+        <span data-slot="ask-user-other-count">
+          {customText.length}/{CUSTOM_MAX_LEN}
+        </span>
+      </div>
+
+      <div data-slot="ask-user-footer">
         <button
           type="button"
-          onClick={goNext}
-          disabled={(isLast && !canSubmit) || !!submitting}
-          className="inline-flex items-center gap-1.5 rounded-md bg-[var(--color-bg-accent)] px-4 py-1.5 text-[13px] font-medium text-[var(--color-text-inverse)] transition-[opacity,transform] hover:opacity-90 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+          data-slot="ask-user-btn-cancel"
+          onClick={onCancel}
+          disabled={!!submitting}
         >
-          {submitting ? (
-            <>
-              <Loader2 size={13} className="animate-spin" aria-hidden="true" />
-              提交中…
-            </>
-          ) : isLast ? '确认' : '下一题'}
+          取消
+          <kbd data-slot="ask-kbd">ESC</kbd>
+        </button>
+        <button
+          type="button"
+          data-slot="ask-user-btn-primary"
+          onClick={goNext}
+          disabled={primaryDisabled}
+        >
+          {submitting && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
+          {primaryLabel}
+          {!submitting && <kbd data-slot="ask-kbd" data-on-dark="true">↵</kbd>}
         </button>
       </div>
     </div>

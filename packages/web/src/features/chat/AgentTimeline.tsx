@@ -4,6 +4,7 @@ import {
   ChevronDown, Brain, GitBranch, FileCode, FileText, Copy, Square,
 } from 'lucide-react'
 import type { Part, ToolPart, ToolState } from '../../types'
+import { MarkdownBody } from './MarkdownBody'
 
 interface Props {
   parts: Part[]
@@ -131,7 +132,7 @@ export function AgentTimeline({ parts, streaming, inline }: Props) {
               </span>
             )}
             {subAgentCount > 0 && (
-              <span className="flex items-center gap-0.5 rounded-full bg-[var(--color-bg-accent-secondary)]/10 px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-bg-accent-secondary)]" title={`${subAgentCount} 个子 Agent 调用`}>
+              <span className="flex items-center gap-0.5 rounded-md bg-[var(--color-bg-layer-2)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-text-muted)]" title={`${subAgentCount} 个子 Agent 调用`}>
                 <GitBranch size={9} aria-hidden="true" /> {subAgentCount} 子Agent
               </span>
             )}
@@ -369,10 +370,10 @@ function ReasoningGroup({ parts, gi, expanded, onToggle }: {
         type="button"
         onClick={hasMore ? onToggle : undefined}
         aria-expanded={hasMore ? expanded : undefined}
-        className="flex w-full items-start gap-1.5 py-0.5 text-left text-[13px] text-[var(--color-text-muted)] hover:text-[var(--color-text-base)]"
+        className="flex w-full items-center gap-1.5 py-0.5 text-left text-[13px] leading-5 text-[var(--color-text-muted)] hover:text-[var(--color-text-base)]"
       >
-        <Brain size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
-        <span className="min-w-0 flex-1 italic leading-[20px]">
+        <Brain size={12} className="shrink-0" aria-hidden="true" />
+        <span className="min-w-0 flex-1 italic">
           {expanded && hasMore ? (
             <span>思考{visibleParts.length > 1 ? `（${visibleParts.length} 条）` : ''}</span>
           ) : (
@@ -382,13 +383,16 @@ function ReasoningGroup({ parts, gi, expanded, onToggle }: {
         {hasMore && (
           <ChevronDown
             size={11}
-            className={`mt-1 shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
+            className={`shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`}
             aria-hidden="true"
           />
         )}
       </button>
       {expanded && hasMore && (
-        <div className="ml-[18px] space-y-1 border-l border-[var(--color-border-muted)] pl-3">
+        <div
+          data-slot="reasoning-scroll"
+          className="ml-[18px] max-h-[200px] space-y-1 overflow-y-auto border-l border-[var(--color-border-muted)] pl-3"
+        >
           {visibleParts.map((p) => {
             const text = scrub((p as { text: string }).text)
             if (!text) return null
@@ -404,16 +408,14 @@ function ReasoningGroup({ parts, gi, expanded, onToggle }: {
   )
 }
 
-/** 用户可见的 text part：始终展开，不进 ReasoningGroup */
+/** 用户可见的 text part：始终展开，不进 ReasoningGroup；Markdown 渲染 */
 function TextPartInline({ part }: { part: Part }) {
   if (part.type !== 'text') return null
   const text = part.text.replace(/<\/?think>/gi, '').trim()
   if (!text) return null
   return (
     <div data-component="text-part" className="my-2">
-      <div data-slot="text-part-body" className="whitespace-pre-wrap text-[13px] leading-[1.6] text-[var(--color-text-base)]">
-        {text}
-      </div>
+      <MarkdownBody text={text} />
     </div>
   )
 }
@@ -596,10 +598,17 @@ function BlockTool({ part, collapsed, onToggle, streaming }: {
   const output = resolveOutputWithFallback(part)
   const hasResult = output !== undefined
   const display = getToolDisplay(part.name, part.state.input || {})
-  const clickable = hasResult
+  const isBash = part.name === 'Bash' || part.name === 'RunCommand'
+  const bashCommand = isBash
+    ? String((part.state.input || {}).command || (part.state.input || {}).cmd || display.subtitleFull || display.subtitle || '')
+    : ''
+  // opencode bash：有 command 即可展开看全文（不依赖 tool_result）
+  const clickable = hasResult || (isBash && !!bashCommand)
   const isError = status === 'error'
   const isPending = status === 'pending' || status === 'running'
   const isStopped = status === 'stopped'
+  // opencode：展开后 trigger 不再重复显示 command（正文里有 `$ cmd`）
+  const showSubtitle = !isPending && !!display.subtitle && !(isBash && !collapsed)
 
   return (
     <div data-component="tool-part-wrapper">
@@ -620,11 +629,11 @@ function BlockTool({ part, collapsed, onToggle, streaming }: {
                     {display.title}
                   </span>
                 </span>
-                {!isPending && display.subtitle && (
+                {showSubtitle && (
                   <EllipsisWithTooltip
                     slot="basic-tool-tool-subtitle"
-                    text={display.subtitle}
-                    fullText={display.subtitleFull || display.subtitle}
+                    text={display.subtitle!}
+                    fullText={display.subtitleFull || display.subtitle!}
                   />
                 )}
                 {!isPending && display.args?.map((arg, i) => (
@@ -636,7 +645,7 @@ function BlockTool({ part, collapsed, onToggle, streaming }: {
                   />
                 ))}
               </div>
-              {!isPending && hasResult && (
+              {!isPending && clickable && (
                 <span data-slot="basic-tool-tool-action">
                   <ChevronDown size={11} className={`text-[var(--color-text-faint)] transition-transform ${collapsed ? '' : 'rotate-180'}`} aria-hidden="true" />
                 </span>
@@ -650,7 +659,14 @@ function BlockTool({ part, collapsed, onToggle, streaming }: {
           </div>
         </div>
       </button>
-      {!collapsed && hasResult && (
+      {!collapsed && isBash && bashCommand && (
+        <BashOutput
+          command={bashCommand}
+          output={hasResult ? output : undefined}
+          isError={isError}
+        />
+      )}
+      {!collapsed && !isBash && hasResult && (
         <ToolOutput result={output} isError={isError} filePath={display.filePath} />
       )}
     </div>
@@ -682,6 +698,53 @@ function resolveOutputWithFallback(part: ToolPart): unknown {
 // ToolOutput — 工具结果展开区（opencode tool-output 规范）
 // ════════════════════════════════════════════════════════════════════════════
 
+/** opencode bash-output：`$ command` + 输出，可滚动可复制 */
+function BashOutput({
+  command,
+  output,
+  isError,
+}: {
+  command: string
+  output?: unknown
+  isError?: boolean
+}) {
+  const [copied, setCopied] = useState(false)
+  const outText = output === undefined
+    ? ''
+    : typeof output === 'string'
+      ? output
+      : JSON.stringify(output, null, 2)
+  const text = outText ? `$ ${command}\n\n${outText}` : `$ ${command}`
+
+  const handleCopy = () => {
+    navigator.clipboard?.writeText(text).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    }).catch(() => {})
+  }
+
+  return (
+    <div data-component="bash-output">
+      <div data-slot="bash-copy">
+        <button
+          type="button"
+          onClick={handleCopy}
+          aria-label={copied ? '已复制' : '复制命令与输出'}
+          className="flex items-center gap-1 text-[11px] text-[var(--color-text-faint)] hover:text-[var(--color-text-muted)]"
+        >
+          {copied ? <CheckCircle2 size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
+          {copied ? '已复制' : '复制'}
+        </button>
+      </div>
+      <div data-slot="bash-scroll" data-scrollable tabIndex={0} role="region" aria-label="命令输出">
+        <pre data-slot="bash-pre">
+          <code className={isError ? 'text-[var(--color-state-danger-fg)]' : undefined}>{text}</code>
+        </pre>
+      </div>
+    </div>
+  )
+}
+
 function ToolOutput({ result, isError, filePath }: { result: unknown; isError?: boolean; filePath?: string }) {
   const text = typeof result === 'string' ? result : JSON.stringify(result, null, 2)
   // 有文件路径的工具（Read/Write/Edit）用 FileContent 渲染（文件头 + 行号）
@@ -707,6 +770,14 @@ function ToolOutput({ result, isError, filePath }: { result: unknown; isError?: 
 const CODE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.css', '.json', '.html', '.vue', '.svelte', '.py', '.go', '.rs', '.java'])
 const MARKDOWN_EXTENSIONS = new Set(['.md', '.mdx', '.markdown'])
 
+/** Claude Read 工具结果自带 `     1|content` 行号前缀 */
+function contentHasEmbeddedLineNumbers(text: string): boolean {
+  const sample = text.split('\n').slice(0, 8)
+  if (sample.length === 0) return false
+  const numbered = sample.filter((line) => /^\s*\d+\|/.test(line)).length
+  return numbered >= Math.min(2, sample.length) || (sample.length === 1 && /^\s*\d+\|/.test(sample[0]!))
+}
+
 function detectKind(filePath: string): 'code' | 'markdown' | 'text' {
   const lower = filePath.toLowerCase()
   for (const ext of CODE_EXTENSIONS) {
@@ -726,6 +797,7 @@ function FileContent({ filePath, text, isError }: { filePath: string; text: stri
   const directory = dirname(filePath)
   const Icon = kind === 'markdown' ? FileText : FileCode
   const lines = useMemo(() => text.split('\n'), [text])
+  const hasEmbeddedLineNumbers = useMemo(() => contentHasEmbeddedLineNumbers(text), [text])
   // 默认截断避免超大 DOM；可点「显示全部」展开完整内容（外层仍有 max-height 滚动）
   const maxLines = 200
   const truncated = !expanded && lines.length > maxLines
@@ -737,6 +809,14 @@ function FileContent({ filePath, text, isError }: { filePath: string; text: stri
       setTimeout(() => setCopied(false), 1500)
     }).catch(() => {})
   }
+
+  const codeBlock = (
+    <pre data-slot="file-pre" className={kind === 'markdown' ? 'whitespace-pre-wrap' : undefined}>
+      <code className={isError ? 'text-[var(--color-state-danger-fg)]' : 'text-[var(--color-text-muted)]'}>
+        {displayLines.join('\n')}
+      </code>
+    </pre>
+  )
 
   return (
     <div data-component="file-content" data-kind={kind} data-error={isError ? 'true' : undefined}>
@@ -762,22 +842,14 @@ function FileContent({ filePath, text, isError }: { filePath: string; text: stri
         </button>
       </div>
       <div data-slot="file-body" data-scrollable className={expanded ? 'max-h-[min(70vh,720px)]' : undefined}>
-        {kind === 'markdown' ? (
-          <pre data-slot="file-pre" className="whitespace-pre-wrap">
-            <code className={isError ? 'text-[var(--color-state-danger-fg)]' : 'text-[var(--color-text-muted)]'}>
-              {displayLines.join('\n')}
-            </code>
-          </pre>
+        {kind === 'markdown' || hasEmbeddedLineNumbers ? (
+          codeBlock
         ) : (
           <div data-slot="file-code-grid">
             <pre data-slot="file-line-numbers" aria-hidden="true">
               {displayLines.map((_, i) => (i + 1) + '\n').join('')}
             </pre>
-            <pre data-slot="file-pre">
-              <code className={isError ? 'text-[var(--color-state-danger-fg)]' : 'text-[var(--color-text-muted)]'}>
-                {displayLines.join('\n')}
-              </code>
-            </pre>
+            {codeBlock}
           </div>
         )}
       </div>
@@ -846,12 +918,12 @@ function AgentCard({ part, allParts, streaming }: {
             {isError ? (
               <AlertCircle size={13} className="text-[var(--color-state-danger-fg)]" aria-hidden="true" />
             ) : isSuccess ? (
-              <CheckCircle2 size={13} className="text-[var(--color-bg-accent-secondary)]" aria-hidden="true" />
+              <CheckCircle2 size={13} className="text-[var(--color-text-muted)]" aria-hidden="true" />
             ) : isStopped ? (
               <Square size={11} className="fill-[var(--color-text-faint)] text-[var(--color-text-faint)]" aria-hidden="true" />
             ) : (
               <span data-component="task-tool-spinner">
-                <Loader2 size={13} className="animate-spin text-[var(--color-bg-accent-secondary)]" aria-hidden="true" />
+                <Loader2 size={13} className="animate-spin text-[var(--color-text-muted)]" aria-hidden="true" />
               </span>
             )}
           </span>
@@ -863,7 +935,7 @@ function AgentCard({ part, allParts, streaming }: {
                 isError
                   ? 'bg-[var(--color-state-danger-fg)]/10 text-[var(--color-state-danger-fg)]'
                   : isSuccess
-                    ? 'bg-[var(--color-bg-accent-secondary)]/10 text-[var(--color-bg-accent-secondary)]'
+                    ? 'bg-[var(--color-bg-layer-2)] text-[var(--color-text-muted)]'
                     : 'bg-[var(--color-bg-layer-2)] text-[var(--color-text-muted)]'
               }`}>
                 {statusLabel}
@@ -1017,12 +1089,12 @@ function getToolDisplay(toolName: string, input: Record<string, unknown>): ToolD
     }
     case 'RunCommand':
     case 'Bash': {
+      // opencode：subtitle 传完整 command，由 CSS ellipsis；展开区再看全文
       const cmd = (command || '').replace(/\/Users\/[^\s]+/g, (p) => {
         const short = shortDisplayPath(p)
         return short || p.split('/').slice(-2).join('/')
       })
-      const sub = cmd.length > 80 ? `${cmd.slice(0, 77)}…` : cmd
-      return { title: '命令', subtitle: sub || undefined, subtitleFull: cmd || undefined }
+      return { title: '命令', subtitle: cmd || undefined, subtitleFull: cmd || undefined }
     }
     case 'Skill':
       // opencode: title 直接用 input.name，无 subtitle

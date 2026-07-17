@@ -67,8 +67,8 @@ export function scanAndEmitPageGenerated(
     if (prev === content) continue
 
     generatedFiles.set(relPath, content)
-    const pageName = basename(relPath, '.html')
-    const title = content.match(/<title>(.*?)<\/title>/)?.[1] || pageName
+    const pageId = canvasPageIdFromHtmlPath(relPath)
+    const title = content.match(/<title>(.*?)<\/title>/)?.[1] || basename(relPath, '.html')
     const ready = isHtmlContentReady(content)
 
     if (!ready) {
@@ -80,7 +80,7 @@ export function scanAndEmitPageGenerated(
       onEvent({
         type: 'canvas.page_generating',
         data: {
-          pageId: pageName,
+          pageId,
           title,
           description: resumeAgentId
             ? `${relPath} — empty/skeleton <main>; resume Agent(${resumeAgentId})`
@@ -100,7 +100,7 @@ export function scanAndEmitPageGenerated(
     onEvent({
       type: 'canvas.page_generated',
       data: {
-        pageId: pageName,
+        pageId,
         path: relPath,
         html: content,
         title,
@@ -122,6 +122,12 @@ export function extractHtmlTitle(content: string, fallback: string): string {
   return content.match(/<title>(.*?)<\/title>/)?.[1] || fallback
 }
 
+/** Align with .design page id convention: page-{slug} for pages/{slug}.html */
+export function canvasPageIdFromHtmlPath(relPath: string): string {
+  const slug = basename(relPath, '.html')
+  return slug.startsWith('page-') ? slug : `page-${slug}`
+}
+
 export function emitHtmlWriteCanvasEvents(
   relPath: string,
   content: string,
@@ -129,8 +135,8 @@ export function emitHtmlWriteCanvasEvents(
   deviceType?: DesignDeviceType,
   workspacePath?: string,
 ): 'generating' | 'generated' {
-  const pageName = basename(relPath, '.html')
-  const title = extractHtmlTitle(content, pageName)
+  const pageId = canvasPageIdFromHtmlPath(relPath)
+  const title = extractHtmlTitle(content, basename(relPath, '.html'))
   if (!isHtmlContentReady(content)) {
     const resumeAgentId = workspacePath ? latestResumeAgentId(workspacePath) : undefined
     console.log(
@@ -140,7 +146,7 @@ export function emitHtmlWriteCanvasEvents(
     onEvent({
       type: 'canvas.page_generating',
       data: {
-        pageId: pageName,
+        pageId,
         title,
         description: resumeAgentId
           ? `${relPath} — empty/skeleton <main>; resume Agent(${resumeAgentId})`
@@ -156,7 +162,7 @@ export function emitHtmlWriteCanvasEvents(
   onEvent({
     type: 'canvas.page_generated',
     data: {
-      pageId: pageName,
+      pageId,
       path: relPath,
       html: content,
       title,

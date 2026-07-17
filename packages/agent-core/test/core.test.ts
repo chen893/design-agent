@@ -4,11 +4,37 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 describe('paths', () => {
-  it('resolves SOLO_DESIGN_SKILL_DIR under repo skills/', async () => {
-    const { SOLO_DESIGN_SKILL_DIR, REPO_ROOT, SCRIPT_DIR } = await import('../src/paths.js')
-    expect(SOLO_DESIGN_SKILL_DIR).toBe(join(REPO_ROOT, 'skills', 'solo-design'))
-    expect(existsSync(join(SOLO_DESIGN_SKILL_DIR, 'SKILL.md'))).toBe(true)
-    expect(SCRIPT_DIR).toBe(join(SOLO_DESIGN_SKILL_DIR, 'script'))
+  it('resolves SOLO_PROTOTYPE_SKILL_DIR as the active skill', async () => {
+    const {
+      SOLO_PROTOTYPE_SKILL_DIR,
+      REPO_ROOT,
+      PROTOTYPE_SCRIPT_DIR,
+      ALLOWED_SCRIPT_DIRS,
+      SKILL_ROOT,
+    } = await import('../src/paths.js')
+    expect(SOLO_PROTOTYPE_SKILL_DIR).toBe(join(REPO_ROOT, 'skills', 'solo-prototype'))
+    expect(existsSync(join(SOLO_PROTOTYPE_SKILL_DIR, 'SKILL.md'))).toBe(true)
+    expect(PROTOTYPE_SCRIPT_DIR).toBe(join(SOLO_PROTOTYPE_SKILL_DIR, 'script'))
+    expect(existsSync(join(PROTOTYPE_SCRIPT_DIR, 'scan-minimal.mjs'))).toBe(true)
+    expect(existsSync(join(PROTOTYPE_SCRIPT_DIR, 'apply-theme-head.mjs'))).toBe(true)
+    expect(ALLOWED_SCRIPT_DIRS).toEqual([PROTOTYPE_SCRIPT_DIR])
+    expect(SKILL_ROOT).toBe(SOLO_PROTOTYPE_SKILL_DIR)
+  })
+
+  it('ensureSoloPrototypeSkillLink creates .claude/skills/solo-prototype → skills/', async () => {
+    const {
+      ensureSoloPrototypeSkillLink,
+      SOLO_PROTOTYPE_SKILL_LINK,
+      SOLO_PROTOTYPE_SKILL_DIR,
+    } = await import('../src/paths.js')
+    const { lstatSync, readlinkSync, realpathSync } = await import('node:fs')
+    ensureSoloPrototypeSkillLink()
+    expect(existsSync(join(SOLO_PROTOTYPE_SKILL_LINK, 'SKILL.md'))).toBe(true)
+    const st = lstatSync(SOLO_PROTOTYPE_SKILL_LINK)
+    if (st.isSymbolicLink()) {
+      expect(realpathSync(SOLO_PROTOTYPE_SKILL_LINK)).toBe(realpathSync(SOLO_PROTOTYPE_SKILL_DIR))
+      expect(readlinkSync(SOLO_PROTOTYPE_SKILL_LINK)).toMatch(/solo-prototype/)
+    }
   })
 })
 
@@ -136,31 +162,44 @@ describe('empty main gate + resume hint', () => {
 
     expect(status).toBe('generating')
     expect(events[0]?.type).toBe('canvas.page_generating')
+    expect(events[0]?.data.pageId).toBe('page-index')
     expect(events[0]?.data.needsResume).toBe(true)
     expect(events[0]?.data.resumeAgentId).toBe('resume-me-999')
+  })
+
+  it('canvasPageIdFromHtmlPath aligns with .design page-{slug}', async () => {
+    const { canvasPageIdFromHtmlPath } = await import('../src/workspace-scanner.js')
+    expect(canvasPageIdFromHtmlPath('pages/index.html')).toBe('page-index')
+    expect(canvasPageIdFromHtmlPath('pages/page-home.html')).toBe('page-home')
   })
 })
 
 describe('bash-script-policy', () => {
-  it('allows non-node bash and official skill scripts', async () => {
+  it('allows non-node bash and solo-prototype official scripts', async () => {
     const { evaluateBashPermission, ALLOWED_SKILL_SCRIPTS } = await import('../src/bash-script-policy.js')
-    const { SCRIPT_DIR } = await import('../src/paths.js')
+    const { PROTOTYPE_SCRIPT_DIR } = await import('../src/paths.js')
 
     expect(evaluateBashPermission('mkdir -p pages').allow).toBe(true)
-    expect(evaluateBashPermission(`node ${SCRIPT_DIR}/fill-html-head.mjs a.css b.html --replace-head`).allow).toBe(true)
-    expect(ALLOWED_SKILL_SCRIPTS).toContain('scan-design-directory.mjs')
+    expect(evaluateBashPermission(`node ${PROTOTYPE_SCRIPT_DIR}/apply-theme-head.mjs a.css b.html --replace-head`).allow).toBe(true)
+    expect(evaluateBashPermission(`node ${PROTOTYPE_SCRIPT_DIR}/scan-minimal.mjs /tmp/proj --expected-pages=4`).allow).toBe(true)
+    expect(ALLOWED_SKILL_SCRIPTS).toContain('apply-theme-head.mjs')
+    expect(ALLOWED_SKILL_SCRIPTS).toContain('scan-minimal.mjs')
   })
 
-  it('denies inline node and non-allowlisted scripts', async () => {
+  it('denies inline node, solo-design scripts, and non-allowlisted scripts', async () => {
     const { evaluateBashPermission } = await import('../src/bash-script-policy.js')
+    const { SCRIPT_DIR } = await import('../src/paths.js')
 
     const inline = evaluateBashPermission(`node -e "console.log(1)"`)
     expect(inline.allow).toBe(false)
     if (!inline.allow) expect(inline.reason).toMatch(/inline node/)
 
+    const legacy = evaluateBashPermission(`node ${SCRIPT_DIR}/fill-html-head.mjs a.css b.html`)
+    expect(legacy.allow).toBe(false)
+
     const other = evaluateBashPermission('node /tmp/evil.mjs')
     expect(other.allow).toBe(false)
-    if (!other.allow) expect(other.reason).toMatch(/not in allowlist|outside SCRIPT_DIR/)
+    if (!other.allow) expect(other.reason).toMatch(/not in allowlist|outside skill script dirs/)
   })
 })
 

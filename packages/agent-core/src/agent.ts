@@ -36,7 +36,7 @@ import {
   PROJECT_CLAUDE_DIR,
   PROJECT_ROOT,
   getDesignLibrariesRoot,
-  SOLO_DESIGN_SKILL_DIR,
+  SOLO_PROTOTYPE_SKILL_DIR,
 } from './paths.js'
 import { designServer } from './mcp-tools.js'
 import {
@@ -44,8 +44,7 @@ import {
   logBashPermissionDenied,
 } from './bash-script-policy.js'
 import {
-  pageAgent, shellAgent,
-  loadSkillMdContent, buildAppendPrompt, buildAdditionalDirectories,
+  buildAppendPrompt, buildAdditionalDirectories,
 } from './agent-definitions.js'
 import { emitAssistantPlaceholder, handleSDKMessage } from './sdk-message-handler.js'
 import type { AgentHost } from './host.js'
@@ -298,7 +297,6 @@ export async function runDesignAgent(opts: AgentRunOptions): Promise<AgentRunHan
     onError,
   } = opts
 
-  const skillMdContent = loadSkillMdContent()
   const appendPrompt = buildAppendPrompt(workspacePath, designLibrary)
   const additionalDirectories = buildAdditionalDirectories(designLibrary)
 
@@ -311,7 +309,6 @@ export async function runDesignAgent(opts: AgentRunOptions): Promise<AgentRunHan
   const sdkOptions: Options = buildSdkOptions({
     sessionId,
     workspacePath,
-    skillMdContent,
     appendPrompt,
     additionalDirectories,
     onAskUserQuestion,
@@ -324,10 +321,10 @@ export async function runDesignAgent(opts: AgentRunOptions): Promise<AgentRunHan
     `[agent] workspace: ${workspacePath}\n` +
     `[agent] designLibrary: ${designLibrary || 'none'}\n` +
     `[agent] resume: ${resumeSessionId || '(new)'}\n` +
-    `[agent] skill: solo-design (via skills option)\n` +
-    `[agent] sub-agents: page-generator, shell-generator\n` +
+    `[agent] skill: solo-prototype (Skill tool + .claude/skills symlink)\n` +
+    `[agent] sub-agents: none (main-agent only)\n` +
     `[agent] mcp tools: generate_image\n` +
-    `[agent] official scripts: Bash → ${SOLO_DESIGN_SKILL_DIR}/script/*.mjs (allowlist)\n` +
+    `[agent] official scripts: Bash → ${SOLO_PROTOTYPE_SKILL_DIR}/script/*.mjs (allowlist)\n` +
     `[agent] sandbox: ${sdkOptions.sandbox ? 'enabled' : 'disabled'}\n` +
     `[agent] model: ${(sdkOptions as any).model || 'sonnet'}, effort: ${(sdkOptions as any).effort || 'high'}`
   )
@@ -434,7 +431,6 @@ export async function runDesignAgent(opts: AgentRunOptions): Promise<AgentRunHan
 interface SdkOptionsArgs {
   sessionId: string
   workspacePath: string
-  skillMdContent: string
   appendPrompt: string
   additionalDirectories: string[]
   onAskUserQuestion: (questions: AskUserQuestionItem[]) => Promise<string[]>
@@ -449,14 +445,14 @@ function buildSdkOptions(args: SdkOptionsArgs): Options {
     // 工作目录
     cwd: args.workspacePath,
     ...(args.resume ? { resume: args.resume } : {}),
-    // 系统提示：preset + append（方案 §4.2）
+    // 系统提示：preset + 短环境 append（完整 skill 由 Skill 工具加载）
     systemPrompt: {
       type: 'preset',
       preset: 'claude_code',
-      append: args.skillMdContent + args.appendPrompt,
+      append: args.appendPrompt,
     } as any,
-    // Skill：启用 solo-design（方案 §4.2，自动把 Skill 加入 allowedTools）
-    skills: ['solo-design'],
+    // Skill：仅启用 solo-prototype（发现自 .claude/skills/solo-prototype → skills/）
+    skills: ['solo-prototype'],
     // 工具集：完整 Claude Code 工具 + 自定义 MCP
     tools: { type: 'preset', preset: 'claude_code' },
     // AskUserQuestion / Bash 故意不列入：
@@ -465,14 +461,8 @@ function buildSdkOptions(args: SdkOptionsArgs): Options {
     allowedTools: [
       'Skill', 'Read', 'Write', 'Edit', 'Glob', 'Grep',
       'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList',
-      'Agent',
       'mcp__design_agent__generate_image',
     ],
-    // 子 Agent 定义（方案 §4.3）
-    agents: {
-      'page-generator': pageAgent,
-      'shell-generator': shellAgent,
-    },
     // 自定义 MCP 服务器（仅 generate_image；官方脚本走 Bash）
     mcpServers: { 'design-agent': designServer },
     permissionMode: 'default',
@@ -586,6 +576,7 @@ function consumeMessageStream(args: ConsumeStreamArgs): Promise<void> {
 
   let lastActivityAt = Date.now()
   const onEvent = (e: SSEEvent) => host.emit(e)
+  const streamAssistantUuid = { current: null as string | null }
 
   const scanTimer = setInterval(() => {
     const newCount = scanAndEmitPageGenerated(workspacePath, generatedFiles, onEvent, projectDeviceType.current)
@@ -631,6 +622,7 @@ function consumeMessageStream(args: ConsumeStreamArgs): Promise<void> {
           toolPartIds,
           toolInputMap,
           streamPartIds,
+          streamAssistantUuid,
           promptQueue,
           projectDeviceType,
           turnSummary,

@@ -110,7 +110,7 @@ export const api = {
     return getJSON(`/sessions/${sessionId}/messages`)
   },
 
-  async sendMessage(sessionId: string, text: string, designLibrary?: string): Promise<{ messageId: string }> {
+  async sendMessage(sessionId: string, text: string, designLibrary?: string): Promise<{ messageId: string; userMessageId: string }> {
     return postJSON(`/sessions/${sessionId}/messages`, { text, designLibrary })
   },
 

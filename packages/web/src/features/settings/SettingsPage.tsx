@@ -166,7 +166,7 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
                   role="switch"
                   aria-checked={settings.alwaysThinking}
                   aria-label="始终启用思考"
-                  className={`relative h-6 w-11 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] focus-visible:ring-offset-2 ${settings.alwaysThinking ? 'bg-[var(--color-bg-accent)]' : 'bg-[var(--color-text-faint)]'}`}
+                  className={`relative h-6 w-11 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] focus-visible:ring-offset-2 ${settings.alwaysThinking ? 'bg-[var(--color-bg-contrast)]' : 'bg-[var(--color-bg-layer-3)]'}`}
                 >
                   <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-[var(--color-bg-base)] shadow transition-transform ${settings.alwaysThinking ? 'translate-x-5' : 'translate-x-0.5'}`} />
                 </button>
@@ -252,7 +252,7 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
             type="button"
             onClick={handleSave}
             disabled={saving || loading}
-            className="flex items-center gap-1.5 rounded-lg bg-[var(--color-bg-accent)] px-4 py-1.5 text-[13px] font-medium text-[var(--color-text-inverse)] transition-colors active:scale-95 disabled:opacity-40"
+            className="flex items-center gap-1.5 rounded-[10px] bg-[var(--color-bg-contrast)] px-4 py-1.5 text-[13px] font-medium text-[var(--color-text-contrast)] transition-opacity hover:opacity-90 active:scale-[0.98] disabled:opacity-40"
           >
             {saving ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Check size={13} aria-hidden="true" />}
             保存

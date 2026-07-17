@@ -315,7 +315,7 @@ export default function App() {
           >
             <PanelRight size={14} aria-hidden="true" />
             {agent.canvasPages.length > 0 && (
-              <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--color-bg-accent)] px-1 text-[9px] font-bold text-[var(--color-text-inverse)]">
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-md bg-[var(--color-bg-layer-3)] px-1 text-[9px] font-medium tabular-nums text-[var(--color-text-base)]">
                 {agent.canvasPages.length}
               </span>
             )}
@@ -334,7 +334,7 @@ export default function App() {
               <button
                 onClick={() => { void handleNewSession() }}
                 data-component="button"
-                data-variant="accent"
+                data-variant="contrast"
                 data-size="large"
                 className="rounded-lg px-4 py-2 text-[13px] font-medium transition-colors active:scale-95"
               >

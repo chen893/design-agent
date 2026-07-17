@@ -14,6 +14,7 @@ function createCtx(onEvent: (e: SSEEvent) => void): SdkMessageContext {
     toolPartIds: new Map(),
     toolInputMap: new Map(),
     streamPartIds: new Map(),
+    streamAssistantUuid: { current: null },
     promptQueue: { enqueue: () => {}, done: () => {} },
     projectDeviceType: { current: 'desktop' },
     turnSummary: { current: '' },

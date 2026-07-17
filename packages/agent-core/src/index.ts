@@ -31,14 +31,11 @@ export {
 } from './image-provider.js'
 export { loadRepoDotEnv } from './load-dotenv.js'
 export {
-  pageAgent,
-  shellAgent,
   loadSkillMdContent,
   buildAppendPrompt,
   buildAdditionalDirectories,
   sanitizeDesignLibraryId,
 } from './agent-definitions.js'
-// SOLO_DESIGN_SKILL_DIR already exported via paths/workspace
 export { handleSDKMessage, emitAssistantPlaceholder } from './sdk-message-handler.js'
 export {
   findHtmlFilesInWorkspace,
