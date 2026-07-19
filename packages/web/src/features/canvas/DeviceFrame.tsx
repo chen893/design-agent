@@ -1,5 +1,6 @@
 /**
  * 设备外框：手机 / 电脑窗口 / 平板 / 纯屏幕板
+ * sizeLabel 可选 —— 全屏预览改由工具条展示尺寸时不传，避免与边缘拖拽手柄冲突
  */
 import type { ReactNode } from 'react'
 
@@ -11,22 +12,24 @@ export function DeviceFrame({
 }: {
   kind: 'phone' | 'laptop' | 'tablet' | 'plain'
   title?: string
-  sizeLabel: string
+  sizeLabel?: string
   children: ReactNode
 }) {
+  const sizeHint = sizeLabel
+    ? <span className="text-[11px] tabular-nums text-[var(--color-text-faint)]">{sizeLabel}</span>
+    : null
+
   if (kind === 'phone') {
     return (
       <div className="flex flex-col items-center gap-3">
-        <div className="relative rounded-[2.25rem] bg-[#1a1a1a] p-[10px] shadow-[0_25px_80px_rgba(0,0,0,0.55)] ring-1 ring-white/10">
-          {/* 动态岛 */}
-          <div className="pointer-events-none absolute left-1/2 top-[18px] z-10 h-[22px] w-[90px] -translate-x-1/2 rounded-full bg-black" aria-hidden="true" />
-          <div className="overflow-hidden rounded-[1.75rem] bg-white">
+        <div className="relative rounded-[28px] bg-[var(--color-grey-1100)] p-[8px] shadow-[var(--elevation-overlay)] ring-1 ring-[var(--alpha-light-10)]">
+          <div className="pointer-events-none absolute left-1/2 top-[14px] z-10 h-[18px] w-[72px] -translate-x-1/2 rounded-full bg-[var(--color-grey-1200)]" aria-hidden="true" />
+          <div className="overflow-hidden rounded-[22px] bg-[var(--color-bg-base)]">
             {children}
           </div>
-          {/* Home 指示条 */}
-          <div className="pointer-events-none absolute bottom-[14px] left-1/2 z-10 h-[4px] w-[100px] -translate-x-1/2 rounded-full bg-white/35" aria-hidden="true" />
+          <div className="pointer-events-none absolute bottom-[10px] left-1/2 z-10 h-[3px] w-[80px] -translate-x-1/2 rounded-full bg-[var(--alpha-light-24)]" aria-hidden="true" />
         </div>
-        <span className="text-[11px] tabular-nums text-white/40">{sizeLabel}</span>
+        {sizeHint}
       </div>
     )
   }
@@ -34,12 +37,12 @@ export function DeviceFrame({
   if (kind === 'tablet') {
     return (
       <div className="flex flex-col items-center gap-3">
-        <div className="rounded-[1.5rem] bg-[#1a1a1a] p-[12px] shadow-[0_25px_80px_rgba(0,0,0,0.5)] ring-1 ring-white/10">
-          <div className="overflow-hidden rounded-[1rem] bg-white">
+        <div className="rounded-[20px] bg-[var(--color-grey-1100)] p-[10px] shadow-[var(--elevation-overlay)] ring-1 ring-[var(--alpha-light-10)]">
+          <div className="overflow-hidden rounded-[12px] bg-[var(--color-bg-base)]">
             {children}
           </div>
         </div>
-        <span className="text-[11px] tabular-nums text-white/40">{sizeLabel}</span>
+        {sizeHint}
       </div>
     )
   }
@@ -47,28 +50,26 @@ export function DeviceFrame({
   if (kind === 'laptop') {
     return (
       <div className="flex flex-col items-center gap-3">
-        <div className="overflow-hidden rounded-xl bg-[#1c1c1e] shadow-[0_30px_90px_rgba(0,0,0,0.55)] ring-1 ring-white/10">
-          {/* 窗口条 */}
-          <div className="flex h-9 items-center gap-2 border-b border-white/8 bg-[#2a2a2c] px-3">
-            <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f57]" aria-hidden="true" />
-            <span className="h-2.5 w-2.5 rounded-full bg-[#febc2e]" aria-hidden="true" />
-            <span className="h-2.5 w-2.5 rounded-full bg-[#28c840]" aria-hidden="true" />
-            <span className="ml-2 truncate text-[11px] text-white/45">{title || 'Preview'}</span>
+        <div className="overflow-hidden rounded-[var(--radius-xl)] bg-[var(--color-grey-1100)] shadow-[var(--elevation-overlay)] ring-1 ring-[var(--alpha-light-10)]">
+          <div className="flex h-8 items-center gap-1.5 border-b border-[var(--alpha-light-8)] bg-[var(--color-grey-1000)] px-3">
+            <span className="h-2 w-2 rounded-full bg-[var(--alpha-light-30)]" aria-hidden="true" />
+            <span className="h-2 w-2 rounded-full bg-[var(--alpha-light-30)]" aria-hidden="true" />
+            <span className="h-2 w-2 rounded-full bg-[var(--alpha-light-30)]" aria-hidden="true" />
+            <span className="ml-2 truncate text-[11px] text-[var(--alpha-light-40)]">{title || 'Preview'}</span>
           </div>
-          <div className="bg-white">{children}</div>
+          <div className="bg-[var(--color-bg-base)]">{children}</div>
         </div>
-        <span className="text-[11px] tabular-nums text-white/40">{sizeLabel}</span>
+        {sizeHint}
       </div>
     )
   }
 
-  // plain / custom
   return (
     <div className="flex flex-col items-center gap-3">
-      <div className="overflow-hidden rounded-lg bg-white shadow-[0_20px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/10">
+      <div className="overflow-hidden rounded-[var(--radius-lg)] bg-[var(--color-bg-base)] shadow-[var(--elevation-overlay)] ring-1 ring-[var(--color-border-base)]">
         {children}
       </div>
-      <span className="text-[11px] tabular-nums text-white/40">{sizeLabel}</span>
+      {sizeHint}
     </div>
   )
 }

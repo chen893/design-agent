@@ -61,14 +61,14 @@ export function Toast({ type, message, detail, onClose }: Props) {
       role="status"
       aria-live="polite"
       data-component="toast"
-      className={`fixed bottom-6 right-6 z-50 flex items-start gap-3 rounded-2xl border border-[var(--color-border-base)] px-4 py-3 transition-[transform,opacity] ${
+      className={`fixed bottom-6 right-6 z-50 flex items-start gap-3 rounded-[var(--radius-xl)] border border-[var(--color-border-base)] px-4 py-3 shadow-[var(--elevation-floating)] transition-[transform,opacity] ${
         visible ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0'
       }`}
       style={{ backgroundColor: config.bg, minWidth: '300px', maxWidth: '480px' }}
     >
-      <Icon size={18} className="mt-0.5 shrink-0" style={{ color: config.color }} aria-hidden="true" />
+      <Icon size={16} className="mt-0.5 shrink-0" style={{ color: config.color }} aria-hidden="true" />
       <div className="flex-1 min-w-0">
-        <div className="text-[14px] leading-relaxed break-words" style={{ color: config.color }}>
+        <div className="text-[13px] leading-relaxed break-words" style={{ color: config.color }}>
           {message}
         </div>
         {hasDetail && (

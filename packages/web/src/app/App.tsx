@@ -279,8 +279,8 @@ export default function App() {
         />
       </div>
 
-      {/* ===== 中栏：对话 + Agent message（flex-1 吸收右栏定宽后的剩余空间） ===== */}
-      <div id="main-content" className={`relative flex min-w-0 flex-1 flex-col overflow-hidden ${isDemo ? 'pt-8' : ''}`}>
+      {/* ===== 中栏：对话 + Agent message（白底，与灰底侧栏/画布形成色块分割） ===== */}
+      <div id="main-content" className={`relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg-base)] ${isDemo ? 'pt-8' : ''}`}>
         {/* 移动端顶栏按钮 */}
         <div className="absolute left-2 top-2 z-20 lg:hidden">
           <button
@@ -336,7 +336,7 @@ export default function App() {
                 data-component="button"
                 data-variant="contrast"
                 data-size="large"
-                className="rounded-lg px-4 py-2 text-[13px] font-medium transition-colors active:scale-95"
+                className="rounded-[var(--radius-lg)] px-4 py-2 text-[13px] font-medium transition-colors"
               >
                 新建设计
               </button>

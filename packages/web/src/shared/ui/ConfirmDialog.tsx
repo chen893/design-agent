@@ -63,7 +63,7 @@ export function ConfirmDialog({
         ref={dialogRef}
         tabIndex={-1}
         data-component="dialog"
-        className="relative w-full max-w-sm overflow-hidden rounded-xl border border-[var(--color-border-base)] outline-none"
+        className="relative w-full max-w-sm overflow-hidden outline-none"
       >
         <div className="px-5 pt-5 pb-2">
           <h2 id="confirm-dialog-title" className="text-[15px] font-semibold text-[var(--color-text-base)]">
@@ -87,7 +87,7 @@ export function ConfirmDialog({
             type="button"
             onClick={onConfirm}
             disabled={confirming}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-[13px] font-medium text-[var(--color-text-inverse)] transition-[opacity,transform] hover:opacity-90 active:scale-[0.98] disabled:opacity-50 ${
+            className={`inline-flex items-center gap-1.5 rounded-[var(--radius-md)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--color-text-inverse)] transition-opacity hover:opacity-90 disabled:opacity-50 ${
               danger
                 ? 'bg-[var(--color-state-danger-fg)]'
                 : 'bg-[var(--color-bg-accent)]'

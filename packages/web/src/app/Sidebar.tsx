@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react'
 import {
-  Plus, Search, Settings, Sparkles,
-  MessageSquare, Trash2, FolderOpen,
+  Plus, Search, Settings,
+  Trash2, FolderOpen,
   Check, X,
-  Sun, Moon,
+  Sun, Moon, Blocks,
 } from 'lucide-react'
 import type { ChatSession } from '../types'
+import { BrandMark } from '../shared/ui/BrandMark'
 
 interface Props {
   sessions: ChatSession[]
@@ -61,15 +62,15 @@ export function Sidebar({
   return (
     <aside
       data-component="panel"
-      className="flex h-full w-[280px] shrink-0 flex-col bg-[var(--color-bg-deep)] md:w-[300px]"
+      className="flex h-full w-[280px] shrink-0 flex-col border-r border-[var(--color-border-muted)] bg-[var(--color-bg-deep)] md:w-[300px]"
     >
-      {/* Header - 仅保留品牌标识 + 设置入口 */}
-      <div className="flex h-12 items-center justify-between border-b border-[var(--color-border-base)] px-3">
-        <div className="flex items-center gap-2">
-          <div className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--color-bg-contrast)] text-[11px] font-semibold text-[var(--color-text-contrast)]">
-            D
+      {/* Header - 仅保留品牌标识 + 设置入口（灰块一体，无分割线） */}
+      <div className="flex h-12 items-center justify-between px-3.5">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-7 w-7 items-center justify-center rounded-[var(--radius-lg)] bg-[var(--color-bg-contrast)] text-[var(--color-text-contrast)]">
+            <BrandMark size={15} />
           </div>
-          <span className="text-[13px] font-semibold tracking-tight" translate="no">Design Agent</span>
+          <span className="text-[13px] font-semibold tracking-[-0.02em]" translate="no">Design Agent</span>
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -108,13 +109,13 @@ export function Sidebar({
             title={demoMode ? '演示模式下无法新建任务' : undefined}
             aria-label={demoMode ? '演示模式下无法新建任务' : '新建任务'}
             data-component="button"
-            data-variant="neutral"
+            data-variant="contrast"
             data-size="normal"
-            className={`flex w-full items-center gap-2.5 px-3 py-2 text-[13px] font-medium text-[var(--color-text-base)] transition-colors active:scale-95 ${
+            className={`mb-1 flex w-full items-center justify-center gap-2 px-3 py-2 text-[13px] font-medium ${
               demoMode ? 'cursor-not-allowed opacity-50' : ''
             }`}
           >
-            <Plus size={15} aria-hidden="true" />
+            <Plus size={14} aria-hidden="true" />
             新建任务
           </button>
 
@@ -123,10 +124,10 @@ export function Sidebar({
             data-component="button"
             data-variant="ghost-muted"
             data-size="normal"
-            className="flex w-full items-center justify-between px-3 py-2 text-[13px] transition-colors"
+            className="flex w-full items-center justify-between px-2.5 py-1.5 text-[13px] transition-colors"
           >
-            <span className="flex items-center gap-2.5">
-              <Sparkles size={15} aria-hidden="true" />
+            <span className="flex items-center gap-2">
+              <Blocks size={14} aria-hidden="true" />
               技能市场
             </span>
             {installedSkillsCount > 0 && (
@@ -214,14 +215,13 @@ export function Sidebar({
                       aria-current={s.id === currentId ? 'true' : undefined}
                       data-component="list-item"
                       data-state={s.id === currentId ? 'active' : undefined}
-                      className="group relative mb-0.5 flex items-start gap-2.5 px-3 py-2.5 text-left transition-colors"
+                      className="group relative mb-0.5 flex items-start gap-2 px-2.5 py-2 text-left transition-colors"
                     >
-                      <MessageSquare size={15} className="mt-0.5 shrink-0 opacity-50" aria-hidden="true" />
                       <button
                         onClick={() => onSelect(s)}
                         className="min-w-0 flex-1 text-left"
                       >
-                        <div className="truncate text-[13px] font-medium">{s.title}</div>
+                        <div className="truncate text-[13px] font-medium leading-snug">{s.title}</div>
                         <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--color-text-faint)]">
                           <SessionStatusBadge session={s} />
                           <span className="text-[10px] text-[var(--color-text-faint)]">

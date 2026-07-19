@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { X, Search, Check, Trash2, Loader2, Sparkles, ExternalLink } from 'lucide-react'
+import { X, Search, Check, Trash2, Loader2, Blocks, ExternalLink } from 'lucide-react'
 import { api } from '../../shared/api/client'
 import type { MarketSkill } from '../../types'
 
@@ -131,17 +131,17 @@ export function SkillsMarket({ open, onClose, onChanged, showToast }: Props) {
       <div className="absolute inset-0 bg-[var(--alpha-dark-40)] backdrop-blur-sm" onClick={handleClose} aria-hidden="true" data-component="dialog-overlay" />
 
       {/* 弹窗 */}
-      <div ref={dialogRef} tabIndex={-1} onKeyDown={handleKeyDown} data-component="dialog" className="relative flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl shadow-2xl outline-none">
+      <div ref={dialogRef} tabIndex={-1} onKeyDown={handleKeyDown} data-component="dialog" className="relative flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden outline-none">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[var(--color-border-base)] px-5 py-4">
+        <div className="flex items-center justify-between border-b border-[var(--color-border-muted)] px-5 py-4">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--color-bg-layer-2)] text-[var(--color-text-muted)]">
-              <Sparkles size={16} aria-hidden="true" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-lg)] bg-[var(--color-bg-layer-2)] text-[var(--color-text-muted)]">
+              <Blocks size={16} aria-hidden="true" />
             </div>
             <div>
-              <div className="text-[15px] font-semibold">技能市场</div>
-              <div className="text-[12px] text-[var(--color-text-faint)]" translate="no">
-                点击安装到当前项目
+              <div className="text-[15px] font-semibold tracking-[-0.01em]">技能市场</div>
+              <div className="text-[12px] text-[var(--color-text-faint)]">
+                安装到当前项目
               </div>
             </div>
           </div>
@@ -194,7 +194,7 @@ export function SkillsMarket({ open, onClose, onChanged, showToast }: Props) {
                     {filtered.filter(s => (s.category || '其他') === cat).map((skill) => (
                       <div
                         key={skill.id}
-                        className="flex flex-col rounded-[12px] px-3.5 py-3 transition-colors hover:bg-[var(--color-bg-layer-2)]"
+                        className="flex flex-col rounded-[var(--radius-xl)] px-3.5 py-3 transition-colors hover:bg-[var(--color-bg-layer-2)]"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
@@ -228,7 +228,7 @@ export function SkillsMarket({ open, onClose, onChanged, showToast }: Props) {
                             <button
                               onClick={() => handleUninstall(skill)}
                               disabled={busyId === skill.id}
-                              className="flex items-center gap-1 rounded-[8px] px-2.5 py-1 text-[12px] text-[var(--color-text-faint)] transition-colors hover:bg-[var(--color-bg-base)] hover:text-[var(--color-state-danger-fg)] disabled:opacity-40"
+                              className="flex items-center gap-1 rounded-[var(--radius-lg)] px-2.5 py-1 text-[12px] text-[var(--color-text-faint)] transition-colors hover:bg-[var(--color-bg-base)] hover:text-[var(--color-state-danger-fg)] disabled:opacity-40"
                               aria-label={`卸载技能 ${skill.name}`}
                             >
                               {busyId === skill.id ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <Trash2 size={12} aria-hidden="true" />}
@@ -238,7 +238,7 @@ export function SkillsMarket({ open, onClose, onChanged, showToast }: Props) {
                             <button
                               onClick={() => handleInstall(skill)}
                               disabled={busyId === skill.id}
-                              className="flex items-center gap-1 rounded-[8px] bg-[var(--color-bg-contrast)] px-2.5 py-1 text-[12px] font-medium text-[var(--color-text-contrast)] transition-opacity hover:opacity-90 active:scale-[0.98] disabled:opacity-40"
+                              className="flex items-center gap-1 rounded-[var(--radius-lg)] bg-[var(--color-bg-contrast)] px-2.5 py-1 text-[12px] font-medium text-[var(--color-text-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40"
                               aria-label={`安装技能 ${skill.name}`}
                             >
                               {busyId === skill.id ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <span className="text-[14px] leading-none" aria-hidden="true">+</span>}

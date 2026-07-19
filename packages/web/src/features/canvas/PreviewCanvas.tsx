@@ -562,7 +562,7 @@ const CanvasPageCard = memo(function CanvasPageCard({ page, reloadKey, onOpen, s
           <>
             <div className="pointer-events-none absolute inset-0 rounded-lg bg-black/0 transition-colors group-hover:bg-black/8" aria-hidden="true" />
             <div
-              className="pointer-events-none absolute bottom-2 left-1/2 z-10 flex -translate-x-1/2 translate-y-1 items-center gap-1.5 rounded-full bg-[var(--color-bg-base)]/95 px-2.5 py-1 text-[11px] font-medium text-[var(--color-text-muted)] opacity-0 shadow-md backdrop-blur-sm transition-all duration-150 group-hover:translate-y-0 group-hover:opacity-100"
+              className="pointer-events-none absolute bottom-2 left-1/2 z-10 flex -translate-x-1/2 translate-y-1 items-center gap-1.5 rounded-[var(--radius-lg)] bg-[var(--color-bg-base)]/95 px-2.5 py-1 text-[11px] font-medium text-[var(--color-text-muted)] opacity-0 shadow-[var(--elevation-raised)] backdrop-blur-sm transition-all duration-150 group-hover:translate-y-0 group-hover:opacity-100"
               aria-hidden="true"
             >
               <Maximize2 size={11} />
@@ -577,7 +577,7 @@ const CanvasPageCard = memo(function CanvasPageCard({ page, reloadKey, onOpen, s
 
 function GeneratingSkeleton() {
   return (
-    <div className="absolute inset-0 overflow-hidden rounded-lg bg-gradient-to-br from-[var(--color-bg-base)] to-[var(--color-bg-layer-2)]" role="status" aria-live="polite" aria-label="页面生成中">
+    <div className="absolute inset-0 overflow-hidden rounded-lg bg-[var(--color-bg-layer-1)]" role="status" aria-live="polite" aria-label="页面生成中">
       <div className="absolute top-3 left-3 right-3 h-2 rounded bg-[var(--color-bg-layer-3)] animate-pulse" aria-hidden="true" />
       <div className="absolute top-8 left-3 right-3 h-12 rounded bg-[var(--color-bg-layer-3)] animate-pulse" aria-hidden="true" />
       <div className="absolute top-24 left-3 right-3 h-3 rounded bg-[var(--color-bg-layer-3)] animate-pulse" aria-hidden="true" />
@@ -598,10 +598,8 @@ function ErrorSkeleton({ error }: { error?: string }) {
     }
   }
   return (
-    <div className="absolute inset-0 flex flex-col items-center justify-center overflow-hidden rounded-lg bg-gradient-to-br from-[var(--color-state-danger-bg)] to-[var(--color-state-danger-bg)]/50 px-4" role="alert">
-      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--color-bg-base)] shadow-sm" aria-hidden="true">
-        <AlertCircle size={24} className="text-[var(--color-state-danger-fg)]" />
-      </div>
+    <div className="absolute inset-0 flex flex-col items-center justify-center overflow-hidden rounded-lg bg-[var(--color-state-danger-bg)] px-4" role="alert">
+      <AlertCircle size={22} className="text-[var(--color-state-danger-fg)]" aria-hidden="true" />
       <div className="mt-2 text-[12px] font-medium text-[var(--color-state-danger-fg)]">生成失败</div>
       {error ? (
         <div className="mt-1 line-clamp-2 max-w-full text-center text-[11px] leading-relaxed text-[var(--color-state-danger-fg)]/70" title={error}>
@@ -624,7 +622,7 @@ function ErrorSkeleton({ error }: { error?: string }) {
 }
 
 // ============================================================================
-// 全屏预览（不透明沉浸 + 设备框 + 自定义尺寸）
+// 全屏预览（点阵画布 + 浮动胶囊工具条 + 四边拖拽调整视口）
 // ============================================================================
 
 function FullscreenPreview({
@@ -677,6 +675,14 @@ function FullscreenPreview({
     }
   }, [onClose, onPrev, onNext])
 
+  function openCustom() {
+    if (!showCustom) {
+      setCustomW(String(size.w))
+      setCustomH(String(size.h))
+    }
+    setShowCustom(v => !v)
+  }
+
   function applyCustom() {
     const w = Number(customW)
     const h = Number(customH)
@@ -685,54 +691,75 @@ function FullscreenPreview({
     setShowCustom(false)
   }
 
+  /** 四边拖拽：冻结自适应缩放（拖拽所见即所得），并切换为自定义视口 */
+  function handleResizeStart() {
+    fit.disableFit()
+    if (viewport.kind !== 'custom') {
+      setViewport({ kind: 'custom', w: size.w, h: size.h })
+    }
+  }
+
+  function handleResize(next: { w: number; h: number }) {
+    setViewport({ kind: 'custom', w: next.w, h: next.h })
+  }
+
   const activeDesktop = viewport.kind === 'preset' && viewport.device === 'desktop'
   const activeMobile = viewport.kind === 'preset' && viewport.device === 'mobile'
   const activeTablet = viewport.kind === 'preset' && viewport.device === 'tablet'
   const activeCustom = viewport.kind === 'custom'
 
+  const pill = 'flex h-9 items-center gap-1 rounded-[var(--radius-xl)] border border-[var(--color-border-base)] bg-[var(--color-bg-base)]/95 px-1.5 shadow-[var(--elevation-raised)] backdrop-blur-sm'
+
   return (
     <div
-      className="fixed inset-0 z-[60] flex flex-col bg-[#0a0a0a] animate-fs-in"
+      className="fixed inset-0 z-[60] flex flex-col canvas-grid animate-fs-in"
       role="dialog"
       aria-modal="true"
       aria-label={`全屏预览: ${page.title}`}
     >
-      <div className="relative z-50 flex h-12 shrink-0 items-center justify-between border-b border-white/10 bg-[#111] px-4 text-white">
+      {/* ===== 顶部胶囊工具区（浮动于点阵画布之上） ===== */}
+      <div className="relative z-50 flex shrink-0 items-start justify-between gap-3 p-3">
         {/* 左：标题 + 翻页 */}
-        <div className="flex min-w-0 items-center gap-2">
-          <FileCode size={15} className="shrink-0 text-white/50" aria-hidden="true" />
-          <span className="truncate text-[14px] font-medium" title={page.description || page.title}>{page.title}</span>
+        <div className={`${pill} max-w-[32vw]`}>
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-lg)] bg-[var(--color-bg-layer-2)] text-[var(--color-text-muted)]">
+            <FileCode size={13} aria-hidden="true" />
+          </div>
+          <span className="truncate pl-0.5 pr-1 text-[13px] font-medium text-[var(--color-text-base)]" title={page.description || page.title}>
+            {page.title}
+          </span>
           {canNavigate && (
-            <div className="ml-1 flex shrink-0 items-center gap-0.5">
-              <button onClick={onPrev} disabled={pageIndex <= 0} className={`${tbBtnClass(true)} disabled:opacity-30`} title="上一页 (←)" aria-label="上一页">
+            <div className="flex shrink-0 items-center gap-0.5 border-l border-[var(--color-border-muted)] pl-1.5">
+              <button onClick={onPrev} disabled={pageIndex <= 0} className={`${tbBtnClass(false)} disabled:opacity-30`} title="上一页 (←)" aria-label="上一页">
                 <ChevronLeft size={14} aria-hidden="true" />
               </button>
-              <span className="text-xs tabular-nums text-white/45">{pageIndex + 1} / {pageCount}</span>
-              <button onClick={onNext} disabled={pageIndex >= pageCount - 1} className={`${tbBtnClass(true)} disabled:opacity-30`} title="下一页 (→)" aria-label="下一页">
+              <span className="min-w-[3rem] text-center text-[11px] tabular-nums text-[var(--color-text-faint)]">{pageIndex + 1} / {pageCount}</span>
+              <button onClick={onNext} disabled={pageIndex >= pageCount - 1} className={`${tbBtnClass(false)} disabled:opacity-30`} title="下一页 (→)" aria-label="下一页">
                 <ChevronRight size={14} aria-hidden="true" />
               </button>
             </div>
           )}
         </div>
 
-        {/* 中：桌面 / 移动 / 平板 + 自定义 */}
+        {/* 中：设备切换 + 自定义尺寸（绝对居中，窄屏隐藏） */}
         {!showCode && (
-          <div className="absolute left-1/2 z-50 flex -translate-x-1/2 items-center gap-1">
-            <DeviceButton dark active={activeDesktop} onClick={() => setViewport({ kind: 'preset', device: 'desktop' })} title="桌面端">
+          <div className={`${pill} absolute left-1/2 top-3 hidden -translate-x-1/2 min-[720px]:flex`}>
+            <DeviceButton active={activeDesktop} onClick={() => setViewport({ kind: 'preset', device: 'desktop' })} title="桌面端">
               <Monitor size={14} aria-hidden="true" />
             </DeviceButton>
-            <DeviceButton dark active={activeMobile} onClick={() => setViewport({ kind: 'preset', device: 'mobile' })} title="移动端">
+            <DeviceButton active={activeMobile} onClick={() => setViewport({ kind: 'preset', device: 'mobile' })} title="移动端">
               <Smartphone size={14} aria-hidden="true" />
             </DeviceButton>
-            <DeviceButton dark active={activeTablet} onClick={() => setViewport({ kind: 'preset', device: 'tablet' })} title="平板">
+            <DeviceButton active={activeTablet} onClick={() => setViewport({ kind: 'preset', device: 'tablet' })} title="平板">
               <Tablet size={14} aria-hidden="true" />
             </DeviceButton>
-            <TbDivider dark />
+            <TbDivider dark={false} />
             <div className="relative">
               <button
-                onClick={() => setShowCustom(v => !v)}
-                className={`rounded-md px-2 py-1 text-[12px] transition-colors ${
-                  activeCustom || showCustom ? 'bg-white/12 text-white' : 'text-white/55 hover:bg-white/8 hover:text-white'
+                onClick={openCustom}
+                className={`rounded-[var(--radius-lg)] px-2 py-1 text-[12px] transition-colors ${
+                  activeCustom || showCustom
+                    ? 'bg-[var(--alpha-dark-8)] text-[var(--color-text-base)]'
+                    : 'text-[var(--color-text-faint)] hover:bg-[var(--alpha-dark-4)] hover:text-[var(--color-text-base)]'
                 }`}
                 aria-expanded={showCustom}
               >
@@ -741,43 +768,48 @@ function FullscreenPreview({
               {showCustom && (
                 <>
                   <div className="fixed inset-0 z-[60]" onClick={() => setShowCustom(false)} aria-hidden="true" />
-                  <div className="absolute left-1/2 top-10 z-[70] w-52 -translate-x-1/2 rounded-lg border border-white/10 bg-[#1a1a1a] p-3 shadow-xl">
-                    <div className="mb-2 text-[11px] text-white/50">视口尺寸（px）</div>
+                  <div className="absolute left-1/2 top-11 z-[70] w-60 -translate-x-1/2 rounded-[var(--radius-xl)] border border-[var(--color-border-base)] bg-[var(--color-bg-base)] p-3.5 shadow-[var(--elevation-floating)]">
+                    <div className="mb-2 text-[11px] font-medium text-[var(--color-text-faint)]">视口尺寸（px）</div>
                     <div className="flex items-center gap-2">
                       <input
                         value={customW}
                         onChange={e => setCustomW(e.target.value)}
                         onClick={e => e.stopPropagation()}
-                        className="relative z-[70] w-16 rounded border border-white/15 bg-black/40 px-2 py-1 text-[12px] tabular-nums text-white outline-none focus:border-white/30"
+                        inputMode="numeric"
+                        className="w-full min-w-0 rounded-lg border border-[var(--color-border-base)] bg-[var(--color-bg-deep)] px-2.5 py-1.5 text-[12px] tabular-nums text-[var(--color-text-base)] outline-none focus:border-[var(--color-border-focus)]"
                         aria-label="宽度"
                       />
-                      <span className="text-white/35">×</span>
+                      <span className="text-[var(--color-text-faint)]">×</span>
                       <input
                         value={customH}
                         onChange={e => setCustomH(e.target.value)}
                         onClick={e => e.stopPropagation()}
-                        className="relative z-[70] w-16 rounded border border-white/15 bg-black/40 px-2 py-1 text-[12px] tabular-nums text-white outline-none focus:border-white/30"
+                        inputMode="numeric"
+                        className="w-full min-w-0 rounded-lg border border-[var(--color-border-base)] bg-[var(--color-bg-deep)] px-2.5 py-1.5 text-[12px] tabular-nums text-[var(--color-text-base)] outline-none focus:border-[var(--color-border-focus)]"
                         aria-label="高度"
                       />
                     </div>
                     <button
                       onClick={applyCustom}
-                      className="mt-2 w-full rounded-md bg-white/12 py-1.5 text-[12px] font-medium text-white hover:bg-white/18"
+                      className="mt-2.5 w-full rounded-lg bg-[var(--color-bg-contrast)] py-1.5 text-[12px] font-medium text-[var(--color-text-contrast)] transition-opacity hover:opacity-90"
                     >
                       应用
                     </button>
+                    <div className="mt-2 text-center text-[10px] leading-relaxed text-[var(--color-text-faint)]">
+                      也可以直接拖拽预览框的四边调整尺寸
+                    </div>
                   </div>
                 </>
               )}
             </div>
-            <span className="ml-1 text-xs tabular-nums text-white/40">{sizeLabel}</span>
+            <span className="min-w-[4.5rem] text-center text-[11px] tabular-nums text-[var(--color-text-faint)]">{sizeLabel}</span>
           </div>
         )}
 
         {/* 右：缩放 / 源码 / 导出 / 关闭 */}
-        <div className="relative z-50 flex items-center gap-1">
+        <div className={`${pill} ml-auto`}>
           <PreviewToolbarActions
-            dark
+            dark={false}
             html={html}
             filename={page.path || page.title}
             showCode={showCode}
@@ -785,35 +817,152 @@ function FullscreenPreview({
             fit={fit}
             onReload={onReload}
           />
-          <TbDivider dark />
+          <TbDivider dark={false} />
           <button
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-md text-white/55 hover:bg-white/8 hover:text-white"
+            className="flex h-7 w-7 items-center justify-center rounded-[var(--radius-lg)] text-[var(--color-text-faint)] transition-colors hover:bg-[var(--alpha-dark-6)] hover:text-[var(--color-text-base)]"
             title="关闭 (Esc)"
             aria-label="关闭全屏预览"
           >
-            <X size={16} aria-hidden="true" />
+            <X size={15} aria-hidden="true" />
           </button>
         </div>
       </div>
 
+      {/* ===== 内容区 ===== */}
       {showCode ? (
         <CodeView html={html} />
       ) : (
-        <div ref={fit.containerRef} className="relative z-0 flex flex-1 items-center justify-center overflow-auto p-8">
-          <div className="origin-center transition-transform" style={{ transform: `scale(${fit.zoom})` }}>
-            <DeviceFrame kind={kind} title={page.title} sizeLabel={sizeLabel}>
-              <iframe
-                key={`${reloadKey}-${page.pageId}-${size.w}x${size.h}`}
-                srcDoc={injectPreviewBase(html, sessionId, page.path)}
-                style={{ width: size.w, height: size.h, border: 0, display: 'block' }}
-                sandbox="allow-scripts allow-forms allow-popups"
-                title={page.title}
-              />
-            </DeviceFrame>
+        <div ref={fit.containerRef} className="relative z-0 flex flex-1 overflow-auto px-8 pb-8">
+          <div className="m-auto origin-center transition-transform" style={{ transform: `scale(${fit.zoom})` }}>
+            <FrameResizer size={size} zoom={fit.zoom} onResizeStart={handleResizeStart} onResize={handleResize}>
+              <DeviceFrame kind={kind} title={page.title}>
+                <iframe
+                  key={`${reloadKey}-${page.pageId}`}
+                  srcDoc={injectPreviewBase(html, sessionId, page.path)}
+                  style={{ width: size.w, height: size.h, border: 0, display: 'block' }}
+                  sandbox="allow-scripts allow-forms allow-popups"
+                  title={page.title}
+                />
+              </DeviceFrame>
+            </FrameResizer>
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+// ============================================================================
+// 预览框四边/四角拖拽调整视口尺寸
+// ============================================================================
+
+type ResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
+
+const RESIZE_MIN_W = 240
+const RESIZE_MIN_H = 240
+
+function cursorForEdge(edge: ResizeEdge): string {
+  if (edge === 'e' || edge === 'w') return 'ew-resize'
+  if (edge === 'n' || edge === 's') return 'ns-resize'
+  if (edge === 'ne' || edge === 'sw') return 'nesw-resize'
+  return 'nwse-resize'
+}
+
+function FrameResizer({ size, zoom, onResizeStart, onResize, children }: {
+  size: { w: number; h: number }
+  zoom: number
+  onResizeStart: () => void
+  onResize: (next: { w: number; h: number }) => void
+  children: React.ReactNode
+}) {
+  const [active, setActive] = useState<ResizeEdge | null>(null)
+  const dragRef = useRef<{ edge: ResizeEdge; x: number; y: number; w: number; h: number } | null>(null)
+
+  function start(edge: ResizeEdge) {
+    return (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return
+      e.preventDefault()
+      onResizeStart()
+      dragRef.current = { edge, x: e.clientX, y: e.clientY, w: size.w, h: size.h }
+      setActive(edge)
+      e.currentTarget.setPointerCapture(e.pointerId)
+    }
+  }
+
+  function move(e: React.PointerEvent<HTMLDivElement>) {
+    const d = dragRef.current
+    if (!d) return
+    // 指针位移需除以当前缩放比，换算回逻辑像素
+    const z = zoom > 0 ? zoom : 1
+    const dx = (e.clientX - d.x) / z
+    const dy = (e.clientY - d.y) / z
+    let w = d.w
+    let h = d.h
+    if (d.edge.includes('e')) w = d.w + dx
+    if (d.edge.includes('w')) w = d.w - dx
+    if (d.edge.includes('s')) h = d.h + dy
+    if (d.edge.includes('n')) h = d.h - dy
+    onResize({
+      w: Math.round(Math.max(RESIZE_MIN_W, Math.min(3840, w))),
+      h: Math.round(Math.max(RESIZE_MIN_H, Math.min(2160, h))),
+    })
+  }
+
+  function end(e: React.PointerEvent<HTMLDivElement>) {
+    if (!dragRef.current) return
+    dragRef.current = null
+    setActive(null)
+    try { e.currentTarget.releasePointerCapture(e.pointerId) } catch {}
+  }
+
+  const handles: Array<{ edge: ResizeEdge; className: string }> = [
+    { edge: 'e', className: '-right-1.5 top-4 bottom-4 w-3 cursor-ew-resize' },
+    { edge: 'w', className: '-left-1.5 top-4 bottom-4 w-3 cursor-ew-resize' },
+    { edge: 's', className: '-bottom-1.5 left-4 right-4 h-3 cursor-ns-resize' },
+    { edge: 'n', className: '-top-1.5 left-4 right-4 h-3 cursor-ns-resize' },
+    { edge: 'se', className: '-bottom-1.5 -right-1.5 h-4 w-4 cursor-nwse-resize' },
+    { edge: 'nw', className: '-top-1.5 -left-1.5 h-4 w-4 cursor-nwse-resize' },
+    { edge: 'ne', className: '-top-1.5 -right-1.5 h-4 w-4 cursor-nesw-resize' },
+    { edge: 'sw', className: '-bottom-1.5 -left-1.5 h-4 w-4 cursor-nesw-resize' },
+  ]
+
+  return (
+    <div className="group/frame relative">
+      {children}
+      {/* 命中区（四边 + 四角） */}
+      {handles.map(({ edge, className }) => (
+        <div
+          key={edge}
+          className={`absolute z-20 touch-none ${className}`}
+          style={{ cursor: cursorForEdge(edge) }}
+          onPointerDown={start(edge)}
+          onPointerMove={move}
+          onPointerUp={end}
+          onPointerCancel={end}
+          role="separator"
+          aria-orientation={edge === 'e' || edge === 'w' ? 'vertical' : 'horizontal'}
+          aria-label="拖拽调整预览尺寸"
+        />
+      ))}
+      {/* 视觉手柄：四边中点短棒，常显提示可拖拽 */}
+      {(['e', 'w', 's', 'n'] as const).map((side) => {
+        const highlighted = active?.includes(side)
+        return (
+          <div
+            key={side}
+            aria-hidden="true"
+            className={`pointer-events-none absolute z-10 rounded-full transition-[background-color,opacity] ${
+              side === 'e' ? '-right-[3px] top-1/2 h-9 w-1.5 -translate-y-1/2'
+              : side === 'w' ? '-left-[3px] top-1/2 h-9 w-1.5 -translate-y-1/2'
+              : side === 's' ? '-bottom-[3px] left-1/2 h-1.5 w-9 -translate-x-1/2'
+              : '-top-[3px] left-1/2 h-1.5 w-9 -translate-x-1/2'
+            } ${highlighted ? 'bg-[var(--color-blue-600)] opacity-100' : 'bg-[var(--color-text-faint)] opacity-40 group-hover/frame:opacity-70'}`}
+          />
+        )
+      })}
+      {/* 拖拽期间覆盖层：屏蔽 iframe 指针事件并保持光标一致 */}
+      {active && <div className="fixed inset-0 z-[90]" style={{ cursor: cursorForEdge(active) }} aria-hidden="true" />}
     </div>
   )
 }
@@ -981,22 +1130,18 @@ function EmptyState({ isRunning }: { isRunning?: boolean }) {
     <div className="flex flex-1 flex-col items-center justify-center bg-[var(--color-bg-deep)] canvas-grid px-6">
       {isRunning ? (
         <>
-          <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--color-bg-base)] shadow-sm">
-            <Loader2 size={28} className="animate-spin text-[var(--color-text-accent)]" aria-hidden="true" />
-          </div>
-          <div className="text-[15px] font-medium text-[var(--color-text-base)]">正在生成页面</div>
-          <div className="mt-1.5 max-w-[280px] text-center text-[13px] leading-relaxed text-[var(--color-text-faint)]">
-            Agent 正在编写 HTML/CSS，完成后将自动显示在画布上
+          <Loader2 size={22} className="mb-4 animate-spin text-[var(--color-text-muted)]" aria-hidden="true" />
+          <div className="text-[14px] font-medium tracking-[-0.01em] text-[var(--color-text-base)]">正在生成页面</div>
+          <div className="mt-1.5 max-w-[260px] text-center text-[12px] leading-relaxed text-[var(--color-text-faint)]">
+            完成后将自动显示在画布上
           </div>
         </>
       ) : (
         <>
-          <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--color-bg-base)] shadow-sm">
-            <Layers size={28} className="text-[var(--color-text-faint)]" aria-hidden="true" />
-          </div>
-          <div className="text-[15px] font-medium text-[var(--color-text-muted)]">画布预览</div>
-          <div className="mt-1.5 max-w-[280px] text-center text-[13px] leading-relaxed text-[var(--color-text-faint)]">
-            在对话区描述设计需求，Agent 生成的 HTML 页面将实时显示在这里
+          <Layers size={22} className="mb-4 text-[var(--color-text-faint)]" aria-hidden="true" />
+          <div className="text-[14px] font-medium tracking-[-0.01em] text-[var(--color-text-muted)]">画布预览</div>
+          <div className="mt-1.5 max-w-[260px] text-center text-[12px] leading-relaxed text-[var(--color-text-faint)]">
+            在对话区描述设计需求，生成的页面将实时显示在这里
           </div>
         </>
       )}

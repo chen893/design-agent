@@ -76,3 +76,11 @@ skills-cn/
 
 
 docs/vibe-designing-playbook.md
+
+# Eval artifacts (runs/reports are local-only; cases & checks are source)
+eval/
+eval/runs/
+eval/report/
+eval/artifacts/
+eval/checks/node_modules/
+eval/checks/package-lock.json

@@ -221,8 +221,14 @@ function handleStreamEvent(msg: SDKMessage, ctx: SdkMessageContext): void {
 // assistant
 // ============================================================================
 
+/** MiniMax / 兼容网关流式失败时常出现；需标成 turn 失败并提示重试 */
+const ASSISTANT_STOP_ERROR_SUMMARY = '模型生成中断，请重试'
+
 async function handleAssistantMessage(msg: SDKMessage, ctx: SdkMessageContext): Promise<void> {
-  const content = (msg as { message?: { content?: unknown } }).message?.content
+  const message = (msg as {
+    message?: { content?: unknown; stop_reason?: string | null; model?: string }
+  }).message
+  const content = message?.content
   if (!Array.isArray(content)) return
 
   bindStreamAssistantUuid(ctx, (msg as { uuid?: string }).uuid)
@@ -257,6 +263,34 @@ async function handleAssistantMessage(msg: SDKMessage, ctx: SdkMessageContext): 
       await handleToolUseBlock(b, msg, parentToolUseId, ctx, streamId)
     }
   }
+
+  // 主 agent 流式被网关掐断时 SDK 仍可能正常结束 query；必须显式标失败，否则会误标 success。
+  if (
+    message?.stop_reason === 'error'
+    && !parentToolUseId
+    && message.model !== '<synthetic>'
+  ) {
+    reportAssistantStopError(ctx)
+  }
+}
+
+function reportAssistantStopError(ctx: SdkMessageContext): void {
+  // 同一 turn 可能收到多条 partial assistant（thinking / text），只报一次
+  if (ctx.turnSummary.current === ASSISTANT_STOP_ERROR_SUMMARY) return
+  ctx.turnSummary.current = ASSISTANT_STOP_ERROR_SUMMARY
+  console.error(
+    `[agent] assistant stop_reason=error session=${ctx.designSessionId}`,
+  )
+  ctx.onEvent({
+    type: 'error',
+    data: {
+      error: appError(
+        'AGENT_FAILED',
+        ASSISTANT_STOP_ERROR_SUMMARY,
+        'assistant stop_reason=error',
+      ),
+    },
+  })
 }
 
 async function handleToolUseBlock(

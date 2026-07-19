@@ -1,11 +1,12 @@
-import { useState, useRef, useEffect, forwardRef, useCallback, useMemo } from 'react'
-import { Send, Loader2, Square, Palette, Check, ChevronDown, ChevronUp, PanelLeft, PanelRight, X, Copy, ArrowDown, Monitor } from 'lucide-react'
+import { useState, useRef, useEffect, forwardRef, useCallback, useMemo, type ReactNode } from 'react'
+import { Send, Loader2, Square, Check, ChevronDown, ChevronUp, PanelLeft, PanelRight, X, Copy, ArrowDown, Monitor, Palette } from 'lucide-react'
 import type { ChatSession, Message, AskUserQuestionItem, DesignLibrary, Part } from '../../types'
 import { messagePreviewText } from '../../types'
 import { AgentTimeline } from './AgentTimeline'
 import { deriveTasksFromParts, TaskProgressAffordance } from './TaskProgress'
 import { ComposerEditor, clearComposer, parseComposerMarkup, serializeComposer } from './ComposerEditor'
 import { SessionStatusBanner } from './SessionStatusBanner'
+import { BrandMark } from '../../shared/ui/BrandMark'
 
 /** AskUserQuestion「其他/自定义」选项占位（提交时替换为自由文本） */
 const CUSTOM_OPTION = '__custom__'
@@ -167,6 +168,7 @@ export function Workspace({
   }
 
   const isRunning = session?.status === 'running'
+  const isWelcome = messages.length === 0 && !pendingQuestion
   const selectedLib = libraries.find(l => l.id === selectedLibrary)
   const allQuestionsAnswered = pendingQuestion
     ? pendingQuestion.questions.every((_, i) => {
@@ -183,12 +185,76 @@ export function Workspace({
 
   const canSend = !composerEmpty && !sending
 
+  const composerBox = (
+    <div
+      data-component="composer-shell"
+      className="rounded-[var(--radius-xl)] border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-raised)] transition-[border-color,box-shadow] focus-within:border-[var(--color-border-strong)] focus-within:shadow-[var(--elevation-floating)]"
+    >
+      <ComposerEditor
+        editorRef={editorRef}
+        pendingInsert={pendingPageInsert}
+        onPendingInsertConsumed={onPendingPageInsertConsumed}
+        disabled={sending}
+        placeholder={
+          isWelcome
+            ? '描述你想设计的页面…'
+            : isRunning
+              ? '追加指令调整方向（将注入当前会话）…'
+              : '描述你要设计的页面，例如：设计一个 SaaS 产品着陆页…'
+        }
+        onEmptyChange={setComposerEmpty}
+        onSubmit={handleSubmit}
+      />
+      <div className="flex items-center justify-between px-3 pb-2.5">
+        <div className="flex items-center gap-1">
+          <ResourcePackPicker
+            libraries={libraries}
+            selectedLibrary={selectedLibrary}
+            selectedLib={selectedLib}
+            showPacks={showPacks}
+            onToggle={() => setShowPacks(v => !v)}
+            onSelect={(id) => { onSelectLibrary(id); setShowPacks(false) }}
+          />
+          <div className="hidden items-center gap-1.5 text-[11px] text-[var(--color-text-faint)] sm:flex">
+            <kbd data-slot="ask-kbd">↵</kbd>
+            <span>发送</span>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {isRunning && (
+            <button
+              onClick={onStop}
+              disabled={stopping}
+              className="flex h-8 items-center gap-1.5 rounded-[var(--radius-lg)] bg-[var(--color-bg-layer-2)] px-3 text-[12px] font-medium text-[var(--color-text-base)] transition-opacity hover:opacity-90 disabled:opacity-50"
+              title="停止执行"
+              aria-label="停止执行"
+            >
+              {stopping
+                ? <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                : <Square size={11} className="fill-current" aria-hidden="true" />}
+              停止
+            </button>
+          )}
+          <button
+            onClick={handleSubmit}
+            disabled={!canSend}
+            className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-lg)] bg-[var(--color-bg-contrast)] text-[var(--color-text-contrast)] transition-opacity hover:opacity-90 disabled:opacity-30"
+            title={isRunning ? '追加指令（注入当前会话）' : '发送'}
+            aria-label="发送消息"
+          >
+            {sending ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Send size={13} aria-hidden="true" />}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+
   return (
-    <main data-component="panel" className="flex h-full w-full flex-col overflow-hidden bg-[var(--color-bg-deep)]">
+    <main data-component="panel" className="flex h-full w-full flex-col overflow-hidden bg-[var(--color-bg-base)]">
       <div className="relative flex flex-1 flex-col overflow-hidden">
         {isRunning && <div className="agent-progress-bar" aria-hidden="true" />}
 
-        <header className="flex h-12 items-center justify-between gap-2 border-b border-[var(--color-border-base)] px-4 md:px-6">
+        <header className="flex h-12 shrink-0 items-center justify-between gap-2 px-4 md:px-6">
           <div className="flex min-w-0 items-center gap-2">
             {onToggleLeftPanel && (
               <button
@@ -246,96 +312,40 @@ export function Workspace({
           />
         ) : null}
 
-        {messages.length === 0 && !pendingQuestion ? (
+        {isWelcome ? (
           <WelcomeState
+            composer={composerBox}
             onPick={(t) => onSend(t, selectedLibrary)}
             disabled={sending || isRunning}
           />
         ) : (
-          <ChatContent
-            messages={messages}
-            isRunning={isRunning}
-          />
-        )}
-
-        <div className="px-4 pb-4 pt-2 sm:px-6">
-          <div className="mx-auto w-full max-w-[720px]">
-            {pendingQuestion && (
-              <div className="ask-user-dock">
-                <QuestionsPanel
-                  questions={pendingQuestion.questions}
-                  answers={questionAnswers}
-                  customTexts={customTexts}
-                  onSelect={selectAnswer}
-                  onCustomText={setCustomText}
-                  onSubmit={handleSubmitAnswers}
-                  onCancel={handleCancelAnswers}
-                  canSubmit={allQuestionsAnswered && !answering}
-                  submitting={answering}
-                />
-              </div>
-            )}
-            <div
-              data-component="composer-shell"
-              className="rounded-[16px] border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-raised)] transition-[border-color,box-shadow] focus-within:border-[var(--color-border-strong)]"
-            >
-              <ComposerEditor
-                editorRef={editorRef}
-                pendingInsert={pendingPageInsert}
-                onPendingInsertConsumed={onPendingPageInsertConsumed}
-                disabled={sending}
-                placeholder={
-                  isRunning
-                    ? '追加指令调整方向（将注入当前会话）…'
-                    : '描述你要设计的页面，例如：设计一个 SaaS 产品着陆页…'
-                }
-                onEmptyChange={setComposerEmpty}
-                onSubmit={handleSubmit}
-              />
-              <div className="flex items-center justify-between px-3 pb-2.5">
-                <div className="flex items-center gap-1">
-                  <ResourcePackPicker
-                    libraries={libraries}
-                    selectedLibrary={selectedLibrary}
-                    selectedLib={selectedLib}
-                    showPacks={showPacks}
-                    onToggle={() => setShowPacks(v => !v)}
-                    onSelect={(id) => { onSelectLibrary(id); setShowPacks(false) }}
-                  />
-                  <div className="hidden items-center gap-1.5 text-[11px] text-[var(--color-text-faint)] sm:flex">
-                    <kbd data-slot="ask-kbd">↵</kbd>
-                    <span>发送</span>
+          <>
+            <ChatContent
+              messages={messages}
+              isRunning={isRunning}
+            />
+            <div className="px-4 pb-4 pt-2 sm:px-6">
+              <div className="mx-auto w-full max-w-[720px]">
+                {pendingQuestion && (
+                  <div className="ask-user-dock">
+                    <QuestionsPanel
+                      questions={pendingQuestion.questions}
+                      answers={questionAnswers}
+                      customTexts={customTexts}
+                      onSelect={selectAnswer}
+                      onCustomText={setCustomText}
+                      onSubmit={handleSubmitAnswers}
+                      onCancel={handleCancelAnswers}
+                      canSubmit={allQuestionsAnswered && !answering}
+                      submitting={answering}
+                    />
                   </div>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {isRunning && (
-                    <button
-                      onClick={onStop}
-                      disabled={stopping}
-                      className="flex h-8 items-center gap-1.5 rounded-[10px] bg-[var(--color-bg-layer-2)] px-3 text-[12px] font-medium text-[var(--color-text-base)] transition-opacity hover:opacity-90 active:scale-[0.98] disabled:opacity-50"
-                      title="停止执行"
-                      aria-label="停止执行"
-                    >
-                      {stopping
-                        ? <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-                        : <Square size={11} className="fill-current" aria-hidden="true" />}
-                      停止
-                    </button>
-                  )}
-                  <button
-                    onClick={handleSubmit}
-                    disabled={!canSend}
-                    className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-[var(--color-bg-contrast)] text-[var(--color-text-contrast)] transition-opacity hover:opacity-90 active:scale-[0.98] disabled:opacity-30"
-                    title={isRunning ? '追加指令（注入当前会话）' : '发送'}
-                    aria-label="发送消息"
-                  >
-                    {sending ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Send size={13} aria-hidden="true" />}
-                  </button>
-                </div>
+                )}
+                {composerBox}
               </div>
             </div>
-          </div>
-        </div>
+          </>
+        )}
       </div>
     </main>
   )
@@ -448,54 +458,61 @@ function ResourcePackPicker({
   )
 }
 
-function WelcomeState({ onPick, disabled }: { onPick: (text: string) => void; disabled: boolean }) {
-  const examples = [
-    {
-      title: 'SaaS 着陆页',
-      desc: 'Hero + 功能卡片 + 定价方案 + Footer',
-      prompt: '设计一个 SaaS 产品着陆页，包含导航栏、Hero 区域、功能特性（3 列卡片）、定价方案（3 个套餐）、客户评价、Footer',
-    },
-    {
-      title: '电商详情页',
-      desc: '商品图 + 规格 + 评价 + 购买',
-      prompt: '设计一个电商商品详情页，包含商品图片、标题、价格、规格选择、购买按钮、商品描述、评价区域',
-    },
-    {
-      title: '单按钮组件',
-      desc: '渐变色 + hover 动效',
-      prompt: '设计一个现代风格的蓝色渐变按钮，带 hover 效果和点击动画',
-    },
-  ]
+// ════════════════════════════════════════════════════════════════════════════
+// 新建任务空态 — 品牌 + 居中输入框 + 精简 starter（非卡片墙）
+// ════════════════════════════════════════════════════════════════════════════
+
+const STARTERS: Array<{ label: string; prompt: string }> = [
+  {
+    label: 'SaaS 着陆页',
+    prompt: '设计一个 SaaS 产品着陆页，包含导航栏、Hero 区域、功能特性、定价方案、客户评价与 Footer',
+  },
+  {
+    label: '商品详情页',
+    prompt: '设计一个电商商品详情页，包含商品图片、标题、价格、规格选择、购买按钮、商品描述与评价区域',
+  },
+  {
+    label: '数据仪表盘',
+    prompt: '设计一个数据分析仪表盘，包含侧边导航、概览指标、趋势图表区域与数据表格，遵循统一设计规范',
+  },
+]
+
+function WelcomeState({ composer, onPick, disabled }: {
+  composer: ReactNode
+  onPick: (text: string) => void
+  disabled: boolean
+}) {
   return (
-    <div className="flex flex-1 items-center justify-center overflow-y-auto px-6 py-10">
-      <div className="w-full max-w-[480px]">
-        <div className="mb-8">
-          <h2 className="mb-1.5 text-[18px] font-semibold tracking-tight text-[var(--color-text-base)]">
-            用 AI 做设计
-          </h2>
-          <p className="text-[13px] leading-5 text-[var(--color-text-muted)]">
-            描述需求，生成可预览的 HTML 页面原型
-          </p>
+    <div className="flex flex-1 flex-col overflow-y-auto overscroll-contain">
+      <div className="mx-auto my-auto flex w-full max-w-[640px] flex-col items-center px-6 py-16">
+        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-[var(--radius-xl)] bg-[var(--color-bg-contrast)] text-[var(--color-text-contrast)]" aria-hidden="true">
+          <BrandMark size={18} />
         </div>
-        <div className="flex flex-col gap-0.5">
-          {examples.map((ex) => (
-            <button
-              key={ex.title}
-              type="button"
-              onClick={() => !disabled && onPick(ex.prompt)}
-              disabled={disabled}
-              className="group flex w-full items-center gap-3 rounded-[10px] px-3 py-2.5 text-left transition-colors hover:bg-[var(--color-bg-layer-2)] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-semibold text-[var(--color-text-base)]">{ex.title}</div>
-                <div className="mt-0.5 truncate text-[12px] text-[var(--color-text-muted)]">{ex.desc}</div>
-              </div>
-            </button>
+        <h1 className="text-[22px] font-semibold tracking-[-0.03em] text-[var(--color-text-base)]" translate="no">
+          Design Agent
+        </h1>
+        <p className="mt-2 mb-8 max-w-[360px] text-center text-[13px] leading-relaxed text-[var(--color-text-muted)]">
+          描述需求，生成可预览、可交付的页面原型
+        </p>
+
+        <div className="w-full">{composer}</div>
+
+        <div className="mt-6 flex w-full flex-wrap items-center justify-center gap-x-1 gap-y-2">
+          <span className="mr-1 text-[12px] text-[var(--color-text-faint)]">试试</span>
+          {STARTERS.map((s, i) => (
+            <span key={s.label} className="inline-flex items-center">
+              {i > 0 && <span className="mx-1.5 text-[var(--color-border-strong)]" aria-hidden="true">·</span>}
+              <button
+                type="button"
+                onClick={() => !disabled && onPick(s.prompt)}
+                disabled={disabled}
+                className="text-[12px] font-medium text-[var(--color-text-muted)] underline-offset-2 transition-colors hover:text-[var(--color-text-base)] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {s.label}
+              </button>
+            </span>
           ))}
         </div>
-        <p className="mt-6 text-[12px] text-[var(--color-text-faint)]">
-          或在下方输入框直接描述需求
-        </p>
       </div>
     </div>
   )
@@ -575,7 +592,7 @@ const ChatContent = forwardRef<HTMLDivElement, {
             userScrolledUp.current = false
             scrollToBottom('smooth')
           }}
-          className="absolute bottom-4 left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-floating)] transition-opacity hover:bg-[var(--color-bg-layer-1)]"
+          className="absolute bottom-4 left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-[var(--radius-lg)] border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-floating)] transition-opacity hover:bg-[var(--color-bg-layer-1)]"
           title="滚动到底部"
           aria-label="滚动到底部"
         >

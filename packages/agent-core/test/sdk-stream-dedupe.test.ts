@@ -127,3 +127,87 @@ describe('stream + assistant message part dedupe', () => {
     expect(finalText.at(-1)).toMatchObject({ type: 'text', text: 'hello' })
   })
 })
+
+describe('assistant stop_reason=error', () => {
+  it('emits AGENT_FAILED once and sets turn summary for retry', async () => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((e) => events.push(e))
+
+    await handleSDKMessage(
+      {
+        type: 'assistant',
+        uuid: 'a-think',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        message: {
+          role: 'assistant',
+          model: 'MiniMax-M3',
+          stop_reason: 'error',
+          content: [{ type: 'thinking', thinking: 'continue building…' }],
+        },
+      } as any,
+      ctx,
+    )
+    await handleSDKMessage(
+      {
+        type: 'assistant',
+        uuid: 'a-text',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        message: {
+          role: 'assistant',
+          model: 'MiniMax-M3',
+          stop_reason: 'error',
+          content: [{ type: 'text', text: '继续构建 Dashboard。' }],
+        },
+      } as any,
+      ctx,
+    )
+
+    const errors = events.filter((e): e is Extract<SSEEvent, { type: 'error' }> => e.type === 'error')
+    expect(errors).toHaveLength(1)
+    expect(errors[0]?.data.error).toMatchObject({
+      code: 'AGENT_FAILED',
+      message: '模型生成中断，请重试',
+    })
+    expect(ctx.turnSummary.current).toBe('模型生成中断，请重试')
+  })
+
+  it('ignores synthetic and sub-agent stop_reason=error', async () => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((e) => events.push(e))
+
+    await handleSDKMessage(
+      {
+        type: 'assistant',
+        uuid: 'syn',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        message: {
+          role: 'assistant',
+          model: '<synthetic>',
+          stop_reason: 'error',
+          content: [{ type: 'text', text: 'No response requested.' }],
+        },
+      } as any,
+      ctx,
+    )
+    await handleSDKMessage(
+      {
+        type: 'assistant',
+        uuid: 'sub',
+        session_id: 'c1',
+        parent_tool_use_id: 'tool-parent',
+        message: {
+          role: 'assistant',
+          model: 'MiniMax-M3',
+          stop_reason: 'error',
+          content: [{ type: 'text', text: 'sub failed' }],
+        },
+      } as any,
+      ctx,
+    )
+
+    expect(events.filter((e) => e.type === 'error')).toHaveLength(0)
+  })
+})

@@ -38,5 +38,10 @@ export function useFitToWidth(size: { w: number; h: number }, html: string) {
     setFitToWidth(true)
   }
 
-  return { containerRef, zoom, fitToWidth, zoomIn, zoomOut, fitToScreen }
+  /** 冻结自适应（保持当前 zoom）：用于拖拽调整视口尺寸时避免缩放补偿 */
+  function disableFit() {
+    setFitToWidth(false)
+  }
+
+  return { containerRef, zoom, fitToWidth, zoomIn, zoomOut, fitToScreen, disableFit }
 }

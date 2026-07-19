@@ -51,7 +51,7 @@ export class ErrorBoundary extends Component<Props, State> {
             data-component="button"
             data-variant="accent"
             data-size="large"
-            className="rounded-lg px-4 py-2 text-[13px] font-medium transition-colors active:scale-95"
+            className="rounded-[var(--radius-lg)] px-4 py-2 text-[13px] font-medium transition-colors"
           >
             刷新页面
           </button>
@@ -60,7 +60,7 @@ export class ErrorBoundary extends Component<Props, State> {
             data-component="button"
             data-variant="neutral"
             data-size="large"
-            className="rounded-lg px-4 py-2 text-[13px] font-medium transition-colors active:scale-95"
+            className="rounded-[var(--radius-lg)] px-4 py-2 text-[13px] font-medium transition-colors"
           >
             返回首页
           </button>

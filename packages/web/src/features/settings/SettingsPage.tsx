@@ -102,14 +102,14 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="配置">
       <div className="absolute inset-0 bg-[var(--alpha-dark-40)] backdrop-blur-sm" onClick={handleClose} aria-hidden="true" data-component="dialog-overlay" />
-      <div ref={dialogRef} tabIndex={-1} onKeyDown={handleKeyDown} data-component="dialog" className="relative flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl shadow-2xl outline-none">
+      <div ref={dialogRef} tabIndex={-1} onKeyDown={handleKeyDown} data-component="dialog" className="relative flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden outline-none">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[var(--color-border-base)] px-5 py-4">
+        <div className="flex items-center justify-between border-b border-[var(--color-border-muted)] px-5 py-4">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--color-bg-layer-2)] text-[var(--color-text-muted)]">
+            <div className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-lg)] bg-[var(--color-bg-layer-2)] text-[var(--color-text-muted)]">
               <SettingsIcon size={16} aria-hidden="true" />
             </div>
-            <div className="text-[16px] font-semibold">配置</div>
+            <div className="text-[15px] font-semibold tracking-[-0.01em]">配置</div>
           </div>
           <button
             type="button"
@@ -252,7 +252,7 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
             type="button"
             onClick={handleSave}
             disabled={saving || loading}
-            className="flex items-center gap-1.5 rounded-[10px] bg-[var(--color-bg-contrast)] px-4 py-1.5 text-[13px] font-medium text-[var(--color-text-contrast)] transition-opacity hover:opacity-90 active:scale-[0.98] disabled:opacity-40"
+            className="flex items-center gap-1.5 rounded-[var(--radius-lg)] bg-[var(--color-bg-contrast)] px-4 py-1.5 text-[13px] font-medium text-[var(--color-text-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40"
           >
             {saving ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Check size={13} aria-hidden="true" />}
             保存

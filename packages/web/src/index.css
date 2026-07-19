@@ -1,56 +1,54 @@
 @import "tailwindcss";
-@import "@fontsource-variable/inter";
+@import "@fontsource-variable/plus-jakarta-sans";
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   opencode v2 设计系统 — 三层 token 架构
-   调色板(12阶×9色相+alpha) → 语义(bg/text/icon/border/overlay/state) → 组件
+   Quiet Studio 设计系统 — 三层 token 架构
+   调色板(冷灰阶×色相+alpha) → 语义(bg/text/icon/border/overlay/state) → 组件
+   气质：克制、精密、产品工具感（Linear / Figma 一脉）
    ═══════════════════════════════════════════════════════════════════════════ */
 
 @theme {
-  /* ── 调色板：灰阶 12 阶 ── */
+  /* ── 调色板：冷灰阶 12 阶（微蓝底，避免廉价暖灰）── */
   --color-grey-50: #ffffff;
-  --color-grey-100: #fafafa;
-  --color-grey-200: #f2f2f2;
-  --color-grey-300: #eeeeee;
-  --color-grey-400: #dbdbdb;
-  --color-grey-500: #aeaeae;
-  --color-grey-600: #808080;
-  --color-grey-700: #5c5c5c;
-  --color-grey-800: #3a3a3a;
-  --color-grey-900: #2e2e2e;
-  --color-grey-1000: #242424;
-  --color-grey-1100: #161616;
-  --color-grey-1200: #080808;
+  --color-grey-100: #f7f7f8;
+  --color-grey-200: #efeff1;
+  --color-grey-300: #e4e4e7;
+  --color-grey-400: #d4d4d8;
+  --color-grey-500: #a1a1aa;
+  --color-grey-600: #71717a;
+  --color-grey-700: #52525b;
+  --color-grey-800: #3f3f46;
+  --color-grey-900: #27272a;
+  --color-grey-1000: #1c1c1f;
+  --color-grey-1100: #121214;
+  --color-grey-1200: #09090b;
 
-  /* ── 调色板：蓝色（强调色）── */
-  --color-blue-100: #ecf1fe;
-  --color-blue-200: #d7e2fc;
-  --color-blue-300: #c3d4fd;
-  --color-blue-400: #a2bcff;
-  --color-blue-500: #7698fd;
-  --color-blue-600: #3b5cf6;
-  --color-blue-700: #3250df;
-  --color-blue-800: #2c47c8;
-  --color-blue-900: #263fa9;
+  /* ── 调色板：蓝色（仅用于选中/链接/chip，不作主 CTA）── */
+  --color-blue-100: #eef2ff;
+  --color-blue-200: #e0e7ff;
+  --color-blue-300: #c7d2fe;
+  --color-blue-400: #a5b4fc;
+  --color-blue-500: #818cf8;
+  --color-blue-600: #4f46e5;
+  --color-blue-700: #4338ca;
+  --color-blue-800: #3730a3;
+  --color-blue-900: #312e81;
 
   /* ── 调色板：语义色 ── */
-  --color-green-100: #e7f9ea;
-  --color-green-500: #6bd586;
-  --color-green-800: #198b43;
-  --color-green-1200: #14361d;
+  --color-green-100: #ecfdf3;
+  --color-green-500: #34d399;
+  --color-green-800: #067647;
+  --color-green-1200: #0d3320;
 
-  --color-yellow-100: #fefaec;
-  --color-yellow-500: #f2cf76;
-  --color-yellow-800: #cb9f34;
-  --color-yellow-1200: #4b4025;
+  --color-yellow-100: #fef9ec;
+  --color-yellow-500: #f5c84c;
+  --color-yellow-800: #a16207;
+  --color-yellow-1200: #3d3014;
 
-  --color-red-100: #fceceb;
-  --color-red-500: #f17471;
-  --color-red-800: #b82d35;
-  --color-red-1200: #461516;
-
-  --color-purple-400: #9e99f7;
-  --color-purple-700: #623be2;
+  --color-red-100: #fef3f2;
+  --color-red-500: #f97066;
+  --color-red-800: #b42318;
+  --color-red-1200: #3b1210;
 
   /* ── Alpha 系列（overlay/elevation/border 跨主题通用）── */
   --alpha-dark-0: #00000000;
@@ -126,15 +124,16 @@
   --color-state-info-fg: var(--color-grey-800);
 
   /* ── 字体 ── */
-  --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-sans: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
 
-  /* ── 圆角 ── */
+  /* ── 圆角（统一尺度：禁止组件内随意 10/14/16px）── */
   --radius-xs: 2px;
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 8px;
   --radius-xl: 12px;
+  --radius-2xl: 16px;
   --radius-pill: 9999px;
 
   /* ── 响应式断点 ── */
@@ -153,14 +152,15 @@
   font-family: var(--font-sans);
   color: var(--color-text-base);
   background-color: var(--color-bg-deep);
-  /* 13px 基准字号 — IDE 风紧凑排版 */
+  /* 13px 基准 — 工具型产品紧凑排版 */
   font-size: 13px;
   line-height: 1.5;
-  letter-spacing: -0.04px;
+  letter-spacing: -0.011em;
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "ss01" on, "cv11" on;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  text-rendering: geometricPrecision;
+  text-rendering: optimizeLegibility;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -302,7 +302,7 @@
   textarea, input {
     font-family: inherit;
     font-size: 13px;
-    letter-spacing: -0.04px;
+    letter-spacing: -0.011em;
   }
 
   select {
@@ -362,7 +362,7 @@
     font-weight: 530;
     font-size: 13px;
     line-height: 20px;
-    letter-spacing: -0.04px;
+    letter-spacing: -0.011em;
     border-radius: var(--radius-md);
     transition: background 85ms ease-out, box-shadow 85ms ease-out, opacity 85ms ease-out;
     white-space: nowrap;
@@ -542,7 +542,7 @@
     font-weight: 440;
     font-size: 13px;
     line-height: 1.35;
-    letter-spacing: -0.04px;
+    letter-spacing: -0.011em;
   }
   [data-component="input"]:hover,
   [data-component="textarea"]:hover {
@@ -597,12 +597,13 @@
   /* ── 模态弹窗 ── */
   [data-component="dialog-overlay"] {
     background: var(--alpha-dark-40);
-    backdrop-filter: blur(2px);
+    backdrop-filter: blur(4px);
   }
   [data-component="dialog"] {
-    background: var(--color-bg-layer-1);
-    border-radius: var(--radius-md);
+    background: var(--color-bg-base);
+    border-radius: var(--radius-xl);
     box-shadow: var(--elevation-overlay);
+    border: 0.5px solid var(--color-border-muted);
   }
 
   /* ── Toast ── */
@@ -723,20 +724,36 @@
     flex-shrink: 0;
   }
 
-  /* ── 缩放分隔条 ── */
+  /* ── 缩放分隔条：常显极淡 hairline（区域分界），hover/聚焦时高亮加粗 ── */
   [data-component="resize-handle"] {
     position: relative;
     width: 8px;
+    margin-left: -4px;
     cursor: col-resize;
     flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: center;
+    z-index: 10;
+  }
+  [data-component="resize-handle"]::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    transform: translateX(-50%);
+    background: var(--color-border-muted);
   }
   [data-component="resize-handle"]::after {
     content: "";
+    position: absolute;
+    left: 50%;
+    top: 0;
+    bottom: 0;
     width: 3px;
-    height: 100%;
+    transform: translateX(-50%);
     border-radius: var(--radius-pill);
     background: var(--color-border-strong);
     opacity: 0;
@@ -909,7 +926,7 @@
   background-clip: text;
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
-  animation: text-shimmer-sweep 1.2s linear infinite;
+  animation: text-shimmer-sweep 2.4s ease-in-out infinite;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -936,7 +953,7 @@
   background-clip: text;
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
-  animation: text-shimmer-sweep 1.2s linear infinite;
+  animation: text-shimmer-sweep 2.4s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   [data-component="text-shimmer"][data-active="true"] {
@@ -985,9 +1002,10 @@
   margin: 0 2px;
   padding: 1px 6px 1px 5px;
   vertical-align: baseline;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--color-blue-200) 70%, transparent);
-  color: var(--color-blue-800);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-layer-2);
+  color: var(--color-text-base);
+  box-shadow: inset 0 0 0 0.5px var(--color-border-base);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.5;
@@ -996,8 +1014,8 @@
 }
 
 [data-color-scheme="dark"] .composer-page-chip {
-  background: color-mix(in srgb, var(--color-blue-800) 35%, transparent);
-  color: var(--color-blue-300);
+  background: var(--color-bg-layer-2);
+  color: var(--color-text-base);
 }
 
 .composer-page-chip-icon {
@@ -1019,7 +1037,7 @@
   justify-content: center;
   margin-left: 1px;
   padding: 1px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   opacity: 0.55;
   color: inherit;
 }
@@ -1036,17 +1054,18 @@
   margin: 0 2px;
   padding: 0 5px;
   vertical-align: baseline;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--color-blue-200) 70%, transparent);
-  color: var(--color-blue-800);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-layer-2);
+  color: var(--color-text-base);
+  box-shadow: inset 0 0 0 0.5px var(--color-border-base);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.45;
 }
 
 [data-color-scheme="dark"] .composer-page-chip-inline {
-  background: color-mix(in srgb, var(--color-blue-800) 35%, transparent);
-  color: var(--color-blue-300);
+  background: var(--color-bg-layer-2);
+  color: var(--color-text-base);
 }
 
 /* ── AskUserQuestion：Claude Code 风格卡片（停靠输入框上方）── */
@@ -1058,7 +1077,7 @@
 [data-component="ask-user-card"] {
   width: 100%;
   overflow: hidden;
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   border: 0.5px solid var(--color-border-base);
   background: var(--color-bg-base);
   box-shadow: var(--elevation-floating, 0 8px 28px rgba(0, 0, 0, 0.08));
@@ -1131,7 +1150,7 @@
   width: 28px;
   height: 28px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: transparent;
   color: var(--color-text-faint);
   cursor: pointer;
@@ -1164,7 +1183,7 @@
   width: 100%;
   padding: 10px 12px;
   border: none;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -1235,7 +1254,7 @@
   gap: 10px;
   margin: 0 10px 8px;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   cursor: text;
   transition: background-color 0.12s ease;
 }
