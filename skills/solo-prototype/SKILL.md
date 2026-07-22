@@ -70,21 +70,32 @@ description: Design web pages and UI prototypes on a local design canvas. Create
 
 ### 6. Head 生成（官方脚本）
 
-写完 `colors_and_type.css` 后，用脚本生成/刷新每页 `<head>`（内联 theme-vars + Tailwind + Lucide + `@theme`）：
+写完 `colors_and_type.css` 后，用 Bash **直接跑**脚本生成/刷新每页 `<head>`（内联 theme-vars + Tailwind + Lucide + `@theme`）。
+
+**路径怎么写（CRITICAL）**
+
+1. Skill 工具返回的首行 `Base directory for this skill: <ABS>` —— 把 `<ABS>` 当作脚本根
+2. 系统提示「官方脚本」段已给出字面量绝对路径（优先照抄）
+3. 命令里的脚本路径必须是**展开后的绝对字面量**，一行写完
 
 ```bash
-# 新建空壳 — 必须写完整绝对路径，禁止 SKILL=$path; node $SKILL
-node {SKILL_DIR}/script/apply-theme-head.mjs {project}/colors_and_type.css {project}/pages/{slug}.html \
+# 新建空壳（把 <SKILL_BASE> 换成 Base directory 或系统提示里的脚本目录的父级）
+node <SKILL_BASE>/script/apply-theme-head.mjs {project}/colors_and_type.css {project}/pages/{slug}.html \
   --title="{标题}" --lang=zh-CN --theme=light
 
 # 已有正文时只换 head
-node {SKILL_DIR}/script/apply-theme-head.mjs {project}/colors_and_type.css {project}/pages/{slug}.html --replace-head
+node <SKILL_BASE>/script/apply-theme-head.mjs {project}/colors_and_type.css {project}/pages/{slug}.html --replace-head
 ```
 
 Token 命名用 **无前缀** 骨架（见 `design-minimal.md`：`--primary` / `--background` / `--primary-foreground`）。  
-**不要**为绕过脚本而改成 `--brand-*`；脚本会自动识别无前缀模式。  
-**禁止** `node $VAR` / `SKILL=...; node $SKILL`（权限闸门不展开 shell 变量，会直接 DENY）。  
-**禁止** `node -e` 做校验，用 `scan-minimal.mjs`。
+**不要**为绕过脚本而改成 `--brand-*`；脚本会自动识别无前缀模式。
+
+**禁止（会浪费上下文 / 被闸门 DENY）**
+
+- **Read / Grep / 通读** `script/*.mjs` 源码（含 apply-theme-head / scan-minimal）——CLI 契约以本段为准，失败只看 Bash stderr
+- `node $VAR` / `SKILL=…; node $SKILL` / `SKILL_SCRIPT=… && node $SKILL_SCRIPT`（权限闸门不展开变量）
+- `node -e`；校验只用 `scan-minimal.mjs`
+- 先 `ls` skill/script 再决定怎么调——路径已在 Base directory / 系统提示里
 
 主 Agent 只编辑 `<main>`（及必要时 body 内少量自定义 style）。换主题 = 改 CSS + 对所有页 `--replace-head`。
 
@@ -121,7 +132,7 @@ Canvas-First：最多一次风格询问 → 直接生成。
 
 对每个 slug：
 
-1. `apply-theme-head.mjs` 生成骨架（或已有页则先写 main 再 `--replace-head`）
+1. Bash 跑 `apply-theme-head.mjs` 生成骨架（或已有页则先写 main 再 `--replace-head`）——**不要 Read 脚本**
 2. 用 Edit/Write **只填 `<main>`**：Tailwind 布局 + `var(--*)` / 语义色类 + Lucide
 3. 多页共享壳：先完成第 1 页，后续复制再改内容（不写 partials 文件）
 4. 图片默认非必须；需要时 `assets/...` 并登记 image 节点。预览路径用项目根相对（画布会 rewrite）；导出友好可用 `../assets/`（pages 相对）
@@ -131,14 +142,14 @@ Canvas-First：最多一次风格询问 → 直接生成。
 线性单链；nav/返回 `hideEdge: true`。
 
 ```bash
-node {SKILL_DIR}/script/scan-minimal.mjs <design-project-path> [--expected-pages=<N>]
+node <SKILL_BASE>/script/scan-minimal.mjs <design-project-path> [--expected-pages=<N>]
 ```
 
 ## 官方脚本
 
-| 脚本 | 用途 |
-|---|---|
-| `script/apply-theme-head.mjs` | 内联 theme head（必用） |
-| `script/scan-minimal.mjs` | 最小校验（必用） |
+| 脚本 | 用途 | 调用方式 |
+|---|---|---|
+| `script/apply-theme-head.mjs` | 内联 theme head（必用） | Bash only，勿 Read |
+| `script/scan-minimal.mjs` | 最小校验（必用） | Bash only，勿 Read |
 
-禁止临时写其它辅助脚本；禁止 `node -e`。
+禁止临时写其它辅助脚本；禁止 `node -e`；禁止把 `.mjs` 当文档读。

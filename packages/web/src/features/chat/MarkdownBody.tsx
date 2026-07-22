@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Components } from 'react-markdown'
@@ -23,8 +24,8 @@ const components: Components = {
   },
 }
 
-/** Assistant text：GFM markdown，安静排版（标题/列表/代码块） */
-export function MarkdownBody({ text }: { text: string }) {
+/** Assistant text：GFM markdown，安静排版（标题/列表/代码块）。memo：流式期间避免历史文本重复 parse */
+export const MarkdownBody = memo(function MarkdownBody({ text }: { text: string }) {
   return (
     <div data-slot="text-part-body" data-markdown="true">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
@@ -32,4 +33,4 @@ export function MarkdownBody({ text }: { text: string }) {
       </ReactMarkdown>
     </div>
   )
-}
+})

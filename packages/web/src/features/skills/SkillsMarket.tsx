@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { X, Search, Check, Trash2, Loader2, Blocks, ExternalLink } from 'lucide-react'
 import { api } from '../../shared/api/client'
 import type { MarketSkill } from '../../types'
@@ -113,17 +113,30 @@ export function SkillsMarket({ open, onClose, onChanged, showToast }: Props) {
     }
   }
 
-  if (!open) return null
-
-  const filtered = skills.filter(s =>
-    !search ||
-    s.name.toLowerCase().includes(search.toLowerCase()) ||
-    s.description.toLowerCase().includes(search.toLowerCase()) ||
-    s.tags?.some(t => t.toLowerCase().includes(search.toLowerCase()))
+  // 搜索过滤 + 分类分组：只在 skills/search 变化时重算（hooks 须位于 early return 之前）
+  const filtered = useMemo(
+    () => skills.filter(s =>
+      !search ||
+      s.name.toLowerCase().includes(search.toLowerCase()) ||
+      s.description.toLowerCase().includes(search.toLowerCase()) ||
+      s.tags?.some(t => t.toLowerCase().includes(search.toLowerCase()))
+    ),
+    [skills, search],
   )
+  // 一次遍历完成分组，渲染时 O(1) 取用（避免每分类再 filter 一遍）
+  const groupedByCategory = useMemo(() => {
+    const map = new Map<string, MarketSkill[]>()
+    for (const s of filtered) {
+      const cat = s.category || '其他'
+      const list = map.get(cat)
+      if (list) list.push(s)
+      else map.set(cat, [s])
+    }
+    return map
+  }, [filtered])
+  const categories = useMemo(() => Array.from(groupedByCategory.keys()), [groupedByCategory])
 
-  // 按分类分组
-  const categories = Array.from(new Set(filtered.map(s => s.category || '其他')))
+  if (!open) return null
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="技能市场">
@@ -191,7 +204,7 @@ export function SkillsMarket({ open, onClose, onChanged, showToast }: Props) {
                     {cat}
                   </div>
                   <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
-                    {filtered.filter(s => (s.category || '其他') === cat).map((skill) => (
+                    {(groupedByCategory.get(cat) ?? []).map((skill) => (
                       <div
                         key={skill.id}
                         className="flex flex-col rounded-[var(--radius-xl)] px-3.5 py-3 transition-colors hover:bg-[var(--color-bg-layer-2)]"

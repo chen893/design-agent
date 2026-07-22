@@ -3,7 +3,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 
-export function useFitToWidth(size: { w: number; h: number }, html: string) {
+export function useFitToWidth(size: { w: number; h: number }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [zoom, setZoom] = useState(1)
   const [fitToWidth, setFitToWidth] = useState(true)
@@ -22,7 +22,7 @@ export function useFitToWidth(size: { w: number; h: number }, html: string) {
     const ro = new ResizeObserver(update)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [size.w, size.h, fitToWidth, html])
+  }, [size.w, size.h, fitToWidth])
 
   function zoomIn() {
     setFitToWidth(false)

@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef, memo } from 'react'
+import { useState, useMemo, useEffect, useRef, memo, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Monitor, Smartphone, Tablet, RefreshCw, ExternalLink, Code2, Eye,
@@ -48,6 +48,9 @@ export function PreviewCanvas({ html, canvasPages, isRunning, session, onPreview
 
   const pages = canvasPages ?? []
   const hasCanvas = pages.length > 0
+
+  // 稳定引用：保证下方 CanvasPageCard 的 memo 在全屏开关等重渲时仍然生效
+  const handleReload = useCallback(() => setReloadKey(k => k + 1), [])
 
   useEffect(() => {
     setFullscreenPageId(null)
@@ -115,10 +118,11 @@ export function PreviewCanvas({ html, canvasPages, isRunning, session, onPreview
         <InfiniteCanvas
           pages={pages}
           reloadKey={reloadKey}
-          onReload={() => setReloadKey(k => k + 1)}
+          onReload={handleReload}
           onOpenPage={setFullscreenPageId}
           sessionId={session?.id}
           onAddToConversation={onAddToConversation}
+          backgrounded={!!fullscreenPage}
         />
         {fullscreenNode}
       </CanvasShell>
@@ -143,7 +147,7 @@ export function PreviewCanvas({ html, canvasPages, isRunning, session, onPreview
         showCode={showCode}
         onToggleCode={() => setShowCode(!showCode)}
         reloadKey={reloadKey}
-        onReload={() => setReloadKey(k => k + 1)}
+        onReload={handleReload}
         sessionId={session?.id}
       />
       {fullscreenNode}
@@ -290,7 +294,7 @@ function CanvasShell({ children, onCloseMobile, session, onOpenFile }: {
 // ============================================================================
 
 function InfiniteCanvas({
-  pages, reloadKey, onReload, onOpenPage, sessionId, onAddToConversation,
+  pages, reloadKey, onReload, onOpenPage, sessionId, onAddToConversation, backgrounded,
 }: {
   pages: CanvasPage[]
   reloadKey: number
@@ -298,6 +302,8 @@ function InfiniteCanvas({
   onOpenPage: (pageId: string) => void
   sessionId?: string
   onAddToConversation?: (page: CanvasPage) => void
+  /** 全屏预览打开时为 true：隐藏背景画布（停掉缩略 iframe 的绘制开销，不卸载、不丢状态） */
+  backgrounded?: boolean
 }) {
   const panZoom = usePanZoom()
   const wrapRef = useRef<HTMLDivElement | null>(null)
@@ -335,7 +341,11 @@ function InfiniteCanvas({
   ].filter(Boolean).join(' · ')
 
   return (
-    <div className="flex flex-1 flex-col bg-[var(--color-bg-deep)]">
+    <div
+      className="flex flex-1 flex-col bg-[var(--color-bg-deep)]"
+      style={backgrounded ? { visibility: 'hidden' } : undefined}
+      aria-hidden={backgrounded || undefined}
+    >
       <div className="flex h-12 items-center justify-between border-b border-[var(--color-border-base)] bg-[var(--color-bg-base)] px-4">
         <div className="flex min-w-0 items-center gap-2">
           <Layers size={14} className="shrink-0 text-[var(--color-text-faint)]" aria-hidden="true" />
@@ -474,6 +484,12 @@ const CanvasPageCard = memo(function CanvasPageCard({ page, reloadKey, onOpen, s
   const scale = card.w / deviceSize.w
   const thumbHeight = Math.round(card.h / scale)
 
+  // srcdoc 预处理（base 注入 + 相对 URL 重写）开销与 HTML 大小成正比，避免每次渲染重算
+  const srcDoc = useMemo(
+    () => (page.html ? injectPreviewBase(page.html, sessionId, page.path) : ''),
+    [page.html, sessionId, page.path],
+  )
+
   function handleKeyDown(e: React.KeyboardEvent) {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
@@ -537,7 +553,7 @@ const CanvasPageCard = memo(function CanvasPageCard({ page, reloadKey, onOpen, s
           <div className="absolute inset-0 overflow-hidden rounded-lg">
             <iframe
               key={`${page.pageId}-${reloadKey}`}
-              srcDoc={injectPreviewBase(page.html, sessionId, page.path)}
+              srcDoc={srcDoc}
               className="pointer-events-none"
               loading="lazy"
               style={{
@@ -625,6 +641,12 @@ function ErrorSkeleton({ error }: { error?: string }) {
 // 全屏预览（点阵画布 + 浮动胶囊工具条 + 四边拖拽调整视口）
 // ============================================================================
 
+/**
+ * iframe 延迟挂载时长：略大于 fs-in 入场动画（160ms）。
+ * 点击后先渲染轻量外壳 + 骨架让动画流畅播完，再承担 srcdoc 解析/脚本执行的主线程成本。
+ */
+const IFRAME_MOUNT_DELAY_MS = 200
+
 function FullscreenPreview({
   page, pageIndex, pageCount, onPrev, onNext,
   reloadKey, onReload, onClose, sessionId,
@@ -656,10 +678,26 @@ function FullscreenPreview({
 
   const html = page.html || ''
   const size = resolvePreviewSize(viewport)
-  const fit = useFitToWidth(size, html)
+  const fit = useFitToWidth(size)
   const kind = frameKindFor(viewport, page.deviceType)
   const canNavigate = pageIndex >= 0 && pageCount > 1
   const sizeLabel = `${size.w} × ${size.h}`
+
+  // srcdoc 预处理开销与 HTML 大小成正比；仅在页面/会话/路径变化时重算
+  const srcDoc = useMemo(
+    () => injectPreviewBase(html, sessionId, page.path),
+    [html, sessionId, page.path],
+  )
+
+  // 延迟挂载 iframe + 加载态：翻页/刷新时重置，避免白框干等
+  const [iframeMounted, setIframeMounted] = useState(false)
+  const [iframeLoaded, setIframeLoaded] = useState(false)
+  useEffect(() => {
+    setIframeMounted(false)
+    setIframeLoaded(false)
+    const timer = window.setTimeout(() => setIframeMounted(true), IFRAME_MOUNT_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [page.pageId, reloadKey])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -837,13 +875,28 @@ function FullscreenPreview({
           <div className="m-auto origin-center transition-transform" style={{ transform: `scale(${fit.zoom})` }}>
             <FrameResizer size={size} zoom={fit.zoom} onResizeStart={handleResizeStart} onResize={handleResize}>
               <DeviceFrame kind={kind} title={page.title}>
-                <iframe
-                  key={`${reloadKey}-${page.pageId}`}
-                  srcDoc={injectPreviewBase(html, sessionId, page.path)}
-                  style={{ width: size.w, height: size.h, border: 0, display: 'block' }}
-                  sandbox="allow-scripts allow-forms allow-popups"
-                  title={page.title}
-                />
+                <div className="relative" style={{ width: size.w, height: size.h }}>
+                  {iframeMounted ? (
+                    <iframe
+                      key={`${reloadKey}-${page.pageId}`}
+                      srcDoc={srcDoc}
+                      onLoad={() => setIframeLoaded(true)}
+                      style={{ width: '100%', height: '100%', border: 0, display: 'block' }}
+                      sandbox="allow-scripts allow-forms allow-popups"
+                      title={page.title}
+                    />
+                  ) : null}
+                  {!iframeLoaded ? (
+                    <div
+                      className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-[var(--color-bg-base)]"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      <Loader2 size={18} className="animate-spin text-[var(--color-text-faint)]" aria-hidden="true" />
+                      <span className="text-[12px] text-[var(--color-text-faint)]">页面加载中…</span>
+                    </div>
+                  ) : null}
+                </div>
               </DeviceFrame>
             </FrameResizer>
           </div>
@@ -988,8 +1041,12 @@ function SinglePreview({
     device: toPreviewDevice(deviceType),
   })
   const size = resolvePreviewSize(viewport)
-  const fit = useFitToWidth(size, html)
+  const fit = useFitToWidth(size)
   const kind = frameKindFor(viewport, deviceType)
+  const srcDoc = useMemo(
+    () => injectPreviewBase(html, sessionId, pagePath),
+    [html, sessionId, pagePath],
+  )
 
   useEffect(() => {
     setViewport({ kind: 'preset', device: toPreviewDevice(deviceType) })
@@ -1031,7 +1088,7 @@ function SinglePreview({
             <DeviceFrame kind={kind} title="Preview" sizeLabel={`${size.w} × ${size.h}`}>
               <iframe
                 key={reloadKey}
-                srcDoc={injectPreviewBase(html, sessionId, pagePath)}
+                srcDoc={srcDoc}
                 style={{ width: size.w, height: size.h, border: 0, display: 'block' }}
                 sandbox="allow-scripts allow-forms allow-popups"
                 title="preview"

@@ -29,8 +29,13 @@ function getInitialScheme(): ColorScheme {
 }
 
 export default function App() {
-  const isDemo = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('demo')
-  const isEmptyMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('empty')
+  // lazy init：URL 参数只需解析一次，避免每次渲染重建 URLSearchParams
+  const [isDemo] = useState(
+    () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('demo'),
+  )
+  const [isEmptyMode] = useState(
+    () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('empty'),
+  )
 
   const [scheme, setScheme] = useState<ColorScheme>(getInitialScheme)
   const [toast, setToast] = useState<{ type: 'error' | 'success' | 'info'; message: string; detail?: string } | null>(null)
@@ -69,6 +74,9 @@ export default function App() {
   const showToast = useCallback((type: 'error' | 'success' | 'info', message: string, detail?: string) => {
     setToast({ type, message, detail })
   }, [])
+
+  // 稳定引用：Toast 的自动关闭计时器依赖 onClose，内联函数会让其在 App 重渲时反复重置
+  const closeToast = useCallback(() => setToast(null), [])
 
   // agent / pushSessionRoute 在下方创建；用 ref proxy 打破与 session hook 的循环依赖
   const agentRef = useRef<ReturnType<typeof useAgentEvents> | null>(null)
@@ -439,7 +447,7 @@ export default function App() {
         showToast={showToast}
       />
 
-      {toast && <Toast type={toast.type} message={toast.message} detail={toast.detail} onClose={() => setToast(null)} />}
+      {toast && <Toast type={toast.type} message={toast.message} detail={toast.detail} onClose={closeToast} />}
 
       <ConfirmDialog
         open={!!pendingConfirm}

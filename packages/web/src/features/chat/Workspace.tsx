@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, forwardRef, useCallback, useMemo, type ReactNode } from 'react'
+import { useState, useRef, useEffect, useCallback, useMemo, memo, type ReactNode } from 'react'
 import { Send, Loader2, Square, Check, ChevronDown, ChevronUp, PanelLeft, PanelRight, X, Copy, ArrowDown, Monitor, Palette } from 'lucide-react'
 import type { ChatSession, Message, AskUserQuestionItem, DesignLibrary, Part } from '../../types'
 import { messagePreviewText } from '../../types'
@@ -522,10 +522,10 @@ function WelcomeState({ composer, onPick, disabled }: {
 // 消息流区域 — 智能滚动 + 统一左对齐消息布局
 // ════════════════════════════════════════════════════════════════════════════
 
-const ChatContent = forwardRef<HTMLDivElement, {
+function ChatContent({ messages, isRunning }: {
   messages: Message[]
   isRunning: boolean
-}>(({ messages, isRunning }, _ref) => {
+}) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const [showScrollBtn, setShowScrollBtn] = useState(false)
   const userScrolledUp = useRef(false)
@@ -601,16 +601,21 @@ const ChatContent = forwardRef<HTMLDivElement, {
       )}
     </div>
   )
-})
-ChatContent.displayName = 'ChatContent'
+}
 
-function MessageRow({ message, streaming }: {
+// memo：流式期间 messages 数组高频重建，未变化的消息（含昂贵的 markdown 渲染）不重复渲染
+const MessageRow = memo(function MessageRow({ message, streaming }: {
   message: Message
   streaming?: boolean
 }) {
   const isUser = message.role === 'user'
   const [copied, setCopied] = useState(false)
-  const preview = messagePreviewText(message)
+  const preview = useMemo(() => messagePreviewText(message), [message])
+  // user 消息的 chip 标记解析（正则）只在消息变化时重算
+  const markupParts = useMemo(
+    () => (message.role === 'user' ? parseComposerMarkup(message.text) : null),
+    [message],
+  )
 
   async function handleCopy() {
     try {
@@ -621,13 +626,12 @@ function MessageRow({ message, streaming }: {
   }
 
   if (isUser) {
-    const parts = parseComposerMarkup(message.text)
     return (
       <div className="mb-6" data-component="session-turn">
         <div data-component="user-message">
           <div data-slot="user-message-body">
             <div data-slot="user-message-text">
-              {parts.map((p, i) =>
+              {(markupParts ?? []).map((p, i) =>
                 p.type === 'page' ? (
                   <span key={`${p.path}-${i}`} className="composer-page-chip-inline" title={p.path}>
                     <Monitor size={11} aria-hidden="true" />
@@ -666,7 +670,7 @@ function MessageRow({ message, streaming }: {
       </div>
     </div>
   )
-}
+})
 
 // ════════════════════════════════════════════════════════════════════════════
 // 问题面板 — Claude Code 风格 AskUserQuestion（扁平行 + 键盘提示）

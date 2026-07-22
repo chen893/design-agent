@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from 'react'
+import { useState, useMemo, useRef, useEffect, memo } from 'react'
 import {
   Wrench, CheckCircle2, AlertCircle, Loader2,
   ChevronDown, Brain, GitBranch, FileCode, FileText, Copy, Square,
@@ -55,7 +55,8 @@ const AGENT_TOOLS = new Set(['Agent', 'Task'])
 // 通过 AgentTimeline 递归渲染（Agent/Task 卡片展开）。
 // ════════════════════════════════════════════════════════════════════════════
 
-export function AgentTimeline({ parts, streaming, inline }: Props) {
+// memo：流式期间每个 part.delta 都会重建消息列表，parts 引用未变的时间线不重复渲染
+export const AgentTimeline = memo(function AgentTimeline({ parts, streaming, inline }: Props) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [reasoningExpanded, setReasoningExpanded] = useState<Record<number, boolean>>({})
   const [contextExpanded, setContextExpanded] = useState<Record<number, boolean>>({})
@@ -153,7 +154,7 @@ export function AgentTimeline({ parts, streaming, inline }: Props) {
       </div>
     </div>
   )
-}
+})
 
 function isHiddenTaskListTool(part: Part): boolean {
   return part.type === 'tool' && TASK_LIST_TOOLS.has(part.name)

@@ -71,8 +71,9 @@ cwd: \`${workspacePath}\`
 设计资源契约（摘要）：
 1. 写 \`colors_and_type.css\`（**无前缀** token：\`--primary\` / \`--background\` / \`--primary-foreground\` + 系统字体）
 2. \`node ${PROTOTYPE_SCRIPT_DIR}/apply-theme-head.mjs <css绝对或项目内路径> <html> …\` 生成/刷新 head
-   - **必须**把脚本路径写成完整字面量（如上）；**禁止** \`SKILL=…; node $SKILL\`
+   - **必须**把脚本路径写成完整字面量（如上，直接照抄）；**禁止** \`SKILL=…; node $SKILL\` / \`SKILL_SCRIPT=… && node $SKILL_SCRIPT\`
    - CSS/HTML 路径相对 cwd 或绝对均可，但必须指向项目目录内真实文件
+   - **禁止** Read/Grep \`*.mjs\` 源码——直接 Bash，失败看 stderr
 3. 只编辑 \`<main>\`：Tailwind 布局 + CSS 变量 / 语义色类 + Lucide
 4. \`node ${PROTOTYPE_SCRIPT_DIR}/scan-minimal.mjs\` 校验后交付
 
@@ -112,15 +113,17 @@ Read-only. Copy token inspiration into the project colors_and_type.css; do not m
 
 **禁止**使用 Agent tool 派发 page-generator / shell-generator。
 
-## 官方脚本（Bash only）
+## 官方脚本（Bash only — 勿 Read 源码）
 
 Skill 目录：\`${SOLO_PROTOTYPE_SKILL_DIR}\`
-脚本：\`${PROTOTYPE_SCRIPT_DIR}\`
+脚本目录：\`${PROTOTYPE_SCRIPT_DIR}\`
+
+照抄下面两行（路径已是绝对字面量）：
 
 - \`node ${PROTOTYPE_SCRIPT_DIR}/apply-theme-head.mjs …\`
 - \`node ${PROTOTYPE_SCRIPT_DIR}/scan-minimal.mjs …\`
 
-**禁止** \`node -e\` / 其它随意 \`.mjs\`。
+**禁止** \`node -e\` / 其它随意 \`.mjs\` / Read 上述脚本源码 / 用 shell 变量拼脚本路径。
 
 ## 完成条件
 

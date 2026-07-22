@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import {
   Plus, Search, Settings,
   Trash2, FolderOpen,
@@ -39,20 +39,28 @@ export function Sidebar({
     return () => clearTimeout(timer)
   }, [confirmDelete])
 
-  const filteredSessions = sessions.filter(s =>
-    !search || s.title.toLowerCase().includes(search.toLowerCase())
+  // 过滤/排序/分组/重名统计只在 sessions 或搜索词变化时重算（confirmDelete 等状态变化不重算）
+  const filteredSessions = useMemo(
+    () => sessions.filter(s => !search || s.title.toLowerCase().includes(search.toLowerCase())),
+    [sessions, search],
   )
 
   // 按 updatedAt 降序排序（最新在前），再按日期分组
-  const sortedSessions = [...filteredSessions].sort((a, b) => b.updatedAt - a.updatedAt)
-  const sessionGroups = groupSessionsByDate(sortedSessions)
-  const duplicateTitles = new Set(
-    Object.entries(
-      sortedSessions.reduce<Record<string, number>>((acc, s) => {
-        acc[s.title] = (acc[s.title] || 0) + 1
-        return acc
-      }, {}),
-    ).filter(([, n]) => n > 1).map(([t]) => t),
+  const sortedSessions = useMemo(
+    () => [...filteredSessions].sort((a, b) => b.updatedAt - a.updatedAt),
+    [filteredSessions],
+  )
+  const sessionGroups = useMemo(() => groupSessionsByDate(sortedSessions), [sortedSessions])
+  const duplicateTitles = useMemo(
+    () => new Set(
+      Object.entries(
+        sortedSessions.reduce<Record<string, number>>((acc, s) => {
+          acc[s.title] = (acc[s.title] || 0) + 1
+          return acc
+        }, {}),
+      ).filter(([, n]) => n > 1).map(([t]) => t),
+    ),
+    [sortedSessions],
   )
 
   const listCountLabel = search.trim()
