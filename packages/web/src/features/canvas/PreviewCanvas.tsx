@@ -225,7 +225,7 @@ function CanvasShell({ children, onCloseMobile, session, onOpenFile }: {
       {onCloseMobile && (
         <button
           onClick={onCloseMobile}
-          className="absolute right-3 top-3 z-40 flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-sm md:hidden"
+          className="absolute right-3 top-3 z-40 flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-raised)] md:hidden"
           title="关闭预览"
           aria-label="关闭预览"
         >
@@ -236,7 +236,7 @@ function CanvasShell({ children, onCloseMobile, session, onOpenFile }: {
         <div className="absolute bottom-4 left-4 z-30">
           <button
             onClick={() => { setShowFiles(!showFiles); if (!showFiles) loadFiles() }}
-            className={`flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-sm transition-colors ${showFiles ? 'text-[var(--color-text-accent)]' : 'text-[var(--color-text-faint)] hover:text-[var(--color-text-base)]'}`}
+            className={`flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-raised)] transition-colors duration-200 ${showFiles ? 'text-[var(--color-text-accent)]' : 'text-[var(--color-text-faint)] hover:text-[var(--color-text-base)]'}`}
             title="生成文件"
             aria-label="查看生成文件"
             aria-expanded={showFiles}
@@ -247,7 +247,7 @@ function CanvasShell({ children, onCloseMobile, session, onOpenFile }: {
           {showFiles && (
             <>
               <div className="fixed inset-0 z-10" onClick={() => setShowFiles(false)} aria-hidden="true" />
-              <div className="absolute bottom-12 left-0 z-20 max-h-80 w-64 overflow-y-auto overscroll-contain rounded-lg border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-lg" role="listbox" aria-label="生成文件列表">
+              <div className="absolute bottom-12 left-0 z-20 max-h-80 w-64 overflow-y-auto overscroll-contain rounded-lg border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-floating)]" role="listbox" aria-label="生成文件列表">
                 <div className="border-b border-[var(--color-border-muted)] px-3 py-2 text-[13px] font-medium text-[var(--color-text-faint)]">
                   生成文件 ({files.length})
                 </div>
@@ -387,7 +387,7 @@ function InfiniteCanvas({
 
           <div className="absolute bottom-4 right-4 z-30 flex flex-col items-end gap-2">
             {showHelp && (
-              <div className="w-56 rounded-xl border border-[var(--color-border-base)] bg-[var(--color-bg-base)] p-3 text-[12px] leading-relaxed text-[var(--color-text-muted)] shadow-lg">
+              <div className="w-56 rounded-xl border border-[var(--color-border-base)] bg-[var(--color-bg-base)] p-3 text-[12px] leading-relaxed text-[var(--color-text-muted)] shadow-[var(--elevation-floating)]">
                 <div className="mb-1.5 font-medium text-[var(--color-text-base)]">画布操作</div>
                 <ul className="space-y-1 text-[var(--color-text-faint)]">
                   <li>滚轮 / 双指滑动：平移</li>
@@ -397,7 +397,7 @@ function InfiniteCanvas({
                 </ul>
               </div>
             )}
-            <div className="flex items-center overflow-hidden rounded-xl border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-sm" role="group" aria-label="画布缩放控制">
+            <div className="flex items-center overflow-hidden rounded-xl border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-raised)]" role="group" aria-label="画布缩放控制">
               <button onClick={panZoom.zoomOut} title="缩小" aria-label="缩小画布" className="flex h-9 w-9 items-center justify-center border-r border-[var(--color-border-base)] text-[var(--color-text-faint)] transition-colors hover:bg-[var(--color-bg-deep)]">
                 <Minus size={14} aria-hidden="true" />
               </button>
@@ -538,9 +538,9 @@ const CanvasPageCard = memo(function CanvasPageCard({ page, reloadKey, onOpen, s
         onClick={clickable ? () => onOpen(page.pageId) : undefined}
         onKeyDown={clickable ? handleKeyDown : undefined}
         className={[
-          'group relative bg-[var(--color-bg-base)] border rounded-lg shadow-sm transition-[border-color,box-shadow]',
+          'group relative bg-[var(--color-bg-base)] border rounded-lg shadow-[var(--elevation-raised)] transition-[border-color,box-shadow] duration-200',
           clickable
-            ? 'cursor-pointer border-[var(--color-border-base)] hover:border-[var(--color-text-accent)]/40 hover:shadow-md'
+            ? 'cursor-pointer border-[var(--color-border-base)] hover:border-[var(--color-text-accent)]/40 hover:shadow-[var(--elevation-floating)]'
             : 'border-[var(--color-border-base)]',
         ].join(' ')}
         style={{ width: card.w, height: card.h }}
@@ -829,7 +829,7 @@ function FullscreenPreview({
                     </div>
                     <button
                       onClick={applyCustom}
-                      className="mt-2.5 w-full rounded-lg bg-[var(--color-bg-contrast)] py-1.5 text-[12px] font-medium text-[var(--color-text-contrast)] transition-opacity hover:opacity-90"
+                      className="mt-2.5 w-full rounded-lg bg-[var(--color-bg-contrast)] py-1.5 text-[12px] font-medium text-[var(--color-text-contrast)] shadow-[var(--elevation-button-contrast)] transition-[background,box-shadow] duration-200 ease-out hover:shadow-[var(--elevation-button-contrast-hover)]"
                     >
                       应用
                     </button>
@@ -1010,7 +1010,7 @@ function FrameResizer({ size, zoom, onResizeStart, onResize, children }: {
               : side === 'w' ? '-left-[3px] top-1/2 h-9 w-1.5 -translate-y-1/2'
               : side === 's' ? '-bottom-[3px] left-1/2 h-1.5 w-9 -translate-x-1/2'
               : '-top-[3px] left-1/2 h-1.5 w-9 -translate-x-1/2'
-            } ${highlighted ? 'bg-[var(--color-blue-600)] opacity-100' : 'bg-[var(--color-text-faint)] opacity-40 group-hover/frame:opacity-70'}`}
+            } ${highlighted ? 'bg-[var(--color-bg-contrast)] opacity-100' : 'bg-[var(--color-text-faint)] opacity-40 group-hover/frame:opacity-70'}`}
           />
         )
       })}
@@ -1184,20 +1184,45 @@ function PreviewToolbarActions({
 
 function EmptyState({ isRunning }: { isRunning?: boolean }) {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center bg-[var(--color-bg-deep)] canvas-grid px-6">
+    <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden bg-[var(--color-bg-deep)] canvas-grid px-6">
+      {/* 静物舞台：暗示「页面将落在这里」 */}
+      <div
+        className="pointer-events-none mb-8 w-[min(280px,70vw)] rounded-[var(--radius-xl)] border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-raised)]"
+        aria-hidden="true"
+      >
+        <div className="flex h-8 items-center gap-1.5 border-b border-[var(--color-border-muted)] px-3">
+          <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-bg-layer-3)]" />
+          <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-bg-layer-3)]" />
+          <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-bg-layer-3)]" />
+        </div>
+        <div className="space-y-2.5 p-4">
+          <div className="h-2.5 w-2/5 rounded-sm bg-[var(--color-bg-layer-2)]" />
+          <div className="h-2 w-full rounded-sm bg-[var(--color-bg-layer-2)]" />
+          <div className="h-2 w-4/5 rounded-sm bg-[var(--color-bg-layer-2)]" />
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            <div className="aspect-[4/3] rounded-[var(--radius-md)] bg-[var(--color-bg-layer-2)]" />
+            <div className="aspect-[4/3] rounded-[var(--radius-md)] bg-[var(--color-bg-layer-2)]" />
+            <div className="aspect-[4/3] rounded-[var(--radius-md)] bg-[var(--color-bg-layer-2)]" />
+          </div>
+        </div>
+      </div>
+
       {isRunning ? (
         <>
-          <Loader2 size={22} className="mb-4 animate-spin text-[var(--color-text-muted)]" aria-hidden="true" />
-          <div className="text-[14px] font-medium tracking-[-0.01em] text-[var(--color-text-base)]">正在生成页面</div>
-          <div className="mt-1.5 max-w-[260px] text-center text-[12px] leading-relaxed text-[var(--color-text-faint)]">
+          <div className="flex items-center gap-2 text-[15px] font-medium tracking-[-0.02em] text-[var(--color-text-base)]">
+            <Loader2 size={16} className="animate-spin text-[var(--color-text-muted)]" aria-hidden="true" />
+            正在生成页面
+          </div>
+          <div className="mt-2 max-w-[280px] text-center text-[13px] leading-relaxed text-[var(--color-text-faint)]">
             完成后将自动显示在画布上
           </div>
         </>
       ) : (
         <>
-          <Layers size={22} className="mb-4 text-[var(--color-text-faint)]" aria-hidden="true" />
-          <div className="text-[14px] font-medium tracking-[-0.01em] text-[var(--color-text-muted)]">画布预览</div>
-          <div className="mt-1.5 max-w-[260px] text-center text-[12px] leading-relaxed text-[var(--color-text-faint)]">
+          <div className="text-[15px] font-medium tracking-[-0.02em] text-[var(--color-text-base)]">
+            画布预览
+          </div>
+          <div className="mt-2 max-w-[280px] text-center text-[13px] leading-relaxed text-[var(--color-text-faint)]">
             在对话区描述设计需求，生成的页面将实时显示在这里
           </div>
         </>

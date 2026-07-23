@@ -115,7 +115,7 @@ export function TaskProgressAffordance({ tasks }: { tasks: DerivedTask[] }) {
     >
       <button
         type="button"
-        className="flex items-center gap-1 rounded-md border border-[var(--color-border-base)]/70 bg-[var(--color-bg-base)]/90 px-1.5 py-1 text-[11px] text-[var(--color-text-muted)] shadow-sm backdrop-blur-sm hover:border-[var(--color-text-accent)]/40 hover:text-[var(--color-text-base)]"
+        className="flex items-center gap-1 rounded-md border border-[var(--color-border-base)]/70 bg-[var(--color-bg-base)]/90 px-1.5 py-1 text-[11px] text-[var(--color-text-muted)] shadow-[var(--elevation-raised)] backdrop-blur-sm hover:border-[var(--color-text-accent)]/40 hover:text-[var(--color-text-base)]"
         aria-label={`任务进度 ${done}/${total}`}
         aria-expanded={open}
         aria-haspopup="dialog"

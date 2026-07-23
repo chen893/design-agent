@@ -460,7 +460,6 @@ export function useSessionWorkspace(opts: {
   }
 
   async function handleSend(text: string, resourcePack?: string) {
-    if (sending) return
     if (isDemo) {
       showToast('info', '演示模式下无法发送消息')
       return
@@ -469,26 +468,33 @@ export function useSessionWorkspace(opts: {
     const session = await ensureSession()
     if (!session) return
 
+    // 运行中：每条独立排队（对标 OpenCode 多条 QUEUED），不合并
     if (session.status === 'running') {
-      setSending(true)
-      setMessages(prev => [...prev, {
-        id: `temp-steer-${Date.now()}`,
+      const tempId = `temp-steer-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      setMessages((prev) => [...prev, {
+        id: tempId,
         sessionId: session.id,
-        role: 'user',
+        role: 'user' as const,
         text,
         createdAt: Date.now(),
+        delivery: 'queued' as const,
       }])
       try {
-        await api.steerSession(session.id, text)
+        const { messageId } = await api.steerSession(session.id, text)
+        setMessages((prev) => prev.map((m) => (
+          m.id === tempId
+            ? { ...m, id: messageId, delivery: 'queued' as const }
+            : m
+        )))
       } catch (err) {
-        setMessages(prev => prev.filter(m => !m.id.startsWith('temp-steer-')))
-        showToast('error', errorToastMessage(err, '注入失败'))
+        setMessages((prev) => prev.filter((m) => m.id !== tempId))
+        showToast('error', errorToastMessage(err, '追加指令未能加入排队'))
         throw err
-      } finally {
-        setSending(false)
       }
       return
     }
+
+    if (sending) return
 
     setSending(true)
     setCurrentSession({ ...session, status: 'running' })

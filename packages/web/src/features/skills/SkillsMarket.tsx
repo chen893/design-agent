@@ -251,7 +251,7 @@ export function SkillsMarket({ open, onClose, onChanged, showToast }: Props) {
                             <button
                               onClick={() => handleInstall(skill)}
                               disabled={busyId === skill.id}
-                              className="flex items-center gap-1 rounded-[var(--radius-lg)] bg-[var(--color-bg-contrast)] px-2.5 py-1 text-[12px] font-medium text-[var(--color-text-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40"
+                              className="flex items-center gap-1 rounded-[var(--radius-lg)] bg-[var(--color-bg-contrast)] px-2.5 py-1 text-[12px] font-medium text-[var(--color-text-contrast)] shadow-[var(--elevation-button-contrast)] transition-[background,box-shadow] duration-200 ease-out hover:shadow-[var(--elevation-button-contrast-hover)] disabled:opacity-40"
                               aria-label={`安装技能 ${skill.name}`}
                             >
                               {busyId === skill.id ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <span className="text-[14px] leading-none" aria-hidden="true">+</span>}

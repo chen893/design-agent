@@ -1,13 +1,14 @@
 ---
 name: solo-prototype
+version: "0.1"
 description: Design web pages and UI prototypes on a local design canvas. Creates .design + colors_and_type.css + pages/*.html in one main-agent pass (no sub-agents). Use for 官网, 落地页, 产品页, App mockup, 原型, 多屏流程, 改版, 换配色, and any request to design or generate UI pages.
 ---
 
-# solo-prototype
+# solo-prototype@0.1
 
-本仓库**唯一**设计 skill。主 Agent 直写文件；不做 Sub-Agent / generation-tree / orchestration-summary。
+本仓库**唯一**设计 skill。主 Agent 直写文件；不做 Sub-Agent 
 
-目标：快（接近直写 HTML）且好看（沿用 free-explore 设计资源契约：token + Tailwind + Lucide，head 内联）。
+目标：快（接近直写 HTML）且好看
 
 ## 强制
 
@@ -20,7 +21,6 @@ description: Design web pages and UI prototypes on a local design canvas. Create
 ## 禁止
 
 - Sub-Agent / `Agent` tool 生成页面
-- `orchestration-summary.json` / `generation-tree.json` / `partials/`
 - 向用户暴露内部步骤、脚本名、dispatch
 - 自创一整套自定义 CSS 组件框架替代 Tailwind（如大段 `.btn-primary` / `.card` 体系）——布局用 Tailwind，品牌用 CSS 变量
 

@@ -748,7 +748,7 @@ function BashOutput({
 
 function ToolOutput({ result, isError, filePath }: { result: unknown; isError?: boolean; filePath?: string }) {
   const text = typeof result === 'string' ? result : JSON.stringify(result, null, 2)
-  // 有文件路径的工具（Read/Write/Edit）用 FileContent 渲染（文件头 + 行号）
+  // 有文件路径的工具（Read/Write/Edit）用 FileContent 渲染（文件头 + 内容）
   if (filePath) {
     return <FileContent filePath={filePath} text={text} isError={isError} />
   }
@@ -765,19 +765,12 @@ function ToolOutput({ result, isError, filePath }: { result: unknown; isError?: 
 
 // ════════════════════════════════════════════════════════════════════════════
 // FileContent — 文件内容渲染（参考 opencode ToolFileAccordion + file viewer）
-// 结构：[file-content: [file-header: icon directory filename] [file-body: line-numbers + code]]
+// 结构：[file-content: [file-header: icon directory filename] [file-body: code]]
+// 不额外画行号：Read 等工具结果本身常带 `N|` 前缀，再叠 UI 行号会重复
 // ════════════════════════════════════════════════════════════════════════════
 
 const CODE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.css', '.json', '.html', '.vue', '.svelte', '.py', '.go', '.rs', '.java'])
 const MARKDOWN_EXTENSIONS = new Set(['.md', '.mdx', '.markdown'])
-
-/** Claude Read 工具结果自带 `     1|content` 行号前缀 */
-function contentHasEmbeddedLineNumbers(text: string): boolean {
-  const sample = text.split('\n').slice(0, 8)
-  if (sample.length === 0) return false
-  const numbered = sample.filter((line) => /^\s*\d+\|/.test(line)).length
-  return numbered >= Math.min(2, sample.length) || (sample.length === 1 && /^\s*\d+\|/.test(sample[0]!))
-}
 
 function detectKind(filePath: string): 'code' | 'markdown' | 'text' {
   const lower = filePath.toLowerCase()
@@ -798,7 +791,6 @@ function FileContent({ filePath, text, isError }: { filePath: string; text: stri
   const directory = dirname(filePath)
   const Icon = kind === 'markdown' ? FileText : FileCode
   const lines = useMemo(() => text.split('\n'), [text])
-  const hasEmbeddedLineNumbers = useMemo(() => contentHasEmbeddedLineNumbers(text), [text])
   // 默认截断避免超大 DOM；可点「显示全部」展开完整内容（外层仍有 max-height 滚动）
   const maxLines = 200
   const truncated = !expanded && lines.length > maxLines
@@ -810,14 +802,6 @@ function FileContent({ filePath, text, isError }: { filePath: string; text: stri
       setTimeout(() => setCopied(false), 1500)
     }).catch(() => {})
   }
-
-  const codeBlock = (
-    <pre data-slot="file-pre" className={kind === 'markdown' ? 'whitespace-pre-wrap' : undefined}>
-      <code className={isError ? 'text-[var(--color-state-danger-fg)]' : 'text-[var(--color-text-muted)]'}>
-        {displayLines.join('\n')}
-      </code>
-    </pre>
-  )
 
   return (
     <div data-component="file-content" data-kind={kind} data-error={isError ? 'true' : undefined}>
@@ -843,16 +827,11 @@ function FileContent({ filePath, text, isError }: { filePath: string; text: stri
         </button>
       </div>
       <div data-slot="file-body" data-scrollable className={expanded ? 'max-h-[min(70vh,720px)]' : undefined}>
-        {kind === 'markdown' || hasEmbeddedLineNumbers ? (
-          codeBlock
-        ) : (
-          <div data-slot="file-code-grid">
-            <pre data-slot="file-line-numbers" aria-hidden="true">
-              {displayLines.map((_, i) => (i + 1) + '\n').join('')}
-            </pre>
-            {codeBlock}
-          </div>
-        )}
+        <pre data-slot="file-pre" className={kind === 'markdown' ? 'whitespace-pre-wrap' : undefined}>
+          <code className={isError ? 'text-[var(--color-state-danger-fg)]' : 'text-[var(--color-text-muted)]'}>
+            {displayLines.join('\n')}
+          </code>
+        </pre>
       </div>
       {(truncated || expanded) && lines.length > maxLines && (
         <button

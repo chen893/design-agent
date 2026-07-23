@@ -73,12 +73,12 @@ export function Sidebar({
       className="flex h-full w-[280px] shrink-0 flex-col border-r border-[var(--color-border-muted)] bg-[var(--color-bg-deep)] md:w-[300px]"
     >
       {/* Header - 仅保留品牌标识 + 设置入口（灰块一体，无分割线） */}
-      <div className="flex h-12 items-center justify-between px-3.5">
+      <div className="sticky top-0 z-10 flex h-12 shrink-0 items-center justify-between bg-[var(--color-bg-deep)]/90 px-3.5 backdrop-blur-md">
         <div className="flex items-center gap-2.5">
           <div className="flex h-7 w-7 items-center justify-center rounded-[var(--radius-lg)] bg-[var(--color-bg-contrast)] text-[var(--color-text-contrast)]">
             <BrandMark size={15} />
           </div>
-          <span className="text-[13px] font-semibold tracking-[-0.02em]" translate="no">Design Agent</span>
+          <span className="text-[14px] font-semibold tracking-[-0.02em]" translate="no">Design Agent</span>
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -118,7 +118,7 @@ export function Sidebar({
             aria-label={demoMode ? '演示模式下无法新建任务' : '新建任务'}
             data-component="button"
             data-variant="contrast"
-            data-size="normal"
+            data-size="large"
             className={`mb-1 flex w-full items-center justify-center gap-2 px-3 py-2 text-[13px] font-medium ${
               demoMode ? 'cursor-not-allowed opacity-50' : ''
             }`}
@@ -198,14 +198,14 @@ export function Sidebar({
         <div className="flex-1 overflow-y-auto overscroll-contain" role="region" aria-label="会话列表">
           {sortedSessions.length === 0 ? (
             <div className="flex flex-col items-center justify-center px-3 py-10 text-center">
-              <FolderOpen size={22} className="mb-2 text-[var(--color-text-faint)]" aria-hidden="true" />
-              <div className="text-[13px] text-[var(--color-text-faint)]">
+              <FolderOpen size={20} className="mb-3 text-[var(--color-text-faint)]" aria-hidden="true" />
+              <div className="text-[13px] font-medium text-[var(--color-text-muted)]">
                 {search ? '无匹配会话' : '暂无任务'}
               </div>
               {!search && (
                 <button
                   onClick={onNew}
-                  className="mt-3 text-[12px] text-[var(--color-text-accent)] hover:underline"
+                  className="mt-3 text-[12px] text-[var(--color-text-accent)] transition-colors duration-200 hover:text-[var(--color-text-accent-hover)] hover:underline"
                 >
                   新建第一个任务
                 </button>

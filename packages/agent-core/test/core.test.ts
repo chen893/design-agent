@@ -1,18 +1,34 @@
-import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs'
+import {
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  lstatSync,
+  readlinkSync,
+  realpathSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 describe('paths', () => {
-  it('resolves SOLO_PROTOTYPE_SKILL_DIR as the active skill', async () => {
+  it('resolves SOLO_PROTOTYPE_SKILL_DIR as the latest solo-prototype@*', async () => {
     const {
       SOLO_PROTOTYPE_SKILL_DIR,
+      SOLO_PROTOTYPE_VERSION,
       REPO_ROOT,
+      SKILLS_DIR,
       PROTOTYPE_SCRIPT_DIR,
       ALLOWED_SCRIPT_DIRS,
       SKILL_ROOT,
+      resolveActiveSoloPrototype,
     } = await import('../src/paths.js')
-    expect(SOLO_PROTOTYPE_SKILL_DIR).toBe(join(REPO_ROOT, 'skills', 'solo-prototype'))
+    const active = resolveActiveSoloPrototype(SKILLS_DIR)
+    expect(SOLO_PROTOTYPE_VERSION).toBe(active.version)
+    expect(SOLO_PROTOTYPE_SKILL_DIR).toBe(active.dir)
+    expect(SOLO_PROTOTYPE_SKILL_DIR).toBe(join(REPO_ROOT, 'skills', `solo-prototype@${active.version}`))
     expect(existsSync(join(SOLO_PROTOTYPE_SKILL_DIR, 'SKILL.md'))).toBe(true)
     expect(PROTOTYPE_SCRIPT_DIR).toBe(join(SOLO_PROTOTYPE_SKILL_DIR, 'script'))
     expect(existsSync(join(PROTOTYPE_SCRIPT_DIR, 'scan-minimal.mjs'))).toBe(true)
@@ -21,19 +37,78 @@ describe('paths', () => {
     expect(SKILL_ROOT).toBe(SOLO_PROTOTYPE_SKILL_DIR)
   })
 
-  it('ensureSoloPrototypeSkillLink creates .claude/skills/solo-prototype → skills/', async () => {
+  it('compareSemver / listSoloPrototypeVersions pick highest version', async () => {
     const {
-      ensureSoloPrototypeSkillLink,
-      SOLO_PROTOTYPE_SKILL_LINK,
-      SOLO_PROTOTYPE_SKILL_DIR,
+      compareSemver,
+      listSoloPrototypeVersions,
+      resolveActiveSoloPrototype,
+      parseSoloPrototypeDirName,
     } = await import('../src/paths.js')
-    const { lstatSync, readlinkSync, realpathSync } = await import('node:fs')
+
+    expect(compareSemver('0.11', '0.2')).toBe(1)
+    expect(compareSemver('0.2', '0.11')).toBe(-1)
+    expect(compareSemver('0.2.1', '0.2')).toBe(1)
+    expect(compareSemver('0.1', '0.1')).toBe(0)
+    expect(parseSoloPrototypeDirName('solo-prototype@0.1')).toBe('0.1')
+    expect(parseSoloPrototypeDirName('solo-prototype')).toBeNull()
+    expect(parseSoloPrototypeDirName('solo-design')).toBeNull()
+
+    const tmp = mkdtempSync(join(tmpdir(), 'solo-proto-versions-'))
+    try {
+      mkdirSync(join(tmp, 'solo-prototype@0.1'))
+      mkdirSync(join(tmp, 'solo-prototype@0.2'))
+      mkdirSync(join(tmp, 'solo-prototype@0.11'))
+      mkdirSync(join(tmp, 'solo-prototype')) // bare — ignored
+      mkdirSync(join(tmp, 'solo-design'))
+      writeFileSync(join(tmp, 'solo-prototype@0.2', 'SKILL.md'), '# 0.2\n')
+
+      const listed = listSoloPrototypeVersions(tmp)
+      expect(listed.map((v) => v.version)).toEqual(['0.1', '0.2', '0.11'])
+      expect(resolveActiveSoloPrototype(tmp).version).toBe('0.11')
+      expect(resolveActiveSoloPrototype(tmp).dirName).toBe('solo-prototype@0.11')
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('ensureSoloPrototypeSkillLink points at active version and replaces non-symlink copies', async () => {
+    const paths = await import('../src/paths.js')
+    const { ensureSoloPrototypeSkillLink, SOLO_PROTOTYPE_SKILL_LINK, PROJECT_SKILLS_DIR } = paths
+
+    mkdirSync(PROJECT_SKILLS_DIR, { recursive: true })
+    rmSync(SOLO_PROTOTYPE_SKILL_LINK, { recursive: true, force: true })
+    mkdirSync(SOLO_PROTOTYPE_SKILL_LINK, { recursive: true })
+    writeFileSync(join(SOLO_PROTOTYPE_SKILL_LINK, 'SKILL.md'), '# stale copy\n')
+    expect(lstatSync(SOLO_PROTOTYPE_SKILL_LINK).isSymbolicLink()).toBe(false)
+
     ensureSoloPrototypeSkillLink()
+
     expect(existsSync(join(SOLO_PROTOTYPE_SKILL_LINK, 'SKILL.md'))).toBe(true)
-    const st = lstatSync(SOLO_PROTOTYPE_SKILL_LINK)
-    if (st.isSymbolicLink()) {
-      expect(realpathSync(SOLO_PROTOTYPE_SKILL_LINK)).toBe(realpathSync(SOLO_PROTOTYPE_SKILL_DIR))
-      expect(readlinkSync(SOLO_PROTOTYPE_SKILL_LINK)).toMatch(/solo-prototype/)
+    expect(lstatSync(SOLO_PROTOTYPE_SKILL_LINK).isSymbolicLink()).toBe(true)
+    expect(realpathSync(SOLO_PROTOTYPE_SKILL_LINK)).toBe(realpathSync(paths.SOLO_PROTOTYPE_SKILL_DIR))
+    expect(readlinkSync(SOLO_PROTOTYPE_SKILL_LINK)).toContain(`solo-prototype@${paths.SOLO_PROTOTYPE_VERSION}`)
+    expect(paths.SOLO_PROTOTYPE_VERSION).toBe(paths.resolveActiveSoloPrototype().version)
+  })
+
+  it('refreshActiveSoloPrototype re-binds after a newer version appears', async () => {
+    const paths = await import('../src/paths.js')
+    const tmp = mkdtempSync(join(tmpdir(), 'solo-proto-refresh-'))
+    try {
+      mkdirSync(join(tmp, 'solo-prototype@0.1'))
+      writeFileSync(join(tmp, 'solo-prototype@0.1', 'SKILL.md'), '# 0.1\n')
+      paths.refreshActiveSoloPrototype(tmp)
+      expect(paths.SOLO_PROTOTYPE_VERSION).toBe('0.1')
+
+      mkdirSync(join(tmp, 'solo-prototype@0.2'))
+      writeFileSync(join(tmp, 'solo-prototype@0.2', 'SKILL.md'), '# 0.2\n')
+      paths.refreshActiveSoloPrototype(tmp)
+      expect(paths.SOLO_PROTOTYPE_VERSION).toBe('0.2')
+      expect(paths.SOLO_PROTOTYPE_SKILL_DIR).toBe(join(tmp, 'solo-prototype@0.2'))
+      expect(paths.PROTOTYPE_SCRIPT_DIR).toBe(join(tmp, 'solo-prototype@0.2', 'script'))
+      expect(paths.ALLOWED_SCRIPT_DIRS).toEqual([paths.PROTOTYPE_SCRIPT_DIR])
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+      paths.refreshActiveSoloPrototype()
     }
   })
 })

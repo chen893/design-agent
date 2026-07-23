@@ -39,6 +39,10 @@ function upsertMessage(list: Message[], message: Message): Message[] {
       && prev.parts.length > 0
     ) {
       next[idx] = { ...message, parts: prev.parts }
+    } else if (message.role === 'user' && prev.role === 'user') {
+      // 保留更「未完成」的 delivery（queued），避免空缺字段冲掉排队态
+      const delivery = message.delivery ?? prev.delivery
+      next[idx] = { ...message, ...(delivery ? { delivery } : {}) }
     } else {
       next[idx] = message
     }
@@ -376,10 +380,20 @@ export function useAgentEvents(opts: {
       case 'turn.finish': {
         const finishData = event.data
         const outcome = finishData.outcome ?? 'ok'
-        if (finishData.messageId) {
-          setMessages((prev) =>
-            prev.map((m) => {
-              if (m.id !== finishData.messageId || m.role !== 'assistant') return m
+        const continued = Boolean(finishData.continued)
+        const nextDelivery = outcome === 'ok' ? 'accepted' as const : 'dropped' as const
+        const promoteIds = finishData.promoteMessageIds
+          ? new Set(finishData.promoteMessageIds)
+          : null
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.role === 'user' && m.delivery === 'queued') {
+              // continued：还有 successor，保留排队态
+              if (continued && outcome === 'ok') return m
+              if (promoteIds && !promoteIds.has(m.id)) return m
+              return { ...m, delivery: nextDelivery }
+            }
+            if (finishData.messageId && m.id === finishData.messageId && m.role === 'assistant') {
               const next: AssistantMessage = {
                 ...m,
                 outcome,
@@ -387,9 +401,10 @@ export function useAgentEvents(opts: {
                 completedAt: Date.now(),
               }
               return next
-            }),
-          )
-        }
+            }
+            return m
+          }),
+        )
         onSessionRefresh()
         setPendingQuestion(null)
         const terminalError =
@@ -403,9 +418,12 @@ export function useAgentEvents(opts: {
             ...(outcome !== 'ok' ? { errorMessage: terminalError } : {}),
           })
         }
-        onAgentFinish?.(outcome)
-        if (outcome === 'ok') {
-          showToast('success', 'Agent 执行完成')
+        // successor turn 进行中：不算整段对话结束
+        if (!continued) {
+          onAgentFinish?.(outcome)
+          if (outcome === 'ok') {
+            showToast('success', 'Agent 执行完成')
+          }
         }
         break
       }

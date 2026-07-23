@@ -51,7 +51,11 @@ export interface SdkMessageContext {
    * When it changes, streamPartIds resets so the next message does not reuse ids.
    */
   streamAssistantUuid: { current: string | null }
-  promptQueue: { enqueue: (msg: any) => void; done: () => void }
+  promptQueue: {
+    enqueue: (msg: any) => boolean
+    done: () => void
+    noteResult: () => void
+  }
   projectDeviceType: { current: DesignDeviceType }
   /** Last main-agent result summary (for turn.finish) */
   turnSummary: { current: string }
@@ -573,7 +577,9 @@ function handleResultMessage(msg: SDKMessage, ctx: SdkMessageContext): void {
     )
   }
 
-  ctx.promptQueue.done()
+  // 不在此直接 done()：若有 mid-turn steer，需保持 stdin 打开以消费后续 turn。
+  // PromptQueue.noteResult 在追平 messagesSent 或 idle 宽限后关闭。
+  ctx.promptQueue.noteResult()
 }
 
 function handleMainAgentSuccess(

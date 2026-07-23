@@ -1,4 +1,4 @@
-/** 品牌标识：画布角标，替代字母 monogram */
+/** 品牌标识：叠层画板角标 — 单色、几何、可随 currentColor */
 export function BrandMark({ size = 20, className = '' }: { size?: number; className?: string }) {
   return (
     <svg
@@ -10,9 +10,38 @@ export function BrandMark({ size = 20, className = '' }: { size?: number; classN
       className={className}
       aria-hidden="true"
     >
-      <rect x="2.5" y="2.5" width="15" height="15" rx="2.5" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M2.5 7.5h15M7.5 2.5v15" stroke="currentColor" strokeWidth="1.5" />
-      <rect x="9.5" y="9.5" width="5.5" height="5.5" rx="1" fill="currentColor" opacity="0.9" />
+      {/* 底层画板 */}
+      <rect
+        x="2"
+        y="3.5"
+        width="12.5"
+        height="12.5"
+        rx="2.25"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        opacity="0.45"
+      />
+      {/* 前景页 */}
+      <rect
+        x="5.5"
+        y="4"
+        width="12.5"
+        height="12.5"
+        rx="2.25"
+        fill="currentColor"
+        opacity="0.18"
+      />
+      <rect
+        x="5.5"
+        y="4"
+        width="12.5"
+        height="12.5"
+        rx="2.25"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+      {/* 焦点块：右下内容区 */}
+      <rect x="9.25" y="9.5" width="5.5" height="4" rx="1" fill="currentColor" />
     </svg>
   )
 }

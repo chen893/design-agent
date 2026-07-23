@@ -1,0 +1,844 @@
+{
+  "version": "1.0.0",
+  "formatVersion": "1.0",
+  "name": "提了么 - 首页",
+  "themes": {
+    "mode": ["light", "dark"]
+  },
+  "variables": {
+    "primary": {
+      "type": "color",
+      "value": [
+        { "value": "#FF6B35", "theme": { "mode": "light" } },
+        { "value": "#FF8F5E", "theme": { "mode": "dark" } }
+      ]
+    },
+    "primaryLight": {
+      "type": "color",
+      "value": "#FFF3ED"
+    },
+    "bg": {
+      "type": "color",
+      "value": [
+        { "value": "#F5F7FA", "theme": { "mode": "light" } },
+        { "value": "#1A1A2E", "theme": { "mode": "dark" } }
+      ]
+    },
+    "cardBg": {
+      "type": "color",
+      "value": [
+        { "value": "#FFFFFF", "theme": { "mode": "light" } },
+        { "value": "#2D2D44", "theme": { "mode": "dark" } }
+      ]
+    },
+    "textPrimary": {
+      "type": "color",
+      "value": "#1A1A2E"
+    },
+    "textSecondary": {
+      "type": "color",
+      "value": "#6B7280"
+    },
+    "success": {
+      "type": "color",
+      "value": "#10B981"
+    }
+  },
+  "children": [
+    {
+      "type": "frame",
+      "id": "app-root",
+      "name": "App Root",
+      "width": 375,
+      "height": 812,
+      "fill": [{ "type": "solid", "color": "$bg" }],
+      "children": [
+        {
+          "type": "frame",
+          "id": "status-bar",
+          "name": "Status Bar",
+          "x": 0,
+          "y": 0,
+          "width": 375,
+          "height": 44,
+          "fill": [{ "type": "solid", "color": "#1A1A2E" }],
+          "children": [
+            {
+              "type": "text",
+              "id": "status-time",
+              "name": "Time",
+              "x": 20,
+              "y": 12,
+              "width": 80,
+              "height": 20,
+              "content": "9:41",
+              "fontFamily": "SF Pro Text",
+              "fontSize": 14,
+              "fontWeight": 600,
+              "fill": [{ "type": "solid", "color": "#FFFFFF" }]
+            },
+            {
+              "type": "text",
+              "id": "status-signal",
+              "name": "Signal",
+              "x": 305,
+              "y": 14,
+              "width": 50,
+              "height": 16,
+              "content": "📶 🔋",
+              "fontFamily": "SF Pro Text",
+              "fontSize": 12,
+              "fill": [{ "type": "solid", "color": "#FFFFFF" }]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "hero-section",
+          "name": "Hero Section",
+          "x": 0,
+          "y": 44,
+          "width": 375,
+          "height": 160,
+          "fill": [
+            {
+              "type": "linear_gradient",
+              "angle": 135,
+              "stops": [
+                { "offset": 0, "color": "#FF6B35" },
+                { "offset": 1, "color": "#FF8F5E" }
+              ]
+            }
+          ],
+          "children": [
+            {
+              "type": "text",
+              "id": "hero-location-icon",
+              "name": "Location Icon",
+              "x": 20,
+              "y": 20,
+              "width": 24,
+              "height": 24,
+              "content": "📍",
+              "fontSize": 18,
+              "fill": [{ "type": "solid", "color": "#FFFFFF" }]
+            },
+            {
+              "type": "text",
+              "id": "hero-location",
+              "name": "Delivery Address",
+              "x": 48,
+              "y": 20,
+              "width": 200,
+              "height": 24,
+              "content": "上海市 提肛路 1 号",
+              "fontFamily": "PingFang SC",
+              "fontSize": 14,
+              "fontWeight": 500,
+              "fill": [{ "type": "solid", "color": "#FFFFFF" }]
+            },
+            {
+              "type": "text",
+              "id": "hero-title",
+              "name": "App Title",
+              "x": 20,
+              "y": 60,
+              "width": 200,
+              "height": 40,
+              "content": "提了么",
+              "fontFamily": "PingFang SC",
+              "fontSize": 32,
+              "fontWeight": 800,
+              "fill": [{ "type": "solid", "color": "#FFFFFF" }]
+            },
+            {
+              "type": "text",
+              "id": "hero-tagline",
+              "name": "Tagline",
+              "x": 20,
+              "y": 105,
+              "width": 335,
+              "height": 24,
+              "content": "每天提肛，健康一生 🏋️",
+              "fontFamily": "PingFang SC",
+              "fontSize": 15,
+              "fill": [{ "type": "solid", "color": "#FFFFFFE6" }]
+            },
+            {
+              "type": "ellipse",
+              "id": "hero-decoration",
+              "name": "Decorative Circle",
+              "x": 260,
+              "y": -30,
+              "width": 180,
+              "height": 180,
+              "fill": [{ "type": "solid", "color": "#FFFFFF14" }]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "main-content",
+          "name": "Main Content",
+          "x": 0,
+          "y": 204,
+          "width": 375,
+          "height": 544,
+          "layout": "vertical",
+          "gap": 16,
+          "fill": [{ "type": "solid", "color": "$bg" }],
+          "children": [
+            {
+              "type": "frame",
+              "id": "progress-card",
+              "name": "Daily Progress Card",
+              "width": 351,
+              "height": 170,
+              "x": 12,
+              "cornerRadius": 20,
+              "fill": [{ "type": "solid", "color": "$cardBg" }],
+              "effects": [
+                {
+                  "type": "shadow",
+                  "offsetX": 0,
+                  "offsetY": 4,
+                  "blur": 20,
+                  "spread": 0,
+                  "color": "#0000000D"
+                }
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "progress-day",
+                  "name": "Day Label",
+                  "x": 20,
+                  "y": 16,
+                  "width": 120,
+                  "height": 22,
+                  "content": "今日提肛",
+                  "fontFamily": "PingFang SC",
+                  "fontSize": 16,
+                  "fontWeight": 600,
+                  "fill": [{ "type": "solid", "color": "$textPrimary" }]
+                },
+                {
+                  "type": "ellipse",
+                  "id": "progress-ring-bg",
+                  "name": "Progress Ring Background",
+                  "x": 28,
+                  "y": 50,
+                  "width": 90,
+                  "height": 90,
+                  "fill": [{ "type": "solid", "color": "#FFF3ED" }]
+                },
+                {
+                  "type": "ellipse",
+                  "id": "progress-ring-fill",
+                  "name": "Progress Ring Fill",
+                  "x": 28,
+                  "y": 50,
+                  "width": 90,
+                  "height": 90,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#FF6B35"
+                    }
+                  ],
+                  "opacity": 0.2
+                },
+                {
+                  "type": "text",
+                  "id": "progress-count",
+                  "name": "Count Number",
+                  "x": 40,
+                  "y": 70,
+                  "width": 66,
+                  "height": 50,
+                  "content": "12",
+                  "fontFamily": "SF Pro Display",
+                  "fontSize": 40,
+                  "fontWeight": 700,
+                  "fill": [{ "type": "solid", "color": "$primary" }]
+                },
+                {
+                  "type": "text",
+                  "id": "progress-unit",
+                  "name": "Unit",
+                  "x": 40,
+                  "y": 112,
+                  "width": 66,
+                  "height": 18,
+                  "content": "/ 30 次",
+                  "fontFamily": "PingFang SC",
+                  "fontSize": 12,
+                  "fill": [{ "type": "solid", "color": "$textSecondary" }]
+                },
+                {
+                  "type": "text",
+                  "id": "progress-streak",
+                  "name": "Streak Badge",
+                  "x": 160,
+                  "y": 55,
+                  "width": 170,
+                  "height": 28,
+                  "content": "🔥 连续打卡 7 天",
+                  "fontFamily": "PingFang SC",
+                  "fontSize": 14,
+                  "fontWeight": 500,
+                  "fill": [{ "type": "solid", "color": "$textPrimary" }]
+                },
+                {
+                  "type": "text",
+                  "id": "progress-done",
+                  "name": "Done Label",
+                  "x": 160,
+                  "y": 88,
+                  "width": 170,
+                  "height": 20,
+                  "content": "✅ 已完成晨间提肛",
+                  "fontFamily": "PingFang SC",
+                  "fontSize": 13,
+                  "fill": [{ "type": "solid", "color": "$success" }]
+                },
+                {
+                  "type": "text",
+                  "id": "progress-remind",
+                  "name": "Remind Label",
+                  "x": 160,
+                  "y": 116,
+                  "width": 170,
+                  "height": 20,
+                  "content": "⏰ 下次提醒: 14:00",
+                  "fontFamily": "PingFang SC",
+                  "fontSize": 13,
+                  "fill": [{ "type": "solid", "color": "$textSecondary" }]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "quick-actions",
+              "name": "Quick Actions",
+              "width": 351,
+              "height": 196,
+              "x": 12,
+              "layout": "vertical",
+              "gap": 12,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "actions-row-1",
+                  "name": "Actions Row 1",
+                  "width": 351,
+                  "height": 92,
+                  "layout": "horizontal",
+                  "gap": 12,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "action-doit",
+                      "name": "立即提肛",
+                      "width": 169.5,
+                      "height": 92,
+                      "cornerRadius": 16,
+                      "fill": [{ "type": "solid", "color": "$cardBg" }],
+                      "effects": [
+                        {
+                          "type": "shadow",
+                          "offsetX": 0,
+                          "offsetY": 2,
+                          "blur": 8,
+                          "spread": 0,
+                          "color": "#00000008"
+                        }
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "action-doit-icon",
+                          "name": "Action Icon",
+                          "x": 16,
+                          "y": 16,
+                          "width": 36,
+                          "height": 36,
+                          "content": "💪",
+                          "fontSize": 28
+                        },
+                        {
+                          "type": "text",
+                          "id": "action-doit-title",
+                          "name": "Action Title",
+                          "x": 16,
+                          "y": 58,
+                          "width": 137.5,
+                          "height": 22,
+                          "content": "立即提肛",
+                          "fontFamily": "PingFang SC",
+                          "fontSize": 15,
+                          "fontWeight": 600,
+                          "fill": [{ "type": "solid", "color": "$textPrimary" }]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "action-streak",
+                      "name": "连续打卡",
+                      "width": 169.5,
+                      "height": 92,
+                      "cornerRadius": 16,
+                      "fill": [{ "type": "solid", "color": "$cardBg" }],
+                      "effects": [
+                        {
+                          "type": "shadow",
+                          "offsetX": 0,
+                          "offsetY": 2,
+                          "blur": 8,
+                          "spread": 0,
+                          "color": "#00000008"
+                        }
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "action-streak-icon",
+                          "name": "Action Icon",
+                          "x": 16,
+                          "y": 16,
+                          "width": 36,
+                          "height": 36,
+                          "content": "🔥",
+                          "fontSize": 28
+                        },
+                        {
+                          "type": "text",
+                          "id": "action-streak-title",
+                          "name": "Action Title",
+                          "x": 16,
+                          "y": 58,
+                          "width": 137.5,
+                          "height": 22,
+                          "content": "连续打卡",
+                          "fontFamily": "PingFang SC",
+                          "fontSize": 15,
+                          "fontWeight": 600,
+                          "fill": [{ "type": "solid", "color": "$textPrimary" }]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "actions-row-2",
+                  "name": "Actions Row 2",
+                  "width": 351,
+                  "height": 92,
+                  "layout": "horizontal",
+                  "gap": 12,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "action-remind",
+                      "name": "提肛提醒",
+                      "width": 169.5,
+                      "height": 92,
+                      "cornerRadius": 16,
+                      "fill": [{ "type": "solid", "color": "$cardBg" }],
+                      "effects": [
+                        {
+                          "type": "shadow",
+                          "offsetX": 0,
+                          "offsetY": 2,
+                          "blur": 8,
+                          "spread": 0,
+                          "color": "#00000008"
+                        }
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "action-remind-icon",
+                          "name": "Action Icon",
+                          "x": 16,
+                          "y": 16,
+                          "width": 36,
+                          "height": 36,
+                          "content": "⏰",
+                          "fontSize": 28
+                        },
+                        {
+                          "type": "text",
+                          "id": "action-remind-title",
+                          "name": "Action Title",
+                          "x": 16,
+                          "y": 58,
+                          "width": 137.5,
+                          "height": 22,
+                          "content": "提肛提醒",
+                          "fontFamily": "PingFang SC",
+                          "fontSize": 15,
+                          "fontWeight": 600,
+                          "fill": [{ "type": "solid", "color": "$textPrimary" }]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "action-rank",
+                      "name": "提肛排行",
+                      "width": 169.5,
+                      "height": 92,
+                      "cornerRadius": 16,
+                      "fill": [{ "type": "solid", "color": "$cardBg" }],
+                      "effects": [
+                        {
+                          "type": "shadow",
+                          "offsetX": 0,
+                          "offsetY": 2,
+                          "blur": 8,
+                          "spread": 0,
+                          "color": "#00000008"
+                        }
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "action-rank-icon",
+                          "name": "Action Icon",
+                          "x": 16,
+                          "y": 16,
+                          "width": 36,
+                          "height": 36,
+                          "content": "🏆",
+                          "fontSize": 28
+                        },
+                        {
+                          "type": "text",
+                          "id": "action-rank-title",
+                          "name": "Action Title",
+                          "x": 16,
+                          "y": 58,
+                          "width": 137.5,
+                          "height": 22,
+                          "content": "提肛排行",
+                          "fontFamily": "PingFang SC",
+                          "fontSize": 15,
+                          "fontWeight": 600,
+                          "fill": [{ "type": "solid", "color": "$textPrimary" }]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "today-plan",
+              "name": "Today's Plan",
+              "width": 351,
+              "height": 190,
+              "x": 12,
+              "cornerRadius": 20,
+              "fill": [{ "type": "solid", "color": "$cardBg" }],
+              "effects": [
+                {
+                  "type": "shadow",
+                  "offsetX": 0,
+                  "offsetY": 4,
+                  "blur": 20,
+                  "spread": 0,
+                  "color": "#0000000D"
+                }
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "plan-section-title",
+                  "name": "Section Title",
+                  "x": 20,
+                  "y": 16,
+                  "width": 200,
+                  "height": 22,
+                  "content": "今日计划",
+                  "fontFamily": "PingFang SC",
+                  "fontSize": 16,
+                  "fontWeight": 600,
+                  "fill": [{ "type": "solid", "color": "$textPrimary" }]
+                },
+                {
+                  "type": "frame",
+                  "id": "plan-item-1",
+                  "name": "Plan Item 1",
+                  "x": 20,
+                  "y": 50,
+                  "width": 311,
+                  "height": 36,
+                  "layout": "horizontal",
+                  "gap": 12,
+                  "children": [
+                    {
+                      "type": "checkbox",
+                      "id": "plan-check-1",
+                      "name": "Checkbox",
+                      "width": 22,
+                      "height": 22,
+                      "checked": true
+                    },
+                    {
+                      "type": "text",
+                      "id": "plan-text-1",
+                      "name": "Plan Text",
+                      "x": 34,
+                      "y": 0,
+                      "width": 200,
+                      "height": 36,
+                      "content": "晨间提肛  3 次  ✅",
+                      "fontFamily": "PingFang SC",
+                      "fontSize": 14,
+                      "fill": [{ "type": "solid", "color": "#6B7280" }]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "plan-item-2",
+                  "name": "Plan Item 2",
+                  "x": 20,
+                  "y": 94,
+                  "width": 311,
+                  "height": 36,
+                  "layout": "horizontal",
+                  "gap": 12,
+                  "children": [
+                    {
+                      "type": "checkbox",
+                      "id": "plan-check-2",
+                      "name": "Checkbox",
+                      "width": 22,
+                      "height": 22,
+                      "checked": false
+                    },
+                    {
+                      "type": "text",
+                      "id": "plan-text-2",
+                      "name": "Plan Text",
+                      "x": 34,
+                      "y": 0,
+                      "width": 200,
+                      "height": 36,
+                      "content": "午后提肛  5 次",
+                      "fontFamily": "PingFang SC",
+                      "fontSize": 14,
+                      "fill": [{ "type": "solid", "color": "$textPrimary" }]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "plan-item-3",
+                  "name": "Plan Item 3",
+                  "x": 20,
+                  "y": 138,
+                  "width": 311,
+                  "height": 36,
+                  "layout": "horizontal",
+                  "gap": 12,
+                  "children": [
+                    {
+                      "type": "checkbox",
+                      "id": "plan-check-3",
+                      "name": "Checkbox",
+                      "width": 22,
+                      "height": 22,
+                      "checked": false
+                    },
+                    {
+                      "type": "text",
+                      "id": "plan-text-3",
+                      "name": "Plan Text",
+                      "x": 34,
+                      "y": 0,
+                      "width": 200,
+                      "height": 36,
+                      "content": "晚间提肛  3 次",
+                      "fontFamily": "PingFang SC",
+                      "fontSize": 14,
+                      "fill": [{ "type": "solid", "color": "$textPrimary" }]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "bottom-tab",
+          "name": "Bottom Tab Bar",
+          "x": 0,
+          "y": 748,
+          "width": 375,
+          "height": 64,
+          "fill": [{ "type": "solid", "color": "$cardBg" }],
+          "effects": [
+            {
+              "type": "shadow",
+              "offsetX": 0,
+              "offsetY": -2,
+              "blur": 10,
+              "spread": 0,
+              "color": "#00000008"
+            }
+          ],
+          "children": [
+            {
+              "type": "frame",
+              "id": "tab-home",
+              "name": "Tab Home",
+              "x": 0,
+              "y": 0,
+              "width": 93.75,
+              "height": 64,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "tab-home-icon",
+                  "name": "Tab Icon",
+                  "x": 33.875,
+                  "y": 10,
+                  "width": 26,
+                  "height": 26,
+                  "content": "🏠",
+                  "fontSize": 20
+                },
+                {
+                  "type": "text",
+                  "id": "tab-home-label",
+                  "name": "Tab Label",
+                  "x": 16.875,
+                  "y": 38,
+                  "width": 60,
+                  "height": 16,
+                  "content": "首页",
+                  "fontFamily": "PingFang SC",
+                  "fontSize": 11,
+                  "fontWeight": 600,
+                  "fill": [{ "type": "solid", "color": "$primary" }]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "tab-record",
+              "name": "Tab Record",
+              "x": 93.75,
+              "y": 0,
+              "width": 93.75,
+              "height": 64,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "tab-record-icon",
+                  "name": "Tab Icon",
+                  "x": 33.875,
+                  "y": 10,
+                  "width": 26,
+                  "height": 26,
+                  "content": "📊",
+                  "fontSize": 20
+                },
+                {
+                  "type": "text",
+                  "id": "tab-record-label",
+                  "name": "Tab Label",
+                  "x": 16.875,
+                  "y": 38,
+                  "width": 60,
+                  "height": 16,
+                  "content": "记录",
+                  "fontFamily": "PingFang SC",
+                  "fontSize": 11,
+                  "fill": [{ "type": "solid", "color": "$textSecondary" }]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "tab-remind",
+              "name": "Tab Remind",
+              "x": 187.5,
+              "y": 0,
+              "width": 93.75,
+              "height": 64,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "tab-remind-icon",
+                  "name": "Tab Icon",
+                  "x": 33.875,
+                  "y": 10,
+                  "width": 26,
+                  "height": 26,
+                  "content": "⏰",
+                  "fontSize": 20
+                },
+                {
+                  "type": "text",
+                  "id": "tab-remind-label",
+                  "name": "Tab Label",
+                  "x": 16.875,
+                  "y": 38,
+                  "width": 60,
+                  "height": 16,
+                  "content": "提醒",
+                  "fontFamily": "PingFang SC",
+                  "fontSize": 11,
+                  "fill": [{ "type": "solid", "color": "$textSecondary" }]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "tab-profile",
+              "name": "Tab Profile",
+              "x": 281.25,
+              "y": 0,
+              "width": 93.75,
+              "height": 64,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "tab-profile-icon",
+                  "name": "Tab Icon",
+                  "x": 33.875,
+                  "y": 10,
+                  "width": 26,
+                  "height": 26,
+                  "content": "👤",
+                  "fontSize": 20
+                },
+                {
+                  "type": "text",
+                  "id": "tab-profile-label",
+                  "name": "Tab Label",
+                  "x": 16.875,
+                  "y": 38,
+                  "width": 60,
+                  "height": 16,
+                  "content": "我的",
+                  "fontFamily": "PingFang SC",
+                  "fontSize": 11,
+                  "fill": [{ "type": "solid", "color": "$textSecondary" }]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

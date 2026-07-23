@@ -15,7 +15,7 @@ function createCtx(onEvent: (e: SSEEvent) => void): SdkMessageContext {
     toolInputMap: new Map(),
     streamPartIds: new Map(),
     streamAssistantUuid: { current: null },
-    promptQueue: { enqueue: () => {}, done: () => {} },
+    promptQueue: { enqueue: () => true, done: () => {}, noteResult: () => {} },
     projectDeviceType: { current: 'desktop' },
     turnSummary: { current: '' },
     claudeSessionId: { current: null },

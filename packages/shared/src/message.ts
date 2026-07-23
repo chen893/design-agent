@@ -69,12 +69,18 @@ export const PartSchema = z.discriminatedUnion('type', [
 ])
 export type Part = z.infer<typeof PartSchema>
 
+/** 用户消息投递态：steer 追加指令在被本轮消费前为 queued */
+export const UserMessageDeliverySchema = z.enum(['queued', 'accepted', 'dropped'])
+export type UserMessageDelivery = z.infer<typeof UserMessageDeliverySchema>
+
 export const UserMessageSchema = z.object({
   id: z.string(),
   sessionId: z.string(),
   role: z.literal('user'),
   text: z.string(),
   createdAt: z.number(),
+  /** 缺省 / accepted = 已进入会话；queued = 排队中（等待当前 turn 采纳） */
+  delivery: UserMessageDeliverySchema.optional(),
 })
 export type UserMessage = z.infer<typeof UserMessageSchema>
 

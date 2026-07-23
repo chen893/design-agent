@@ -10,6 +10,12 @@ export {
   type AbortReason,
   type AgentRunHandle,
 } from './agent.js'
+export {
+  createSteerUserMessage,
+  createPromptQueue,
+  PromptQueue,
+  type PromptQueueMessage,
+} from './prompt-queue.js'
 export { designServer } from './mcp-tools.js'
 export {
   evaluateBashPermission,

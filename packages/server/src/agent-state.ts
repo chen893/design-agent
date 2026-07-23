@@ -3,6 +3,7 @@
  *
  * 这些 Map 在路由间共享：
  *   - runningAgents: SDK 的运行句柄（含 interrupt 与 settled）
+ *   - pendingSteers: 队列已关闭时仍接纳的排队指令（对标 OpenCode SessionInput admit）
  *   - pendingQuestions: AskUserQuestion 等待中的 resolver
  *   - sseQueues: 每个会话的 SSE 订阅回调列表
  *
@@ -20,8 +21,8 @@ export interface RunningAgent {
   interrupt: (reason?: AbortReason) => Promise<void>
   /** SDK query 真正结束后 resolve */
   settled: Promise<void>
-  /** 向运行中的会话注入消息（steer） */
-  enqueue: (message: unknown) => void
+  /** 向运行中的会话注入消息（steer）；队列已关闭时返回 false */
+  enqueue: (message: unknown) => boolean
   /** 运行状态 */
   status: 'running' | 'stopping' | 'done'
   startedAt: number
@@ -29,8 +30,44 @@ export interface RunningAgent {
   stopped?: boolean
 }
 
+/** 已接纳、待注入/待唤醒的排队指令（多条 FIFO） */
+export type PendingSteer = {
+  id: string
+  text: string
+}
+
 /** 运行中的 agent：sessionId → 句柄 */
 export const runningAgents = new Map<string, RunningAgent>()
+
+/**
+ * PromptQueue 已关闭或当前无 running 时仍接纳的排队指令。
+ * onDone 时 FIFO 唤醒 successor run（对标 OpenCode pendingWake）。
+ */
+export const pendingSteers = new Map<string, PendingSteer[]>()
+
+export function admitPendingSteer(sessionId: string, item: PendingSteer): void {
+  const list = pendingSteers.get(sessionId) ?? []
+  list.push(item)
+  pendingSteers.set(sessionId, list)
+}
+
+export function peekPendingSteers(sessionId: string): PendingSteer[] {
+  return pendingSteers.get(sessionId) ?? []
+}
+
+/** 取出队首一条；其余仍留在 inbox */
+export function takeNextPendingSteer(sessionId: string): PendingSteer | undefined {
+  const list = pendingSteers.get(sessionId)
+  if (!list || list.length === 0) return undefined
+  const next = list.shift()!
+  if (list.length === 0) pendingSteers.delete(sessionId)
+  else pendingSteers.set(sessionId, list)
+  return next
+}
+
+export function clearPendingSteers(sessionId: string): void {
+  pendingSteers.delete(sessionId)
+}
 
 /** AskUserQuestion 等待答案：sessionId → resolve/reject */
 export type PendingQuestionHandlers = {
@@ -120,6 +157,7 @@ function rejectPendingQuestion(sessionId: string, reason: AbortReason): void {
 export function cleanupSessionState(sessionId: string): void {
   // 先清理 pendingQuestions
   rejectPendingQuestion(sessionId, 'shutdown')
+  clearPendingSteers(sessionId)
   // fire-and-forget 中断（delete session 时不需要等待）
   const running = runningAgents.get(sessionId)
   if (running) {
@@ -133,6 +171,7 @@ export function cleanupSessionState(sessionId: string): void {
  * 异步清理：中断并等待 SDK 真正停止（用于进程退出前的优雅关闭）
  */
 export async function cleanupSessionStateAsync(sessionId: string): Promise<void> {
+  clearPendingSteers(sessionId)
   await awaitInterruptRunningAgent(sessionId, 'shutdown')
   sseQueues.delete(sessionId)
 }
@@ -144,7 +183,10 @@ export async function cleanupSessionStateAsync(sessionId: string): Promise<void>
  * 调用方应在 interrupt 前/后通过 SessionLifecycle.markShutdown 落盘。
  */
 export async function shutdownAllAgents(timeoutMs = 8_000): Promise<string[]> {
-  const sessionIds = Array.from(runningAgents.keys())
+  const sessionIds = Array.from(new Set([
+    ...runningAgents.keys(),
+    ...pendingSteers.keys(),
+  ]))
   if (sessionIds.length === 0) return []
   console.log(`[agent-state] shutting down ${sessionIds.length} running agent(s)`)
   await Promise.allSettled(

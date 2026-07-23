@@ -1,0 +1,2 @@
+Source: https://github.com/Trystan-SA/claude-design-system-prompt
+Fetched via gh api (content mirror, not git clone)

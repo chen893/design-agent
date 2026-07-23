@@ -4,12 +4,14 @@ import {
   createSession, getSession, listSessions, updateSession, deleteSession,
   getMessages, ensureSessionWorkspace,
   runDesignAgent, listDesignLibraries,
+  createSteerUserMessage,
   type AgentHost,
   type AgentRunDoneResult,
 } from '@design-agent/agent-core'
 import {
   runningAgents, pendingQuestions, answerQueues, sseQueues, emitSSE,
   awaitInterruptRunningAgent, cleanupSessionState,
+  admitPendingSteer, peekPendingSteers, takeNextPendingSteer, clearPendingSteers,
 } from '../agent-state.js'
 import {
   listSessionsHealthy,
@@ -39,8 +41,6 @@ export const router = Router()
 
 // 会话最大数量限制（防止内存膨胀）
 const MAX_SESSIONS = 50
-// 单条消息最大长度
-const MAX_MESSAGE_LENGTH = 8000
 // AskUserQuestion 默认超时（ms）— 给用户足够时间作答；超时 deny 而非空答案
 const ASK_USER_TIMEOUT_MS = 600_000
 // 中断等待超时（ms）
@@ -121,9 +121,6 @@ router.post('/sessions/:id/messages', async (req, res) => {
 
   const text = (req.body?.text as string || '').trim()
   if (!text) return res.status(400).json({ error: appError('VALIDATION', 'text is required') })
-  if (text.length > MAX_MESSAGE_LENGTH) {
-    return res.status(400).json({ error: appError('VALIDATION', `消息过长（最大 ${MAX_MESSAGE_LENGTH} 字符）`) })
-  }
 
   const live = await reconcileSession(session)
   if (live.status === 'running' && runningAgents.has(sessionId)) {
@@ -203,6 +200,9 @@ function createHttpAgentHost(sessionId: string): AgentHost {
 
 /**
  * 启动设计 Agent，经 AgentHost 推 SSE；消息权威源为 Claude transcript。
+ *
+ * 结束时若仍有 pendingSteers，则 FIFO 唤醒 successor（对标 OpenCode settle+pendingWake），
+ * 不向用户报「队列已关闭」。
  */
 function startAgentForSession(args: StartAgentArgs): void {
   const { sessionId, text, workspacePath, designLibrary, assistantMsgId, claudeSessionId } = args
@@ -248,33 +248,46 @@ function startAgentForSession(args: StartAgentArgs): void {
           ? 'error'
           : 'ok'
 
+      const hasPending = peekPendingSteers(sessionId).length > 0
+      const shouldContinue = finishOutcome === 'ok' && hasPending
+
       void (async () => {
         if (intent === 'user_stop') {
+          clearPendingSteers(sessionId)
           await markUserStop(sessionId, { assistantMsgId })
         } else if (intent === 'shutdown') {
+          clearPendingSteers(sessionId)
           await markShutdown(sessionId, { assistantMsgId })
         } else if (failed && terminalFailure) {
+          clearPendingSteers(sessionId)
           const msg = terminalFailure.message
           if (terminalFailure.code === 'api_error') {
             await markApiError(sessionId, msg, { assistantMsgId })
           } else {
             await markAgentError(sessionId, msg, { assistantMsgId })
           }
+        } else if (shouldContinue) {
+          await setBusy(sessionId)
         } else {
           await markSuccess(sessionId, { assistantMsgId })
         }
+
+        console.log(`[agent] done for session ${sessionId}${shouldContinue ? ' (continued)' : ''}`)
+
+        emitSSE(sessionId, {
+          type: 'turn.finish',
+          data: {
+            messageId: assistantMsgId,
+            summary: finalSummary || (failed ? terminalFailure?.message : undefined),
+            outcome: finishOutcome,
+            ...(shouldContinue ? { continued: true as const } : {}),
+          },
+        })
+
+        if (shouldContinue) {
+          await wakeNextPendingSteer(sessionId)
+        }
       })()
-
-      console.log(`[agent] done for session ${sessionId}`)
-
-      emitSSE(sessionId, {
-        type: 'turn.finish',
-        data: {
-          messageId: assistantMsgId,
-          summary: finalSummary || (failed ? terminalFailure?.message : undefined),
-          outcome: finishOutcome,
-        },
-      })
     },
     onError: (err: Error, skipSSE = false) => {
       const wasStopped = runningAgents.get(sessionId)?.stopped
@@ -289,6 +302,9 @@ function startAgentForSession(args: StartAgentArgs): void {
             ? 'user'
             : null,
       })
+
+      // 失败/停止时丢弃排队，避免脏状态自动续跑
+      clearPendingSteers(sessionId)
 
       void (async () => {
         if (kind === 'user_stop' || kind === 'abort_noise') {
@@ -329,50 +345,107 @@ function startAgentForSession(args: StartAgentArgs): void {
     })
   }).catch((err) => {
     console.error(`[agent] failed to start for session ${sessionId}:`, err.message)
+    clearPendingSteers(sessionId)
     void markStartFailed(sessionId, err.message)
   })
 }
 
-// ===== Steer（运行中注入消息）=====
+/**
+ * 从 pendingSteers FIFO 取出下一条，晋升为正式 turn（resume 同一 claudeSessionId）。
+ */
+async function wakeNextPendingSteer(sessionId: string): Promise<void> {
+  if (runningAgents.has(sessionId)) return
+  const next = takeNextPendingSteer(sessionId)
+  if (!next) return
+
+  const session = await getSession(sessionId)
+  if (!session) {
+    clearPendingSteers(sessionId)
+    return
+  }
+
+  // 晋升：排队气泡变为已进入会话
+  emitSSE(sessionId, {
+    type: 'message.upsert',
+    data: {
+      message: {
+        id: next.id,
+        sessionId,
+        role: 'user',
+        text: next.text,
+        createdAt: Date.now(),
+        delivery: 'accepted',
+      },
+    },
+  })
+
+  const assistantMsgId = randomUUID()
+  await setBusy(sessionId)
+  console.log(`[agent] waking pending steer for session ${sessionId}: ${next.text.slice(0, 50)}...`)
+  startAgentForSession({
+    sessionId,
+    text: next.text,
+    workspacePath: session.workspacePath || ensureSessionWorkspace(sessionId),
+    designLibrary: session.designLibrary,
+    assistantMsgId,
+    claudeSessionId: session.claudeSessionId,
+  })
+}
+
+// ===== Steer（运行中注入 / 排队接纳）=====
 //
-// SDK 流式输入模式：prompt 是保持开启的 PromptQueue，运行中可通过 enqueue()
-// 注入 SDKUserMessage 触发新 turn（steer 模式，参考 opencode SessionRunner.wake）。
-// 与 AskUserQuestion 的 tool_result 注入不同，steer 是用户主动追加的新指令。
+// 对标 OpenCode：
+//   - 忙碌时始终接纳用户消息（写入 SSE + delivery:queued）
+//   - 能注入 PromptQueue 则立刻 steer；否则 admit 到 pendingSteers
+//   - 当前 run 结束后 FIFO wake successor，绝不因「队列已关闭」对用户报错
 
 router.post('/sessions/:id/steer', async (req, res) => {
   const sessionId = req.params.id
   const text = (req.body?.text as string)?.trim()
   if (!text) return res.status(400).json({ error: appError('VALIDATION', 'text is required') })
-  if (text.length > MAX_MESSAGE_LENGTH) {
-    return res.status(400).json({ error: appError('VALIDATION', `消息过长（最大 ${MAX_MESSAGE_LENGTH} 字符）`) })
-  }
+
+  const session = await requireSession(req, res)
+  if (!session) return
 
   const running = runningAgents.get(sessionId)
-  if (!running || running.status === 'done') {
-    return res.status(409).json({ error: appError('SESSION_BUSY', 'Agent 未在运行，无法注入消息') })
+  if (running?.status === 'stopping' || running?.stopped) {
+    return res.status(409).json({
+      error: appError('SESSION_BUSY', '正在停止，无法追加指令'),
+    })
   }
 
+  const userMessageId = randomUUID()
   const userMessage: UserMessage = {
-    id: randomUUID(),
+    id: userMessageId,
     sessionId,
     role: 'user',
     text,
     createdAt: Date.now(),
+    delivery: 'queued',
   }
+
+  let injected = false
+  if (running && running.status === 'running') {
+    injected = running.enqueue(createSteerUserMessage(text))
+  }
+
+  if (!injected) {
+    // 队列已关闭或本轮已结束：接纳进 inbox，稍后 wake
+    admitPendingSteer(sessionId, { id: userMessageId, text })
+    emitSSE(sessionId, { type: 'message.upsert', data: { message: userMessage } })
+    console.log(`[agent] steer admitted to pending for session ${sessionId}: ${text.slice(0, 50)}...`)
+
+    if (!running || running.status === 'done') {
+      // 空闲时直接拉起（用户在 turn 间隙追加）
+      void wakeNextPendingSteer(sessionId)
+    }
+
+    return res.json({ ok: true, messageId: userMessageId, pending: true })
+  }
+
   emitSSE(sessionId, { type: 'message.upsert', data: { message: userMessage } })
-
-  const sdkUserMessage = {
-    type: 'user' as const,
-    message: {
-      role: 'user' as const,
-      content: text,
-    },
-    parent_tool_use_id: null,
-  }
-  running.enqueue(sdkUserMessage)
-
   console.log(`[agent] steer message enqueued for session ${sessionId}: ${text.slice(0, 50)}...`)
-  res.json({ ok: true })
+  res.json({ ok: true, messageId: userMessageId, pending: false })
 })
 
 // ===== 停止 agent =====
@@ -381,6 +454,7 @@ router.post('/sessions/:id/stop', async (req, res) => {
   const sessionId = req.params.id
   const running = runningAgents.get(sessionId)
   if (!running) {
+    clearPendingSteers(sessionId)
     // 进程热重启后内存中无 agent，但 meta 可能仍卡在 running —— 允许清理以便续跑
     const session = await getSession(sessionId)
     if (session?.status === 'running') {
@@ -392,6 +466,7 @@ router.post('/sessions/:id/stop', async (req, res) => {
   // 标记为用户主动停止（onDone 据此设置 user_stop，不当 error）
   running.stopped = true
   setEndIntent(sessionId, 'user_stop')
+  clearPendingSteers(sessionId)
   try {
     // 等待 SDK 真正停止与资源清理完成（参考 opencode RunCoordinator.interrupt）
     await awaitInterruptRunningAgent(sessionId, 'user', INTERRUPT_TIMEOUT_MS)

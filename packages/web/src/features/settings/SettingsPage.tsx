@@ -252,7 +252,7 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
             type="button"
             onClick={handleSave}
             disabled={saving || loading}
-            className="flex items-center gap-1.5 rounded-[var(--radius-lg)] bg-[var(--color-bg-contrast)] px-4 py-1.5 text-[13px] font-medium text-[var(--color-text-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40"
+            className="flex items-center gap-1.5 rounded-[var(--radius-lg)] bg-[var(--color-bg-contrast)] px-4 py-1.5 text-[13px] font-medium text-[var(--color-text-contrast)] shadow-[var(--elevation-button-contrast)] transition-[background,box-shadow] duration-200 ease-out hover:shadow-[var(--elevation-button-contrast-hover)] disabled:opacity-40"
           >
             {saving ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Check size={13} aria-hidden="true" />}
             保存

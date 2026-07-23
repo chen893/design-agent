@@ -87,7 +87,7 @@ export function ConfirmDialog({
             type="button"
             onClick={onConfirm}
             disabled={confirming}
-            className={`inline-flex items-center gap-1.5 rounded-[var(--radius-md)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--color-text-inverse)] transition-opacity hover:opacity-90 disabled:opacity-50 ${
+            className={`inline-flex items-center gap-1.5 rounded-[var(--radius-md)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--color-text-inverse)] shadow-[var(--elevation-button-contrast)] transition-[background,box-shadow] duration-200 ease-out hover:shadow-[var(--elevation-button-contrast-hover)] disabled:opacity-50 ${
               danger
                 ? 'bg-[var(--color-state-danger-fg)]'
                 : 'bg-[var(--color-bg-accent)]'

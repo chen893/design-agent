@@ -2,25 +2,14 @@
  * Agent 模块 — 严格按《基于 Claude-Agent-SDK 的类 Design Agent 系统技术方案》实现
  *
  * 架构分层（方案 §1.1）：
- *   接入层 → 编排层（Main Agent = solo_design_remote 等价） → 执行层（Sub Agent = general_purpose_task 等价）
- *         → 资源层（solo-design skill + design_libraries） → 沙箱与会话层
+ *   接入层 → 编排层（Main Agent） → 执行层
+ *         → 资源层（最新 solo-prototype@* + design_libraries） → 沙箱与会话层
  *
  * 本文件只关心 query 的启停与生命周期，消息解析在 sdk-message-handler.ts，
- * 工具在 mcp-tools.ts，子 Agent 在 agent-definitions.ts，扫描在 workspace-scanner.ts。
+ * 工具在 mcp-tools.ts，prompt 在 agent-definitions.ts，扫描在 workspace-scanner.ts。
  *
- * 主 Agent 工作流（方案 §2.2，create-project 54 步映射）：
- *   [0] Skill: solo-design → skills 选项启用
- *   [1-9] Read 14 约束文件 → 模型按 SKILL.md「Constraint File Index」读取
- *   [10] TodoWrite          → TaskCreate
- *   [11] AskUserQuestion    → 不入 allowedTools；canUseTool 等 UI 答案后写入 updatedInput.answers
- *   [13-14] mkdir           → Bash
- *   [15-18] Write ×4 元数据  → Write
- *   [20-23] GenerateImage ×4 → mcp__design_agent__generate_image
- *   [27] no_need_execute    → Agent(shell-generator)
- *   [38] no_need_execute    → Agent(page-generator)
- *   [47-48] fill-html-head  → 子 Agent Bash 调官方脚本
- *   [51] scan-design-directory → 主 Agent Bash 调官方脚本
- *   [53] finish             → query() 自然结束，产出 SDKResultMessage
+ * 主 Agent：Skill 工具加载 solo-prototype（扫描 skills/solo-prototype@* 取最新），
+ * 直写 .design / CSS / HTML；官方脚本仅 active 版本 script/*.mjs。
  */
 import {
   query,
@@ -36,7 +25,9 @@ import {
   PROJECT_CLAUDE_DIR,
   PROJECT_ROOT,
   getDesignLibrariesRoot,
+  ensureSoloPrototypeSkillLink,
   SOLO_PROTOTYPE_SKILL_DIR,
+  SOLO_PROTOTYPE_VERSION,
 } from './paths.js'
 import { designServer } from './mcp-tools.js'
 import {
@@ -51,6 +42,7 @@ import type { AgentHost } from './host.js'
 import { updateSession } from './session-store/index.js'
 import { scanAndEmitPageGenerated } from './workspace-scanner.js'
 import { readProjectDeviceType } from './project-device.js'
+import { createPromptQueue, type PromptQueue } from './prompt-queue.js'
 import type { DesignLibrary, SSEEvent, AskUserQuestionItem, DesignDeviceType } from '@design-agent/shared'
 
 // ============================================================================
@@ -147,14 +139,17 @@ function loadAgentRuntimeConfig(): {
 //
 // 注意：当 allowedTools 列出 bare 工具名时，SDK 会自动审批整个工具调用，
 // canUseTool 回调不会被调用（参见 SDK 警告 CLAUDE_SDK_CAN_USE_TOOL_SHADOWED）。
-// 因此 Bash 故意不列入 allowedTools，才能在 canUseTool 里做官方脚本白名单。
-// AskUserQuestion 同样不列入，必须走 UI 答案注入。
+// 因此 Bash / AskUserQuestion / 裸 Skill 故意不列入 allowedTools：
+// - Bash：在 canUseTool 里做官方脚本白名单
+// - AskUserQuestion：必须走 UI 答案注入
+// - Skill：由 options.skills 注入 Skill(solo-prototype)；未列出的落到 canUseTool 拒绝
 
 /**
  * 权限审批闸门。
  *
  * - AskUserQuestion：等 UI 答案后 allow + updatedInput.answers
  * - Bash：node 官方脚本白名单；拒绝时打 `[agent:permission] DENY Bash` 日志
+ * - Skill：仅允许 solo-prototype（兜底；正常路径由 skills 选项作用域批准）
  * - 其它落到 prompt 的工具：透传 allow
  */
 function createPermissionGate(args: {
@@ -220,6 +215,21 @@ function createPermissionGate(args: {
       return { behavior: 'allow' as const, updatedInput: input, toolUseID }
     }
 
+    // Skill 白名单兜底：skills 选项负责 listing + Skill(name) 自动批准；
+    // 未批准的 Skill 调用落到此处时一律拒绝（含 ~/.claude/skills、plugin skills）。
+    if (toolName === 'Skill') {
+      const skill = typeof input.skill === 'string' ? input.skill.trim() : ''
+      if (skill !== 'solo-prototype') {
+        console.warn(`[agent] Skill denied: only solo-prototype allowed (got ${skill || '(empty)'})`)
+        return {
+          behavior: 'deny' as const,
+          message: `Skill denied: only solo-prototype is allowed (got ${skill || '(empty)'})`,
+          toolUseID,
+        }
+      }
+      return { behavior: 'allow' as const, updatedInput: input, toolUseID }
+    }
+
     return { behavior: 'allow' as const, updatedInput: input, toolUseID }
   }
 }
@@ -261,7 +271,8 @@ export interface AgentRunOptions {
 //   - interrupt: 停止活动执行并等待其清理（stopping=true + Fiber.interrupt + await done）
 //   - settle: 完成时若 pendingWake && !stopping 则启动 successor
 //
-// 本系统每次 runDesignAgent = 一次 query = 一个 turn，不支持 successor run。
+// 本系统每次 runDesignAgent = 一次 query；可通过 PromptQueue.enqueue(steer)
+// 在同一 query 内注入后续 user turn（priority: now），不再是严格单 turn。
 // "完整对话结束" = for-await 循环结束 + 所有资源清理完成。
 
 export type AbortReason = 'user' | 'error' | 'watchdog' | 'shutdown'
@@ -269,8 +280,11 @@ export type AbortReason = 'user' | 'error' | 'watchdog' | 'shutdown'
 export interface AgentRunHandle {
   /** 请求中断并等待 SDK 真正停止与资源清理完成 */
   interrupt(reason?: AbortReason): Promise<void>
-  /** 向正在运行的会话注入一条消息（steer）：AskUserQuestion 的 tool_result 等 */
-  enqueue(message: unknown): void
+  /**
+   * 向正在运行的会话注入一条消息（steer）。
+   * 队列已关闭时返回 false —— 调用方必须对用户报错，禁止假装成功。
+   */
+  enqueue(message: unknown): boolean
   /** 兼容旧接口：fire-and-forget 中断（不等待清理） */
   abort(): void
   /** 兼容旧接口：通过 enqueue 注入而非 streamInput（避免关闭 stdin） */
@@ -297,6 +311,10 @@ export async function runDesignAgent(opts: AgentRunOptions): Promise<AgentRunHan
     onError,
   } = opts
 
+  // Re-scan skills/solo-prototype@* so a long-lived server picks up new versions
+  // without restart, and never rewrites the symlink back to a stale pin.
+  ensureSoloPrototypeSkillLink()
+
   const appendPrompt = buildAppendPrompt(workspacePath, designLibrary)
   const additionalDirectories = buildAdditionalDirectories(designLibrary)
 
@@ -321,7 +339,7 @@ export async function runDesignAgent(opts: AgentRunOptions): Promise<AgentRunHan
     `[agent] workspace: ${workspacePath}\n` +
     `[agent] designLibrary: ${designLibrary || 'none'}\n` +
     `[agent] resume: ${resumeSessionId || '(new)'}\n` +
-    `[agent] skill: solo-prototype (Skill tool + .claude/skills symlink)\n` +
+    `[agent] skill: solo-prototype@${SOLO_PROTOTYPE_VERSION} (Skill tool + .claude/skills symlink)\n` +
     `[agent] sub-agents: none (main-agent only)\n` +
     `[agent] mcp tools: generate_image\n` +
     `[agent] official scripts: Bash → ${SOLO_PROTOTYPE_SKILL_DIR}/script/*.mjs (allowlist)\n` +
@@ -407,7 +425,7 @@ export async function runDesignAgent(opts: AgentRunOptions): Promise<AgentRunHan
 
     return {
       interrupt,
-      enqueue: (message: unknown) => promptQueue.enqueue(message),
+      enqueue: (message: unknown) => promptQueue.enqueue(message as Parameters<typeof promptQueue.enqueue>[0]),
       abort: () => { void interrupt('user') },
       streamInput: async (msg: any) => {
         // 保留兼容：通过 enqueue 注入而非 streamInput（避免关闭 stdin）
@@ -451,15 +469,19 @@ function buildSdkOptions(args: SdkOptionsArgs): Options {
       preset: 'claude_code',
       append: args.appendPrompt,
     } as any,
-    // Skill：仅启用 solo-prototype（发现自 .claude/skills/solo-prototype → skills/）
+    // Skill：稳定名 solo-prototype；物理目录为扫描选出的最新 solo-prototype@*
+    // SDK 会把 skills 列表转成 allowedTools 里的 Skill(solo-prototype) 作用域规则，
+    // 并做上下文过滤。切勿再写裸 'Skill'——会整工具放行，让 ~/.claude/skills 与
+    // plugin skills 绕过白名单（见 CLAUDE_SDK_CAN_USE_TOOL_SHADOWED）。
     skills: ['solo-prototype'],
     // 工具集：完整 Claude Code 工具 + 自定义 MCP
     tools: { type: 'preset', preset: 'claude_code' },
-    // AskUserQuestion / Bash 故意不列入：
+    // AskUserQuestion / Bash / Skill 故意不列入裸名：
     // - AskUserQuestion：必须走 canUseTool 注入 UI 答案
     // - Bash：必须走 canUseTool 做官方脚本白名单（列入会 CLAUDE_SDK_CAN_USE_TOOL_SHADOWED）
+    // - Skill：由上方 skills 选项注入 Skill(solo-prototype)；未列出的 skill 落到 canUseTool 拒绝
     allowedTools: [
-      'Skill', 'Read', 'Write', 'Edit', 'Glob', 'Grep',
+      'Read', 'Write', 'Edit', 'Glob', 'Grep',
       'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList',
       'mcp__design_agent__generate_image',
     ],
@@ -676,113 +698,6 @@ function consumeMessageStream(args: ConsumeStreamArgs): Promise<void> {
       promptQueue.done()
     }
   })()
-}
-
-/**
- * 基于推送的 prompt 队列（替代一次性 AsyncIterable）
- *
- * 核心问题：SDK 的 query() 在内部对 prompt iterable 调用 streamInput()，
- * 当 iterable 完成时会调用 transport.endInput() → processStdin.end()，
- * 永久关闭 stdin。之后 handleAskUserQuestionTool 再次调用 streamInput()
- * 注入 tool_result 时，写入会被丢弃（"Dropping write to ended stdin stream"），
- * 导致用户答案无法到达 agent。
- *
- * 解决方案：使用保持开启的队列 iterable。SDK 的 streamInput 会持续等待
- * 下一条消息，我们通过 enqueue() 注入 AskUserQuestion 的 tool_result，
- * 而不是再次调用 streamInput()。仅在会话结束时调用 done() 关闭 iterable。
- *
- * interrupt() 与 done() 的区别：
- *   - done(): 优雅关闭，已 enqueue 的消息仍会被消费，然后 iterable 结束
- *   - interrupt(): 立即终止，丢弃所有未消费的消息，pull 立即返回 done
- *     用于 q.interrupt() 失败后的兜底，让 for-await 立即退出
- */
-class PromptQueue {
-  private queue: any[] = []
-  private readResolve: ((r: IteratorResult<any>) => void) | null = null
-  private isDone = false
-  private isInterrupted = false
-  private started = false
-
-  // 实现 AsyncIterable<any> 接口
-  // 注意：TypeScript 要求 [Symbol.asyncIterator] 必须是 async generator 方法
-  async *[Symbol.asyncIterator](): AsyncGenerator<any> {
-    if (this.started) throw new Error('PromptQueue can only be iterated once')
-    this.started = true
-    while (true) {
-      const result = await this.pull()
-      if (result.done) return
-      yield result.value
-    }
-  }
-
-  private pull(): Promise<IteratorResult<any>> {
-    // interrupt 优先：立即终止迭代
-    if (this.isInterrupted) {
-      return Promise.resolve({ done: true, value: undefined })
-    }
-    if (this.queue.length > 0) {
-      return Promise.resolve({ done: false, value: this.queue.shift() })
-    }
-    if (this.isDone) {
-      return Promise.resolve({ done: true, value: undefined })
-    }
-    return new Promise((resolve) => {
-      this.readResolve = resolve
-    })
-  }
-
-  /** 推入一条消息（如 AskUserQuestion 的 tool_result） */
-  enqueue(message: any): void {
-    if (this.isDone || this.isInterrupted) {
-      // 队列已关闭，丢弃消息（避免内存泄漏）
-      return
-    }
-    if (this.readResolve) {
-      const resolve = this.readResolve
-      this.readResolve = null
-      resolve({ done: false, value: message })
-    } else {
-      this.queue.push(message)
-    }
-  }
-
-  /** 标记队列结束，不再接收新消息（优雅关闭：已入队消息仍会被消费） */
-  done(): void {
-    if (this.isDone || this.isInterrupted) return
-    this.isDone = true
-    if (this.readResolve) {
-      const resolve = this.readResolve
-      this.readResolve = null
-      resolve({ done: true, value: undefined })
-    }
-  }
-
-  /** 立即中断：丢弃所有未消费消息，pull 立即返回 done */
-  interrupt(): void {
-    this.isInterrupted = true
-    this.queue.length = 0 // 清空待消费消息
-    if (this.readResolve) {
-      const resolve = this.readResolve
-      this.readResolve = null
-      resolve({ done: true, value: undefined })
-    }
-  }
-}
-
-/**
- * 创建 prompt 队列并推入首条用户消息
- * 方案 §4.7：支持通过 enqueue() 后续注入 AskUserQuestion 答案
- */
-function createPromptQueue(firstMessage: string): PromptQueue {
-  const queue = new PromptQueue()
-  queue.enqueue({
-    type: 'user',
-    message: {
-      role: 'user',
-      content: [{ type: 'text', text: firstMessage }],
-    },
-  })
-  return queue
 }
 
 // ============================================================================

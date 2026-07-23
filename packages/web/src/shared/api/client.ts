@@ -114,9 +114,9 @@ export const api = {
     return postJSON(`/sessions/${sessionId}/messages`, { text, designLibrary })
   },
 
-  /** Steer：向运行中的 agent 注入消息（不创建新 turn 占位） */
-  async steerSession(sessionId: string, text: string): Promise<void> {
-    await postVoid(`/sessions/${sessionId}/steer`, { text })
+  /** Steer：向运行中的 agent 注入排队指令；成功返回权威 messageId */
+  async steerSession(sessionId: string, text: string): Promise<{ messageId: string }> {
+    return postJSON(`/sessions/${sessionId}/steer`, { text })
   },
 
   async answerQuestion(sessionId: string, answers: string[]): Promise<void> {

@@ -1,13 +1,15 @@
 /**
  * System prompt + skill loading for Design Agent.
  *
- * solo-prototype is the only design skill. No page/shell sub-agents.
- * Full SKILL.md is NOT inlined — SDK discovers it via `.claude/skills/solo-prototype` symlink.
+ * Active design skill = latest skills/solo-prototype@* (scanned at boot).
+ * SDK discovers it via `.claude/skills/solo-prototype` → that version. No page/shell sub-agents.
+ * Full SKILL.md is NOT inlined.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
 import {
   SOLO_PROTOTYPE_SKILL_DIR,
+  SOLO_PROTOTYPE_VERSION,
   PROTOTYPE_SCRIPT_DIR,
   getDesignLibrariesRoot,
 } from './paths.js'
@@ -65,22 +67,16 @@ cwd: \`${workspacePath}\`
 
 ## Skill（唯一）
 
-开始设计前先用 Skill 工具加载 \`solo-prototype\`（不要假设全文已在上下文中）。
-主 Agent 直写；**禁止** Sub-Agent / Agent tool 生成页面。
+开始设计前先用 Skill 工具加载 \`solo-prototype\`（@${SOLO_PROTOTYPE_VERSION}；不要假设全文已在上下文中）。
 
-设计资源契约（摘要）：
-1. 写 \`colors_and_type.css\`（**无前缀** token：\`--primary\` / \`--background\` / \`--primary-foreground\` + 系统字体）
-2. \`node ${PROTOTYPE_SCRIPT_DIR}/apply-theme-head.mjs <css绝对或项目内路径> <html> …\` 生成/刷新 head
-   - **必须**把脚本路径写成完整字面量（如上，直接照抄）；**禁止** \`SKILL=…; node $SKILL\` / \`SKILL_SCRIPT=… && node $SKILL_SCRIPT\`
-   - CSS/HTML 路径相对 cwd 或绝对均可，但必须指向项目目录内真实文件
-   - **禁止** Read/Grep \`*.mjs\` 源码——直接 Bash，失败看 stderr
-3. 只编辑 \`<main>\`：Tailwind 布局 + CSS 变量 / 语义色类 + Lucide
-4. \`node ${PROTOTYPE_SCRIPT_DIR}/scan-minimal.mjs\` 校验后交付
+本版本是 **Claude Design**（\`references/system-prompt.md\` + \`references/skills/\`）。按 skill 原文执行设计哲学与程序化流程；**不要**套用旧版 solo-prototype 的 Tailwind-only / apply-theme-head 工作流。
 
-**禁止** \`<link rel="stylesheet" href="colors_and_type.css">\`（必须内联）。
-**禁止** Tailwind 调色盘色与大段自创 CSS 组件框架。
-**禁止** \`node -e\`；校验只用 scan-minimal。
-**禁止** 为「修 prefix」反复重写 CSS 成 \`--brand-*\`——无前缀骨架即可。
+画布布局（唯一宿主约束，见 skill 内 \`file-specs/design-minimal.md\`）：
+1. 项目目录：\`{name}/{name}.design\` + \`pages/{slug}.html\`（\`assets/\`、\`colors_and_type.css\` 可选）
+2. 每个页面登记进 \`.design\` 的 \`data[]\`（\`htmlSrc: pages/{slug}.html\`）
+3. HTML/CSS/JS/SVG 按 Claude Design 产出；相对资源可用 \`<link>\` / \`<img src>\`（预览会注入 base）
+
+主 Agent 直写文件。若 skill 要求并行 review/verifier agent 而工具不可用，则在主 Agent **顺序**执行同等审查并修复。**禁止**用 Agent tool 派发 page-generator。
 `
 
   if (safeLib) {
@@ -90,14 +86,14 @@ cwd: \`${workspacePath}\`
 
 ## 用户指定的设计系统（可选约束）
 
-用户选定了设计系统「${libName}」。在 solo-prototype 流程下：从该目录读取 colors_and_type.css / tokens 作为配色与字体约束写入项目 \`colors_and_type.css\`，仍用 apply-theme-head 内联；不要启用 Sub-Agent 或 Library 组件契约流水线。
+用户选定了设计系统「${libName}」。按 Claude Design：先读取该目录的 tokens / 品牌资产（可走 \`design-system-extract\`），再设计；不要修改该目录。
 
 <referenced_design_library>
 - intent: REFERENCE (read-only)
 - name: ${libName}
 - id: ${safeLib}
 - path: ${libPath}
-Read-only. Copy token inspiration into the project colors_and_type.css; do not modify this directory.
+Read-only. Extract visual vocabulary into the project; do not modify this directory.
 </referenced_design_library>`
   }
 
@@ -105,32 +101,25 @@ Read-only. Copy token inspiration into the project colors_and_type.css; do not m
 
 ## 可用工具
 
-- Skill: \`solo-prototype\`（按需加载全文）
+- Skill: \`solo-prototype\`（@${SOLO_PROTOTYPE_VERSION}，按需加载全文 + references）
 - Read / Write / Edit / Bash / Glob / Grep
 - TaskCreate / TaskUpdate / TaskGet / TaskList
-- AskUserQuestion: 风格选择（最多一次）
+- AskUserQuestion: 按 Claude Design \`discovery-questions\`（新建/含糊时）；用户喊停或信号已足则跳过；已有项目小改默认不问
 - mcp__design_agent__generate_image: 按需生成图片（默认可不用）
 
 **禁止**使用 Agent tool 派发 page-generator / shell-generator。
 
-## 官方脚本（Bash only — 勿 Read 源码）
+## 路径
 
 Skill 目录：\`${SOLO_PROTOTYPE_SKILL_DIR}\`
-脚本目录：\`${PROTOTYPE_SCRIPT_DIR}\`
-
-照抄下面两行（路径已是绝对字面量）：
-
-- \`node ${PROTOTYPE_SCRIPT_DIR}/apply-theme-head.mjs …\`
-- \`node ${PROTOTYPE_SCRIPT_DIR}/scan-minimal.mjs …\`
-
-**禁止** \`node -e\` / 其它随意 \`.mjs\` / Read 上述脚本源码 / 用 shell 变量拼脚本路径。
+可选结构扫描：\`node ${PROTOTYPE_SCRIPT_DIR}/scan-minimal.mjs <project>\`（Bash only，勿 Read 源码；非设计质量闸门）
 
 ## 完成条件
 
-1. 各页 \`theme-vars\` + Tailwind + Lucide 已就位（apply-theme-head）
-2. \`<main>\` 有实质内容
-3. scan-minimal.mjs 通过
-4. 输出完成摘要（用户语言）`
+1. 项目符合 \`file-specs/design-minimal.md\` 布局，\`.design\` 已登记各页
+2. \`pages/*.html\` 有实质设计内容（按 Claude Design）
+3. 交付前按需跑 review skills / \`polish-pass\`
+4. 输出完成摘要（用户语言：caveats + next steps）`
 
   return append
 }

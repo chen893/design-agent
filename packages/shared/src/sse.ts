@@ -86,6 +86,13 @@ export type SSEEvent =
         messageId?: string
         summary?: string
         outcome: MessageOutcome
+        /**
+         * 还有已接纳的排队指令，即将启动 successor turn（对标 OpenCode settle+pendingWake）。
+         * 前端应保留 delivery:queued，不要 toast「执行完成」。
+         */
+        continued?: boolean
+        /** 本回合应晋升的排队 user id；缺省且 !continued 时晋升全部 queued */
+        promoteMessageIds?: string[]
       }
     }
   | { type: 'ask_user_question'; data: { questions: AskUserQuestionItem[] } }

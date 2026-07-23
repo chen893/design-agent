@@ -183,29 +183,39 @@ export function Workspace({
       })
     : false
 
-  const canSend = !composerEmpty && !sending
+  const canSend = !composerEmpty && !(sending && !isRunning)
+
+  const queuedFollowUps = useMemo(
+    () => messages.filter((m): m is Extract<Message, { role: 'user' }> =>
+      m.role === 'user' && m.delivery === 'queued'),
+    [messages],
+  )
+  const timelineMessages = useMemo(
+    () => messages.filter(m => !(m.role === 'user' && m.delivery === 'queued')),
+    [messages],
+  )
 
   const composerBox = (
     <div
       data-component="composer-shell"
-      className="rounded-[var(--radius-xl)] border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-raised)] transition-[border-color,box-shadow] focus-within:border-[var(--color-border-strong)] focus-within:shadow-[var(--elevation-floating)]"
+      className="overflow-hidden"
     >
       <ComposerEditor
         editorRef={editorRef}
         pendingInsert={pendingPageInsert}
         onPendingInsertConsumed={onPendingPageInsertConsumed}
-        disabled={sending}
+        disabled={sending && !isRunning}
         placeholder={
           isWelcome
             ? '描述你想设计的页面…'
             : isRunning
-              ? '追加指令调整方向（将注入当前会话）…'
+              ? '继续输入，将排队发送…'
               : '描述你要设计的页面，例如：设计一个 SaaS 产品着陆页…'
         }
         onEmptyChange={setComposerEmpty}
         onSubmit={handleSubmit}
       />
-      <div className="flex items-center justify-between px-3 pb-2.5">
+      <div className="flex items-center justify-between px-3 pb-3">
         <div className="flex items-center gap-1">
           <ResourcePackPicker
             libraries={libraries}
@@ -217,7 +227,7 @@ export function Workspace({
           />
           <div className="hidden items-center gap-1.5 text-[11px] text-[var(--color-text-faint)] sm:flex">
             <kbd data-slot="ask-kbd">↵</kbd>
-            <span>发送</span>
+            <span>{isRunning ? '排队' : '发送'}</span>
           </div>
         </div>
         <div className="flex items-center gap-1.5">
@@ -225,7 +235,7 @@ export function Workspace({
             <button
               onClick={onStop}
               disabled={stopping}
-              className="flex h-8 items-center gap-1.5 rounded-[var(--radius-lg)] bg-[var(--color-bg-layer-2)] px-3 text-[12px] font-medium text-[var(--color-text-base)] transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="flex h-9 items-center gap-1.5 rounded-[var(--radius-xl)] bg-[var(--color-bg-layer-2)] px-3 text-[12px] font-medium text-[var(--color-text-base)] transition-[background,box-shadow] duration-200 ease-out hover:bg-[var(--color-bg-layer-3)] disabled:opacity-50"
               title="停止执行"
               aria-label="停止执行"
             >
@@ -238,11 +248,11 @@ export function Workspace({
           <button
             onClick={handleSubmit}
             disabled={!canSend}
-            className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-lg)] bg-[var(--color-bg-contrast)] text-[var(--color-text-contrast)] transition-opacity hover:opacity-90 disabled:opacity-30"
-            title={isRunning ? '追加指令（注入当前会话）' : '发送'}
-            aria-label="发送消息"
+            data-component="composer-send"
+            title={isRunning ? '加入排队' : '发送'}
+            aria-label={isRunning ? '加入排队' : '发送消息'}
           >
-            {sending ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Send size={13} aria-hidden="true" />}
+            {sending ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Send size={14} aria-hidden="true" />}
           </button>
         </div>
       </div>
@@ -254,7 +264,7 @@ export function Workspace({
       <div className="relative flex flex-1 flex-col overflow-hidden">
         {isRunning && <div className="agent-progress-bar" aria-hidden="true" />}
 
-        <header className="flex h-12 shrink-0 items-center justify-between gap-2 px-4 md:px-6">
+        <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center justify-between gap-2 bg-[var(--color-bg-base)]/90 px-4 backdrop-blur-md md:px-6">
           <div className="flex min-w-0 items-center gap-2">
             {onToggleLeftPanel && (
               <button
@@ -270,7 +280,7 @@ export function Workspace({
                 <PanelLeft size={15} aria-hidden="true" />
               </button>
             )}
-            <h1 className="truncate text-[13px] font-medium">
+            <h1 className="truncate text-[14px] font-medium tracking-[-0.01em]">
               {session?.title || '新建设计'}
             </h1>
             {isRunning && (
@@ -321,7 +331,7 @@ export function Workspace({
         ) : (
           <>
             <ChatContent
-              messages={messages}
+              messages={timelineMessages}
               isRunning={isRunning}
             />
             <div className="px-4 pb-4 pt-2 sm:px-6">
@@ -341,6 +351,7 @@ export function Workspace({
                     />
                   </div>
                 )}
+                <FollowUpQueue items={queuedFollowUps} />
                 {composerBox}
               </div>
             </div>
@@ -477,21 +488,66 @@ const STARTERS: Array<{ label: string; prompt: string }> = [
   },
 ]
 
+// ════════════════════════════════════════════════════════════════════════════
+// 运行中追加指令：显示在输入框上方的排队列表（可多条，回合结束后合并进时间线）
+// ════════════════════════════════════════════════════════════════════════════
+
+function FollowUpQueue({ items }: {
+  items: Array<{ id: string; text: string }>
+}) {
+  if (items.length === 0) return null
+
+  return (
+    <div
+      data-component="follow-up-queue"
+      className="mb-2 overflow-hidden rounded-[var(--radius-xl)] border border-[var(--color-border-base)] bg-[var(--color-bg-layer-1)]"
+      aria-label={`已排队 ${items.length} 条指令`}
+    >
+      <ul className="divide-y divide-[var(--color-border-base)]">
+        {items.map((m, index) => (
+          <li
+            key={m.id}
+            className="flex items-start gap-2.5 px-3.5 py-2.5"
+          >
+            <span
+              className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[var(--color-bg-layer-2)] text-[10px] font-medium tabular-nums text-[var(--color-text-faint)]"
+              aria-hidden="true"
+            >
+              {index + 1}
+            </span>
+            <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[13px] leading-relaxed text-[var(--color-text-muted)]">
+              {m.text}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 function WelcomeState({ composer, onPick, disabled }: {
   composer: ReactNode
   onPick: (text: string) => void
   disabled: boolean
 }) {
   return (
-    <div className="flex flex-1 flex-col overflow-y-auto overscroll-contain">
-      <div className="mx-auto my-auto flex w-full max-w-[640px] flex-col items-center px-6 py-16">
-        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-[var(--radius-xl)] bg-[var(--color-bg-contrast)] text-[var(--color-text-contrast)]" aria-hidden="true">
-          <BrandMark size={18} />
+    <div className="relative flex flex-1 flex-col overflow-y-auto overscroll-contain">
+      <div
+        className="pointer-events-none absolute inset-0 opacity-80"
+        style={{
+          backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Crect x='15' y='15' width='2' height='2' fill='rgba(20%2C20%2C20%2C0.06)'/%3E%3C/svg%3E\")",
+          backgroundSize: '32px 32px',
+        }}
+        aria-hidden="true"
+      />
+      <div className="relative mx-auto my-auto flex w-full max-w-[640px] flex-col items-center px-6 py-16">
+        <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-[var(--radius-xl)] bg-[var(--color-bg-contrast)] text-[var(--color-text-contrast)] shadow-[var(--elevation-button-contrast)]" aria-hidden="true">
+          <BrandMark size={20} />
         </div>
-        <h1 className="text-[22px] font-semibold tracking-[-0.03em] text-[var(--color-text-base)]" translate="no">
+        <h1 className="text-[28px] font-semibold tracking-[-0.04em] text-[var(--color-text-base)] md:text-[32px]" translate="no">
           Design Agent
         </h1>
-        <p className="mt-2 mb-8 max-w-[360px] text-center text-[13px] leading-relaxed text-[var(--color-text-muted)]">
+        <p className="mt-2.5 mb-9 max-w-[380px] text-center text-[14px] leading-relaxed text-[var(--color-text-muted)]">
           描述需求，生成可预览、可交付的页面原型
         </p>
 
@@ -506,7 +562,7 @@ function WelcomeState({ composer, onPick, disabled }: {
                 type="button"
                 onClick={() => !disabled && onPick(s.prompt)}
                 disabled={disabled}
-                className="text-[12px] font-medium text-[var(--color-text-muted)] underline-offset-2 transition-colors hover:text-[var(--color-text-base)] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                className="text-[13px] font-medium text-[var(--color-text-muted)] underline-offset-2 transition-colors duration-200 hover:text-[var(--color-text-base)] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {s.label}
               </button>
@@ -626,10 +682,24 @@ const MessageRow = memo(function MessageRow({ message, streaming }: {
   }
 
   if (isUser) {
+    const delivery = message.role === 'user' ? message.delivery : undefined
+    const isDropped = delivery === 'dropped'
     return (
       <div className="mb-6" data-component="session-turn">
-        <div data-component="user-message">
+        <div
+          data-component="user-message"
+          data-delivery={delivery || 'accepted'}
+        >
           <div data-slot="user-message-body">
+            {isDropped && (
+              <div
+                data-slot="user-message-delivery"
+                className="mb-1.5 flex items-center justify-end gap-1.5 text-[11px] text-[var(--color-text-faint)]"
+                role="status"
+              >
+                <span>未执行</span>
+              </div>
+            )}
             <div data-slot="user-message-text">
               {(markupParts ?? []).map((p, i) =>
                 p.type === 'page' ? (

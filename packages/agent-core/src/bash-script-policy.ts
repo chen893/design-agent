@@ -2,7 +2,7 @@
  * Bash 中 node 官方脚本白名单。
  *
  * 策略：非 node 命令放行；一旦调用 node 跑脚本文件，
- * 只允许 skills/solo-prototype/script/ 下的官方 .mjs。
+ * 只允许 active solo-prototype@* /script/ 下的官方 .mjs。
  */
 import { basename, isAbsolute, normalize, resolve, sep } from 'node:path'
 import { ALLOWED_SCRIPT_DIRS } from './paths.js'
