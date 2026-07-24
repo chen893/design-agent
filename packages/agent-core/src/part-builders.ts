@@ -32,6 +32,7 @@ export function buildReasoningPart(
   thinking: string,
   parentToolUseId?: string | null,
   id?: string,
+  timing?: { startedAt?: number; endedAt?: number },
 ): Part | null {
   const cleaned = sanitizeAgentVisibleText(thinking)
   if (!cleaned) return null
@@ -40,6 +41,8 @@ export function buildReasoningPart(
     type: 'reasoning',
     text: cleaned,
     parentToolUseId: parentToolUseId ?? null,
+    ...(timing?.startedAt != null ? { startedAt: timing.startedAt } : {}),
+    ...(timing?.endedAt != null ? { endedAt: timing.endedAt } : {}),
   }
 }
 

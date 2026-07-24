@@ -46,6 +46,8 @@ export interface SdkMessageContext {
   toolInputMap: Map<string, Record<string, unknown>>
   /** stream_event content block index → part id */
   streamPartIds: Map<number, string>
+  /** reasoning part id → wall-clock start（finalize 时写 endedAt，刷新后可还原耗时） */
+  reasoningStartedAt: Map<string, number>
   /**
    * SDK assistant message uuid currently being streamed.
    * When it changes, streamPartIds resets so the next message does not reuse ids.
@@ -68,7 +70,13 @@ export async function handleSDKMessage(msg: SDKMessage, ctx: SdkMessageContext):
 
   switch (msg.type) {
     case 'system':
-      // session_id already captured; no metadata SSE
+      // thinking_tokens：redacted 阶段只有 ping；记录进度便于确认「有流但无正文」
+      if ((msg as { subtype?: string }).subtype === 'thinking_tokens') {
+        const m = msg as { estimated_tokens?: number; estimated_tokens_delta?: number }
+        console.log(
+          `[agent:stream] thinking_tokens total=${m.estimated_tokens ?? '?'} delta=${m.estimated_tokens_delta ?? '?'} session=${ctx.designSessionId}`,
+        )
+      }
       break
     case 'assistant':
       await handleAssistantMessage(msg, ctx)
@@ -149,8 +157,45 @@ function emitPartDelta(
 function bindStreamAssistantUuid(ctx: SdkMessageContext, uuid: string | undefined): void {
   if (!uuid) return
   if (ctx.streamAssistantUuid.current === uuid) return
-  ctx.streamPartIds.clear()
+  // null → 首次绑定：保留已按 index 建好的 part 映射（部分网关的 stream_event
+  // 可能晚于首个 delta 才带上 uuid，或 assistant 帧才首次出现 uuid）。
+  // 只有「换了一条 assistant 消息」时才清空。
+  if (ctx.streamAssistantUuid.current != null) {
+    ctx.streamPartIds.clear()
+    ctx.reasoningStartedAt.clear()
+  }
   ctx.streamAssistantUuid.current = uuid
+}
+
+function ensureStreamPart(
+  ctx: SdkMessageContext,
+  index: number,
+  kind: 'reasoning' | 'text',
+  parentToolUseId: string | null,
+): string {
+  const existing = ctx.streamPartIds.get(index)
+  if (existing) return existing
+  const id = randomUUID()
+  ctx.streamPartIds.set(index, id)
+  if (kind === 'reasoning') {
+    const startedAt = Date.now()
+    ctx.reasoningStartedAt.set(id, startedAt)
+    emitPartUpsert(ctx, {
+      id,
+      type: 'reasoning',
+      text: '',
+      parentToolUseId,
+      startedAt,
+    })
+  } else {
+    emitPartUpsert(ctx, {
+      id,
+      type: 'text',
+      text: '',
+      parentToolUseId,
+    })
+  }
+  return id
 }
 
 // ============================================================================
@@ -180,8 +225,11 @@ function handleStreamEvent(msg: SDKMessage, ctx: SdkMessageContext): void {
     const blockType = block.type as string
     let part: Part | null = null
     if (blockType === 'thinking') {
-      part = buildReasoningPart((block.thinking as string) || '', parentToolUseId)
-        ?? { id: randomUUID(), type: 'reasoning', text: '', parentToolUseId }
+      const id = randomUUID()
+      const startedAt = Date.now()
+      ctx.reasoningStartedAt.set(id, startedAt)
+      part = buildReasoningPart((block.thinking as string) || '', parentToolUseId, id, { startedAt })
+        ?? { id, type: 'reasoning', text: '', parentToolUseId, startedAt }
     } else if (blockType === 'text') {
       part = buildTextPart((block.text as string) || '', parentToolUseId)
         ?? { id: randomUUID(), type: 'text', text: '', parentToolUseId }
@@ -191,8 +239,15 @@ function handleStreamEvent(msg: SDKMessage, ctx: SdkMessageContext): void {
         ctx.toolUseMap.set(part.toolUseId, part.name)
       }
     } else if (blockType === 'reasoning') {
-      part = buildReasoningPart((block.text as string) || '', parentToolUseId)
-        ?? { id: randomUUID(), type: 'reasoning', text: '', parentToolUseId }
+      const id = randomUUID()
+      const startedAt = Date.now()
+      ctx.reasoningStartedAt.set(id, startedAt)
+      part = buildReasoningPart((block.text as string) || '', parentToolUseId, id, { startedAt })
+        ?? { id, type: 'reasoning', text: '', parentToolUseId, startedAt }
+    } else {
+      console.log(
+        `[agent:stream] content_block_start unhandled type=${blockType} index=${index} session=${ctx.designSessionId}`,
+      )
     }
     if (part) {
       ctx.streamPartIds.set(index, part.id)
@@ -203,16 +258,28 @@ function handleStreamEvent(msg: SDKMessage, ctx: SdkMessageContext): void {
 
   if (event.type === 'content_block_delta' && event.delta) {
     const index = event.index ?? 0
-    const partId = ctx.streamPartIds.get(index)
-    // opencode：orphan delta 静默丢弃（无 preceding start）
-    if (!partId) return
     const d = event.delta
     if (d.type === 'text_delta' && d.text) {
+      const partId = ensureStreamPart(ctx, index, 'text', parentToolUseId)
       emitPartDelta(ctx, partId, 'text', d.text)
     } else if (d.type === 'thinking_delta' && (d.thinking || d.text)) {
+      const partId = ensureStreamPart(ctx, index, 'reasoning', parentToolUseId)
       emitPartDelta(ctx, partId, 'reasoning', d.thinking || d.text || '')
     } else if (d.type === 'input_json_delta' && d.partial_json) {
+      const partId = ctx.streamPartIds.get(index)
+      // tool input 仍要求先有 content_block_start（否则没有 toolUseId/name）
+      if (!partId) {
+        console.warn(
+          `[agent:stream] orphan input_json_delta index=${index} session=${ctx.designSessionId}`,
+        )
+        return
+      }
       emitPartDelta(ctx, partId, 'input', d.partial_json)
+    } else if (d.type) {
+      // 可观测：未知 delta 类型（便于确认网关是否换了字段名）
+      console.log(
+        `[agent:stream] unhandled delta type=${d.type} index=${index} keys=${Object.keys(d).join(',')} session=${ctx.designSessionId}`,
+      )
     }
     return
   }
@@ -249,10 +316,17 @@ async function handleAssistantMessage(msg: SDKMessage, ctx: SdkMessageContext): 
 
     if (blockType === 'thinking' || blockType === 'reasoning') {
       const raw = (b.thinking as string) || (b.text as string) || ''
-      // 已流式过：仅同 id finalize；未流式（无 partial）：新建
-      const part = buildReasoningPart(raw, parentToolUseId, streamId ?? undefined)
+      const endedAt = Date.now()
+      const startedAt = streamId
+        ? (ctx.reasoningStartedAt.get(streamId) ?? endedAt)
+        : endedAt
+      // 已流式过：仅同 id finalize；未流式（无 partial）：新建（网关常整块下发 thinking）
+      const part = buildReasoningPart(raw, parentToolUseId, streamId ?? undefined, {
+        startedAt,
+        endedAt,
+      })
         ?? (streamId
-          ? { id: streamId, type: 'reasoning' as const, text: raw, parentToolUseId }
+          ? { id: streamId, type: 'reasoning' as const, text: raw, parentToolUseId, startedAt, endedAt }
           : null)
       if (part) emitPartUpsert(ctx, part)
     } else if (blockType === 'text') {

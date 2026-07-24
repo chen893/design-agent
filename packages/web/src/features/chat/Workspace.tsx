@@ -1,8 +1,9 @@
-import { useState, useRef, useEffect, useCallback, useMemo, memo, type ReactNode } from 'react'
+import { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo, memo, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Send, Loader2, Square, Check, ChevronDown, ChevronUp, PanelLeft, PanelRight, X, Copy, ArrowDown, Monitor, Palette } from 'lucide-react'
 import type { ChatSession, Message, AskUserQuestionItem, DesignLibrary, Part } from '../../types'
 import { messagePreviewText } from '../../types'
-import { AgentTimeline } from './AgentTimeline'
+import { AssistantTurn } from './message'
 import { deriveTasksFromParts, TaskProgressAffordance } from './TaskProgress'
 import { ComposerEditor, clearComposer, parseComposerMarkup, serializeComposer } from './ComposerEditor'
 import { SessionStatusBanner } from './SessionStatusBanner'
@@ -198,7 +199,7 @@ export function Workspace({
   const composerBox = (
     <div
       data-component="composer-shell"
-      className="overflow-hidden"
+      className="overflow-visible"
     >
       <ComposerEditor
         editorRef={editorRef}
@@ -362,6 +363,100 @@ export function Workspace({
   )
 }
 
+/** 预览 iframe 池：打开列表错峰预热；稳定 key 避免重挂载；二次 hover 瞬时切换 */
+function LibraryPreviewPane({
+  libraries,
+  hoveredId,
+  warmIds,
+  onWarm,
+  menuPos,
+  visible,
+}: {
+  libraries: DesignLibrary[]
+  hoveredId?: string
+  warmIds: string[]
+  onWarm: (id: string) => void
+  menuPos: { bottom: number; left: number } | null
+  visible: boolean
+}) {
+  const [loadedIds, setLoadedIds] = useState(() => new Set<string>())
+  const [stickyId, setStickyId] = useState<string | undefined>()
+  const hoveredLib = libraries.find(l => l.id === hoveredId)
+  const showPane = Boolean(visible && hoveredLib?.thumbnailUrl && menuPos)
+
+  useEffect(() => {
+    if (!hoveredId) return
+    onWarm(hoveredId)
+  }, [hoveredId, onWarm])
+
+  useEffect(() => {
+    if (hoveredId && loadedIds.has(hoveredId)) setStickyId(hoveredId)
+  }, [hoveredId, loadedIds])
+
+  const markLoaded = useCallback((id: string) => {
+    setLoadedIds(prev => {
+      if (prev.has(id)) return prev
+      const next = new Set(prev)
+      next.add(id)
+      return next
+    })
+  }, [])
+
+  const waiting = Boolean(hoveredId && hoveredLib?.thumbnailUrl && !loadedIds.has(hoveredId))
+  const displayId = (hoveredId && loadedIds.has(hoveredId) ? hoveredId : stickyId) ?? hoveredId
+
+  if (warmIds.length === 0) return null
+
+  // 隐藏时仍保持真实像素尺寸，避免浏览器丢弃 iframe 文档导致二次打开重新解析
+  return createPortal(
+    <div
+      className={
+        showPane
+          ? 'pointer-events-none fixed z-[70] h-[260px] w-[420px] overflow-hidden rounded-lg border border-[var(--color-border-base)] bg-[var(--color-bg-layer-1)] shadow-[var(--elevation-floating)]'
+          : 'pointer-events-none fixed z-0 h-[260px] w-[420px] overflow-hidden opacity-0'
+      }
+      style={
+        showPane && menuPos
+          ? { bottom: menuPos.bottom, left: menuPos.left + 200 }
+          : { left: -10000, top: 0 }
+      }
+      aria-hidden="true"
+    >
+      {warmIds.map(id => {
+        const lib = libraries.find(l => l.id === id)
+        if (!lib?.thumbnailUrl) return null
+        const active = showPane && id === displayId
+        return (
+          <iframe
+            key={id}
+            src={lib.thumbnailUrl}
+            title={lib.name}
+            tabIndex={-1}
+            sandbox="allow-scripts"
+            onLoad={() => markLoaded(id)}
+            className="absolute left-0 top-0 origin-top-left border-0"
+            style={{
+              width: 840,
+              height: 520,
+              transform: 'scale(0.5)',
+              opacity: active && loadedIds.has(id) ? 1 : 0,
+              zIndex: active ? 1 : 0,
+            }}
+          />
+        )
+      })}
+
+      {showPane && waiting && (
+        <div className="absolute inset-0 z-[2] flex flex-col items-center justify-center gap-2 bg-[var(--color-bg-layer-1)]/85 backdrop-blur-[2px]">
+          <Loader2 size={18} className="animate-spin text-[var(--color-text-faint)]" />
+          <span className="text-[11px] text-[var(--color-text-faint)]">预览加载中…</span>
+        </div>
+      )}
+    </div>,
+    document.body,
+  )
+}
+
 function ResourcePackPicker({
   libraries, selectedLibrary, selectedLib, showPacks, onToggle, onSelect,
 }: {
@@ -373,15 +468,65 @@ function ResourcePackPicker({
   onSelect: (id: string | undefined) => void
 }) {
   const [hoveredId, setHoveredId] = useState<string | undefined>()
-  const hoveredLib = libraries.find(l => l.id === hoveredId)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const [menuPos, setMenuPos] = useState<{ bottom: number; left: number } | null>(null)
+  const [warmIds, setWarmIds] = useState<string[]>([])
 
+  const onWarm = useCallback((id: string) => {
+    setWarmIds(prev => {
+      if (prev[0] === id) return prev
+      if (prev.includes(id)) return [id, ...prev.filter(x => x !== id)]
+      return [id, ...prev]
+    })
+  }, [])
+
+  const updateMenuPos = useCallback(() => {
+    const el = triggerRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    setMenuPos({
+      bottom: window.innerHeight - rect.top + 8,
+      left: rect.left,
+    })
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!showPacks) {
+      setMenuPos(null)
+      setHoveredId(undefined)
+      return
+    }
+    updateMenuPos()
+    window.addEventListener('resize', updateMenuPos)
+    // Capture scroll from any ancestor (chat panel, welcome, etc.)
+    window.addEventListener('scroll', updateMenuPos, true)
+    return () => {
+      window.removeEventListener('resize', updateMenuPos)
+      window.removeEventListener('scroll', updateMenuPos, true)
+    }
+  }, [showPacks, updateMenuPos])
+
+  // 打开列表后错峰预热有缩略图的设计系统，浏览时多半已就绪
   useEffect(() => {
-    if (!showPacks) setHoveredId(undefined)
-  }, [showPacks])
+    if (!showPacks) return
+    const ids = libraries.filter(l => l.thumbnailUrl).map(l => l.id)
+    if (ids.length === 0) return
+    let i = 0
+    let timer = 0
+    const tick = () => {
+      if (i >= ids.length) return
+      const id = ids[i++]!
+      setWarmIds(prev => (prev.includes(id) ? prev : [...prev, id]))
+      timer = window.setTimeout(tick, 140)
+    }
+    timer = window.setTimeout(tick, 40)
+    return () => window.clearTimeout(timer)
+  }, [showPacks, libraries])
 
   return (
     <div className="relative flex items-center gap-0.5">
       <button
+        ref={triggerRef}
         onClick={onToggle}
         aria-expanded={showPacks}
         aria-haspopup="listbox"
@@ -408,11 +553,22 @@ function ResourcePackPicker({
           <X size={10} aria-hidden="true" />
         </button>
       )}
-      {showPacks && (
+
+      <LibraryPreviewPane
+        libraries={libraries}
+        hoveredId={hoveredId}
+        warmIds={warmIds}
+        onWarm={onWarm}
+        menuPos={menuPos}
+        visible={showPacks}
+      />
+
+      {showPacks && menuPos && createPortal(
         <>
-          <div className="fixed inset-0 z-10" onClick={onToggle} aria-hidden="true" />
+          <div className="fixed inset-0 z-[60]" onClick={onToggle} aria-hidden="true" />
           <div
-            className="absolute bottom-9 left-0 z-20 flex items-end gap-2"
+            className="fixed z-[70]"
+            style={{ bottom: menuPos.bottom, left: menuPos.left }}
             onMouseLeave={() => setHoveredId(undefined)}
           >
             <div
@@ -446,24 +602,9 @@ function ResourcePackPicker({
                 </button>
               ))}
             </div>
-            {hoveredLib?.thumbnailUrl && (
-              <div
-                className="pointer-events-none relative h-[260px] w-[420px] shrink-0 overflow-hidden rounded-lg border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-floating)]"
-                aria-hidden="true"
-              >
-                <iframe
-                  key={hoveredLib.id}
-                  src={hoveredLib.thumbnailUrl}
-                  title={`${hoveredLib.name} 预览`}
-                  tabIndex={-1}
-                  sandbox="allow-scripts"
-                  className="absolute left-0 top-0 origin-top-left border-0"
-                  style={{ width: 840, height: 520, transform: 'scale(0.5)' }}
-                />
-              </div>
-            )}
           </div>
-        </>
+        </>,
+        document.body,
       )}
     </div>
   )
@@ -731,11 +872,19 @@ const MessageRow = memo(function MessageRow({ message, streaming }: {
   const parts = message.parts
   if (parts.length === 0 && !streaming) return null
 
+  const failed = message.role === 'assistant' && message.outcome === 'error'
+
   return (
     <div className="mb-6" data-component="session-turn">
       <div data-component="assistant-message">
         <div data-slot="session-turn-assistant-content" className="w-full">
-          <AgentTimeline parts={parts} streaming={streaming} inline />
+          <AssistantTurn
+            parts={parts}
+            streaming={streaming}
+            failed={failed}
+            startedAt={message.createdAt}
+            endedAt={message.completedAt}
+          />
         </div>
       </div>
     </div>

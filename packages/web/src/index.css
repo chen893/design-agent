@@ -579,6 +579,31 @@
     padding: 0 8px;
     width: 100%;
   }
+  /* select 走同一套 input 视觉；保留系统箭头 */
+  select[data-component="input"] {
+    cursor: pointer;
+    padding-right: 28px;
+  }
+  /* Token 右侧留给显示/隐藏按钮，并关掉浏览器自带小眼睛 */
+  [data-component="input"].settings-token-input {
+    padding-right: 32px;
+  }
+  input.settings-token-input[type="password"]::-ms-reveal,
+  input.settings-token-input[type="password"]::-ms-clear,
+  input.settings-token-input::-webkit-credentials-auto-fill-button,
+  input.settings-token-input::-webkit-textfield-decoration-container {
+    display: none;
+    visibility: hidden;
+  }
+  /* 数字框去掉上下箭头，避免挤占右侧空间 */
+  [data-component="input"][type="number"] {
+    -moz-appearance: textfield;
+  }
+  [data-component="input"][type="number"]::-webkit-outer-spin-button,
+  [data-component="input"][type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
   [data-component="textarea"] {
     width: 100%;
     min-height: 80px;
@@ -2245,6 +2270,228 @@
 .cursor-grabbing { cursor: grabbing !important; }
 
 /* ═══════════════════════════════════════════════════════════════════════════
+   Assistant turn — open-design 风格过程折叠 / 思考块
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.accordion-collapsible {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 200ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 160ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.accordion-collapsible.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows 200ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.accordion-collapsible-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+@keyframes label-shimmer {
+  from { background-position: 100% center; }
+  to { background-position: -100% center; }
+}
+.shimmer-text {
+  color: color-mix(in srgb, var(--color-text-muted) 70%, transparent);
+  background: linear-gradient(
+    120deg,
+    transparent 40%,
+    var(--color-text-base) 50%,
+    transparent 60%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: label-shimmer 5s linear infinite;
+}
+
+.thinking-block {
+  background: none;
+  border: none;
+}
+.thinking-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 2px;
+  background: transparent;
+  border: none;
+  text-align: left;
+  font-size: 13px;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  border-radius: var(--radius-md, 6px);
+}
+.thinking-toggle:hover {
+  background: var(--color-bg-layer-2);
+}
+.thinking-status {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md, 6px);
+  border: 1px solid var(--color-border-muted);
+  background: var(--color-bg-base);
+  flex-shrink: 0;
+  color: var(--color-text-faint);
+}
+.thinking-status.is-running {
+  color: var(--color-text-accent, var(--color-text-muted));
+  border-color: color-mix(in srgb, var(--color-text-accent, var(--color-border-base)) 40%, transparent);
+}
+.thinking-status.is-active {
+  color: var(--color-text-accent, var(--color-text-muted));
+}
+.thinking-label {
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+.thinking-chev {
+  margin-left: auto;
+  color: var(--color-text-faint);
+}
+.thinking-body {
+  margin: 0;
+  padding: 4px 8px 10px 30px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--color-text-muted);
+  font-style: italic;
+  overflow-wrap: anywhere;
+  max-height: min(40vh, 320px);
+  overflow-y: auto;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 8px, black calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, black 8px, black calc(100% - 16px), transparent 100%);
+}
+.thinking-body [data-markdown="true"],
+.thinking-body [data-markdown="true"] p {
+  font-style: italic;
+  color: var(--color-text-muted);
+}
+
+.task-activity {
+  margin: 2px 0 8px;
+}
+.task-activity-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 2px 0;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: var(--color-text-muted);
+  border-radius: var(--radius-md, 6px);
+}
+.task-activity-toggle:hover {
+  background: transparent;
+  color: var(--color-text-base);
+}
+.task-activity-summary {
+  font-size: 13px;
+  font-weight: 600;
+  flex: 0 1 auto;
+}
+.task-activity-toggle.task-state-error .task-activity-summary {
+  color: var(--color-state-danger-fg);
+}
+.task-activity-elapsed {
+  font-size: 13px;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.task-activity-chev {
+  color: var(--color-text-faint);
+  display: inline-flex;
+  flex-shrink: 0;
+  transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* 过程轨：竖线对齐 thinking-status 中心 */
+.task-activity-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0 4px;
+}
+.task-activity-body::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  top: 18px;
+  bottom: 14px;
+  left: 10.5px;
+  width: 1px;
+  background: var(--color-border-muted);
+}
+.task-activity-body > * {
+  position: relative;
+  z-index: 1;
+}
+
+.task-activity-current {
+  padding: 2px 0;
+}
+.task-activity-current-row {
+  animation: slide-in 0.18s ease-out;
+}
+.task-activity-current-thinking {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+.task-activity-current-thinking-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.task-activity-current-thinking-wrap .thinking-block {
+  margin-left: 0;
+}
+.task-activity-current-thinking-wrap .thinking-toggle {
+  /* 当前行已有「思考中…」，折叠头略收 */
+  opacity: 0.92;
+}
+
+.stream-caret {
+  display: inline-block;
+  width: 2px;
+  height: 0.95em;
+  margin-left: 1px;
+  vertical-align: text-bottom;
+  background: var(--color-text-muted);
+  animation: thinking-dots 1s steps(1) infinite;
+}
+
+/* 过程轨内工具行略收紧 */
+.task-activity-body [data-component="tool-part-wrapper"] {
+  margin: 0;
+}
+.task-activity-body [data-component="tool-trigger"] {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
    无障碍：尊重减少动画偏好
    ═══════════════════════════════════════════════════════════════════════════ */
 
@@ -2256,4 +2503,10 @@
   }
   /* spin/pulse 保持低频无限循环，避免误判为"已完成" */
   .animate-spin { animation: spin 3s linear infinite !important; }
+  .shimmer-text {
+    animation: none !important;
+    -webkit-text-fill-color: var(--color-text-muted);
+    color: var(--color-text-muted);
+    background: none;
+  }
 }

@@ -14,6 +14,7 @@ function createCtx(onEvent: (e: SSEEvent) => void): SdkMessageContext {
     toolPartIds: new Map(),
     toolInputMap: new Map(),
     streamPartIds: new Map(),
+    reasoningStartedAt: new Map(),
     streamAssistantUuid: { current: null },
     promptQueue: { enqueue: () => true, done: () => {}, noteResult: () => {} },
     projectDeviceType: { current: 'desktop' },
@@ -28,6 +29,94 @@ function textUpserts(events: SSEEvent[]): Part[] {
     .map((e) => e.data.part)
     .filter((p) => p.type === 'text' || p.type === 'reasoning')
 }
+
+describe('orphan thinking_delta seeding', () => {
+  it('creates a reasoning part when thinking_delta arrives without content_block_start', async () => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((e) => events.push(e))
+
+    await handleSDKMessage(
+      {
+        type: 'stream_event',
+        uuid: 'asst-orphan',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        event: {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'thinking_delta', thinking: 'chunk-1' },
+        },
+      } as any,
+      ctx,
+    )
+
+    const upserts = events.filter((e) => e.type === 'part.upsert')
+    const deltas = events.filter((e) => e.type === 'part.delta')
+    expect(upserts.length).toBeGreaterThanOrEqual(1)
+    expect(deltas).toHaveLength(1)
+    expect(deltas[0]).toMatchObject({
+      type: 'part.delta',
+      data: { field: 'reasoning', delta: 'chunk-1' },
+    })
+  })
+
+  it('keeps stream part map when first assistant uuid binds after uuid-less stream events', async () => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((e) => events.push(e))
+
+    await handleSDKMessage(
+      {
+        type: 'stream_event',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        event: {
+          type: 'content_block_start',
+          index: 0,
+          content_block: { type: 'thinking', thinking: '' },
+        },
+      } as any,
+      ctx,
+    )
+    await handleSDKMessage(
+      {
+        type: 'stream_event',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        event: {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'thinking_delta', thinking: 'keep-me' },
+        },
+      } as any,
+      ctx,
+    )
+
+    const thinkingId = textUpserts(events)[0]!.id
+    expect(ctx.streamPartIds.get(0)).toBe(thinkingId)
+
+    await handleSDKMessage(
+      {
+        type: 'assistant',
+        uuid: 'late-uuid',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        message: {
+          role: 'assistant',
+          content: [{ type: 'thinking', thinking: 'keep-me' }],
+        },
+      } as any,
+      ctx,
+    )
+
+    expect(ctx.streamPartIds.get(0)).toBe(thinkingId)
+    const after = textUpserts(events)
+    const uniqueIds = new Set(after.map((p) => p.id))
+    expect(uniqueIds.has(thinkingId)).toBe(true)
+    expect(
+      [...uniqueIds].filter((id) => after.find((p) => p.id === id)?.type === 'reasoning'),
+    ).toHaveLength(1)
+  })
+})
 
 describe('stream + assistant message part dedupe', () => {
   it('reuses stream part ids when the final assistant message arrives', async () => {
@@ -115,7 +204,6 @@ describe('stream + assistant message part dedupe', () => {
     )
 
     const after = textUpserts(events)
-    // final upserts should update the same ids — not create a second pair
     const uniqueIds = new Set(after.map((p) => p.id))
     expect(uniqueIds.size).toBe(2)
     expect(uniqueIds.has(thinkingId)).toBe(true)

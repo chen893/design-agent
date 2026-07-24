@@ -49,6 +49,10 @@ export const ReasoningPartSchema = z.object({
   type: z.literal('reasoning'),
   text: z.string(),
   parentToolUseId: z.string().nullable().optional(),
+  /** 思考开始（客户端或 transcript 投影）；用于「思考了 Ns」刷新后仍可读 */
+  startedAt: z.number().optional(),
+  /** 思考结束 */
+  endedAt: z.number().optional(),
 })
 export type ReasoningPart = z.infer<typeof ReasoningPartSchema>
 

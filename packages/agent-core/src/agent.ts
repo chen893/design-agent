@@ -351,6 +351,7 @@ export async function runDesignAgent(opts: AgentRunOptions): Promise<AgentRunHan
   const toolPartIds = new Map<string, string>()
   const toolInputMap = new Map<string, Record<string, unknown>>()
   const streamPartIds = new Map<number, string>()
+  const reasoningStartedAt = new Map<string, number>()
   const generatedFiles = new Map<string, string>()
   const projectDeviceType = { current: readProjectDeviceType(workspacePath) }
   const turnSummary = { current: '' }
@@ -397,6 +398,7 @@ export async function runDesignAgent(opts: AgentRunOptions): Promise<AgentRunHan
       toolPartIds,
       toolInputMap,
       streamPartIds,
+      reasoningStartedAt,
       projectDeviceType,
       waitingForUser,
       host,
@@ -544,6 +546,7 @@ interface ConsumeStreamArgs {
   toolPartIds: Map<string, string>
   toolInputMap: Map<string, Record<string, unknown>>
   streamPartIds: Map<number, string>
+  reasoningStartedAt: Map<string, number>
   projectDeviceType: { current: DesignDeviceType }
   waitingForUser: { current: boolean }
   host: AgentHost
@@ -591,7 +594,7 @@ function classifyError(e: Error): { errorType: string; recoverable: boolean } {
 function consumeMessageStream(args: ConsumeStreamArgs): Promise<void> {
   const {
     q, sessionId, assistantMessageId, workspacePath, generatedFiles, toolUseMap,
-    toolPartIds, toolInputMap, streamPartIds, projectDeviceType,
+    toolPartIds, toolInputMap, streamPartIds, reasoningStartedAt, projectDeviceType,
     waitingForUser, host, turnSummary, claudeSessionIdRef, onDone, onError,
     abortController, promptQueue, getInterruptReason,
   } = args
@@ -599,6 +602,7 @@ function consumeMessageStream(args: ConsumeStreamArgs): Promise<void> {
   let lastActivityAt = Date.now()
   const onEvent = (e: SSEEvent) => host.emit(e)
   const streamAssistantUuid = { current: null as string | null }
+  const loggedStreamKinds = new Set<string>()
 
   const scanTimer = setInterval(() => {
     const newCount = scanAndEmitPageGenerated(workspacePath, generatedFiles, onEvent, projectDeviceType.current)
@@ -628,6 +632,15 @@ function consumeMessageStream(args: ConsumeStreamArgs): Promise<void> {
     try {
       for await (const message of q) {
         lastActivityAt = Date.now()
+        // 可观测：确认网关/SDK 是否把 stream_event（含 thinking_delta）交给迭代器
+        if (message.type === 'stream_event') {
+          const ev = (message as { event?: { type?: string; delta?: { type?: string } } }).event
+          const key = ev?.delta?.type || ev?.type || 'stream_event'
+          if (!loggedStreamKinds.has(key)) {
+            loggedStreamKinds.add(key)
+            console.log(`[agent:stream] saw ${key} session=${sessionId}`)
+          }
+        }
         await handleSDKMessage(message, {
           designSessionId: sessionId,
           assistantMessageId,
@@ -644,6 +657,7 @@ function consumeMessageStream(args: ConsumeStreamArgs): Promise<void> {
           toolPartIds,
           toolInputMap,
           streamPartIds,
+          reasoningStartedAt,
           streamAssistantUuid,
           promptQueue,
           projectDeviceType,

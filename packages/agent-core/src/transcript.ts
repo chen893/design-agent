@@ -68,16 +68,32 @@ function isToolResultOnly(blocks: Record<string, unknown>[]): boolean {
   return blocks.length > 0 && blocks.every((b) => b.type === 'tool_result')
 }
 
+function parseSdkTimestamp(sm: SessionMessage): number {
+  const raw = (sm as { timestamp?: unknown }).timestamp
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw
+  if (typeof raw === 'string') {
+    const n = Date.parse(raw)
+    if (!Number.isNaN(n)) return n
+  }
+  return Date.now()
+}
+
 function partsFromAssistantBlocks(
   blocks: Record<string, unknown>[],
   parentToolUseId: string | null,
+  timing?: { startedAt: number; endedAt: number },
 ): Part[] {
   const parts: Part[] = []
   for (const b of blocks) {
     const t = b.type as string
     if (t === 'thinking' || t === 'reasoning') {
       const thinking = (b.thinking as string) || (b.text as string) || ''
-      const p = buildReasoningPart(thinking, parentToolUseId)
+      const p = buildReasoningPart(
+        thinking,
+        parentToolUseId,
+        undefined,
+        timing ? { startedAt: timing.startedAt, endedAt: timing.endedAt } : undefined,
+      )
       if (p) parts.push(p)
     } else if (t === 'text') {
       const text = (b.text as string) || ''
@@ -126,6 +142,7 @@ export function projectSessionMessages(
 ): Message[] {
   const out: Message[] = []
   let currentAssistant: AssistantMessage | null = null
+  let lastEventAt = 0
 
   const flushAssistant = () => {
     if (currentAssistant) {
@@ -138,6 +155,7 @@ export function projectSessionMessages(
     if (sm.type === 'system') continue
     const parentToolUseId = sm.parent_tool_use_id
     const blocks = contentBlocks(sm)
+    const at = parseSdkTimestamp(sm)
 
     if (sm.type === 'user') {
       if (isToolResultOnly(blocks)) {
@@ -151,38 +169,54 @@ export function projectSessionMessages(
             outcome: am.outcome,
             summary: am.summary,
             createdAt: am.createdAt,
-            completedAt: am.completedAt,
+            completedAt: Math.max(am.completedAt ?? am.createdAt, at),
           }
         }
+        lastEventAt = at
         continue
       }
       flushAssistant()
       const text = userTextFromBlocks(blocks)
-      if (!text) continue
+      if (!text) {
+        lastEventAt = at
+        continue
+      }
       const um: UserMessage = {
         id: sm.uuid,
         sessionId,
         role: 'user',
         text,
-        createdAt: Date.now(),
+        createdAt: at,
       }
       out.push(um)
+      lastEventAt = at
       continue
     }
 
     if (sm.type === 'assistant') {
-      const parts = partsFromAssistantBlocks(blocks, parentToolUseId ?? null)
-      if (!parts.length) continue
+      // 思考耗时：用上一条事件 → 本条 assistant 的时间差估算（transcript 无 stream_event）
+      const thinkingStart = lastEventAt > 0 ? lastEventAt : at
+      const parts = partsFromAssistantBlocks(
+        blocks,
+        parentToolUseId ?? null,
+        { startedAt: thinkingStart, endedAt: at },
+      )
+      if (!parts.length) {
+        lastEventAt = at
+        continue
+      }
 
       if (parentToolUseId && currentAssistant) {
         currentAssistant = {
           ...currentAssistant,
           parts: [...currentAssistant.parts, ...parts],
+          completedAt: at,
         }
       } else if (currentAssistant && !parentToolUseId) {
         currentAssistant = {
           ...currentAssistant,
           parts: [...currentAssistant.parts, ...parts],
+          completedAt: at,
         }
       } else if (!parentToolUseId) {
         flushAssistant()
@@ -191,9 +225,11 @@ export function projectSessionMessages(
           sessionId,
           role: 'assistant',
           parts,
-          createdAt: Date.now(),
+          createdAt: at,
+          completedAt: at,
         }
       }
+      lastEventAt = at
       // parentToolUseId without currentAssistant → drop (belongs in foldSubagentMessages)
     }
   }

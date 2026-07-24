@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { api } from '../../shared/api/client'
 import type {
   AskUserQuestionItem,
@@ -104,6 +104,16 @@ function upsertPart(
           ...part,
           state: { ...part.state, input: prev.state.input },
         } as typeof part
+      } else if (
+        part.type === 'reasoning'
+        && prev?.type === 'reasoning'
+      ) {
+        // 保留更早的 startedAt；endedAt 以新值为准（finalize）
+        parts[idx] = {
+          ...part,
+          startedAt: part.startedAt ?? prev.startedAt,
+          endedAt: part.endedAt ?? prev.endedAt,
+        }
       } else {
         parts[idx] = part
       }
@@ -131,16 +141,31 @@ function applyPartDelta(
   let withMsg = ensureAssistant(list, messageId, sessionId)
   const target = withMsg.find((m) => m.id === messageId && m.role === 'assistant')
   if (target && target.role === 'assistant' && !target.parts.some((p) => p.id === partId)) {
-    // opencode TUI：orphan delta 丢弃。工具 input 仍允许先建空 part（流式 JSON 常见）。
-    if (field !== 'input') return withMsg
-    const seed: Part = {
-      id: partId,
-      type: 'tool',
-      toolUseId: partId,
-      name: 'unknown',
-      state: { status: 'pending', input: {} },
+    // 无 preceding upsert 时：text/reasoning 也允许先建空 part（与后端 ensureStreamPart 对齐）
+    if (field === 'text') {
+      const seed: Part = { id: partId, type: 'text', text: '', parentToolUseId: null }
+      withMsg = upsertPart(withMsg, messageId, seed, sessionId)
+    } else if (field === 'reasoning') {
+      const seed: Part = {
+        id: partId,
+        type: 'reasoning',
+        text: '',
+        parentToolUseId: null,
+        startedAt: Date.now(),
+      }
+      withMsg = upsertPart(withMsg, messageId, seed, sessionId)
+    } else if (field === 'input') {
+      const seed: Part = {
+        id: partId,
+        type: 'tool',
+        toolUseId: partId,
+        name: 'unknown',
+        state: { status: 'pending', input: {} },
+      }
+      withMsg = upsertPart(withMsg, messageId, seed, sessionId)
+    } else {
+      return withMsg
     }
-    withMsg = upsertPart(withMsg, messageId, seed, sessionId)
   }
   return withMsg.map((m) => {
     if (m.id !== messageId || m.role !== 'assistant') return m
@@ -150,7 +175,12 @@ function applyPartDelta(
         return { ...p, text: p.text + delta }
       }
       if (field === 'reasoning' && p.type === 'reasoning') {
-        return { ...p, text: p.text + delta }
+        return {
+          ...p,
+          text: p.text + delta,
+          // 首个 delta 时补 startedAt，避免整块下发前没有计时锚点
+          startedAt: p.startedAt ?? Date.now(),
+        }
       }
       if (field === 'input' && p.type === 'tool') {
         // Accumulate partial JSON in a side channel on running/pending input._partial
@@ -161,6 +191,64 @@ function applyPartDelta(
     })
     return { ...m, parts }
   })
+}
+
+/** 按 messageId+partId+field 合并 text/reasoning delta，每帧 flush 一次，减轻高频 setState */
+function createPartDeltaBuffer(
+  apply: (
+    messageId: string,
+    partId: string,
+    field: 'text' | 'reasoning',
+    delta: string,
+  ) => void,
+) {
+  const pending = new Map<string, { messageId: string; partId: string; field: 'text' | 'reasoning'; delta: string }>()
+  let raf: number | null = null
+
+  const keyOf = (messageId: string, partId: string, field: string) =>
+    `${messageId}\0${partId}\0${field}`
+
+  const flush = () => {
+    raf = null
+    if (pending.size === 0) return
+    const batch = [...pending.values()]
+    pending.clear()
+    for (const item of batch) {
+      apply(item.messageId, item.partId, item.field, item.delta)
+    }
+  }
+
+  const schedule = () => {
+    if (raf != null) return
+    raf = requestAnimationFrame(flush)
+  }
+
+  return {
+    push(messageId: string, partId: string, field: 'text' | 'reasoning', delta: string) {
+      const key = keyOf(messageId, partId, field)
+      const prev = pending.get(key)
+      if (prev) {
+        prev.delta += delta
+      } else {
+        pending.set(key, { messageId, partId, field, delta })
+      }
+      schedule()
+    },
+    flushNow() {
+      if (raf != null) {
+        cancelAnimationFrame(raf)
+        raf = null
+      }
+      flush()
+    },
+    dispose() {
+      if (raf != null) {
+        cancelAnimationFrame(raf)
+        raf = null
+      }
+      pending.clear()
+    },
+  }
 }
 
 function pickRicherAssistant(a: AssistantMessage, b: AssistantMessage): AssistantMessage {
@@ -278,12 +366,32 @@ export function useAgentEvents(opts: {
   const [previewHtml, setPreviewHtml] = useState<string>('')
   const [restoringCanvas, setRestoringCanvas] = useState<boolean>(false)
 
+  const deltaBufferRef = useRef<ReturnType<typeof createPartDeltaBuffer> | null>(null)
+  const sessionIdRef = useRef(currentSessionId)
+  sessionIdRef.current = currentSessionId
+
+  if (!deltaBufferRef.current) {
+    deltaBufferRef.current = createPartDeltaBuffer((messageId, partId, field, delta) => {
+      setMessages((prev) =>
+        applyPartDelta(prev, messageId, partId, field, delta, sessionIdRef.current),
+      )
+    })
+  }
+
+  useEffect(() => {
+    return () => {
+      deltaBufferRef.current?.dispose()
+      deltaBufferRef.current = null
+    }
+  }, [])
+
   useEffect(() => {
     if (!currentSessionId) return
     if (isDemo) return
     setPendingQuestion(null)
     setPreviewHtml('')
     setCanvasPages([])
+    deltaBufferRef.current?.flushNow()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentSessionId])
 
@@ -346,25 +454,26 @@ export function useAgentEvents(opts: {
   function handleSSEEvent(event: SSEEvent) {
     switch (event.type) {
       case 'message.upsert':
+        deltaBufferRef.current?.flushNow()
         setMessages((prev) => upsertMessage(prev, event.data.message))
         break
       case 'part.upsert':
+        deltaBufferRef.current?.flushNow()
         setMessages((prev) =>
           upsertPart(prev, event.data.messageId, event.data.part, currentSessionId),
         )
         break
-      case 'part.delta':
-        setMessages((prev) =>
-          applyPartDelta(
-            prev,
-            event.data.messageId,
-            event.data.partId,
-            event.data.field,
-            event.data.delta,
-            currentSessionId,
-          ),
-        )
+      case 'part.delta': {
+        const { messageId, partId, field, delta } = event.data
+        if (field === 'text' || field === 'reasoning') {
+          deltaBufferRef.current?.push(messageId, partId, field, delta)
+        } else {
+          setMessages((prev) =>
+            applyPartDelta(prev, messageId, partId, field, delta, currentSessionId),
+          )
+        }
         break
+      }
       case 'ask_user_question':
         setPendingQuestion({
           messageId: 'streaming',
@@ -378,6 +487,7 @@ export function useAgentEvents(opts: {
         handlePageGenerated(event.data)
         break
       case 'turn.finish': {
+        deltaBufferRef.current?.flushNow()
         const finishData = event.data
         const outcome = finishData.outcome ?? 'ok'
         const continued = Boolean(finishData.continued)
