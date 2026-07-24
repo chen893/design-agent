@@ -9,7 +9,7 @@
   left: 0;
   right: 0;
   height: 2px;
-  background: linear-gradient(90deg, transparent, var(--color-bg-accent), transparent);
+  background: linear-gradient(90deg, transparent, var(--color-accent), transparent);
   animation: progress-bar 1.4s ease-in-out infinite;
   z-index: 10;
 }
@@ -30,16 +30,100 @@
 }
 .timeline-line:last-child { display: none; }
 
-/* 无限画布点阵：32px 软方点，降低针点廉价感 */
+/* 画布点阵（仅全屏预览使用）：极淡，避免与产物细节叠加出噪点 */
 .canvas-grid {
   background-color: var(--color-bg-deep);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Crect x='15' y='15' width='2' height='2' fill='rgba(20%2C20%2C20%2C0.1)'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Crect x='15' y='15' width='2' height='2' fill='rgba(20%2C20%2C20%2C0.05)'/%3E%3C/svg%3E");
   background-size: 32px 32px;
 }
 
 [data-color-scheme="dark"] .canvas-grid {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Crect x='15' y='15' width='2' height='2' fill='rgba(255%2C255%2C255%2C0.12)'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Crect x='15' y='15' width='2' height='2' fill='rgba(255%2C255%2C255%2C0.07)'/%3E%3C/svg%3E");
 }
 
 .cursor-grabbing { cursor: grabbing !important; }
+
+/* ── Apple 风格手机机模 ─────────────────────────────────────────────────────
+   顶/底框加厚承载灵动岛与 Home Indicator；屏幕区零遮挡，页面完整显示。
+   ─────────────────────────────────────────────────────────────────────────── */
+.phone-device {
+  --phone-bezel-x: 9px;
+  --phone-bezel-top: 34px;
+  --phone-bezel-bottom: 14px;
+  --phone-radius-outer: 44px;
+  --phone-radius-screen: 34px;
+  --phone-island-w: 76px;
+  --phone-island-h: 22px;
+
+  position: relative;
+  box-sizing: border-box;
+  padding: var(--phone-bezel-top) var(--phone-bezel-x) var(--phone-bezel-bottom);
+  border-radius: var(--phone-radius-outer);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.09) 0%, transparent 42%),
+    linear-gradient(165deg, #3a3a3e 0%, #1a1a1c 28%, #0a0a0b 72%, #050506 100%);
+  box-shadow:
+    0 0 0 0.5px rgba(255, 255, 255, 0.12),
+    0 1px 0 0 rgba(255, 255, 255, 0.06) inset,
+    0 -1px 0 0 rgba(0, 0, 0, 0.35) inset,
+    0 24px 48px -12px rgba(0, 0, 0, 0.45),
+    0 8px 16px -8px rgba(0, 0, 0, 0.35);
+}
+
+.phone-device-island {
+  position: absolute;
+  top: calc((var(--phone-bezel-top) - var(--phone-island-h)) / 2);
+  left: 50%;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: var(--phone-island-w);
+  height: var(--phone-island-h);
+  padding-right: 8px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: #000;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.04) inset,
+    0 1px 2px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
+/* 右侧微镜头高光，模拟 TrueDepth / 摄像头 */
+.phone-device-island-lens {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 35% 35%, #3d4a66 0%, #1a2030 45%, #0a0c12 100%);
+  box-shadow:
+    0 0 0 0.5px rgba(255, 255, 255, 0.1),
+    0 0 4px rgba(80, 120, 200, 0.25);
+}
+
+.phone-device-screen {
+  position: relative;
+  z-index: 1;
+  overflow: hidden;
+  border-radius: var(--phone-radius-screen);
+  background: var(--color-bg-base);
+  /* 屏幕内边缘极细高光，贴近玻璃感，不侵入内容 */
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.4);
+  isolation: isolate;
+}
+
+.phone-device-home {
+  position: absolute;
+  bottom: 5px;
+  left: 50%;
+  z-index: 2;
+  width: 86px;
+  height: 3px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.28);
+  pointer-events: none;
+}
+
 

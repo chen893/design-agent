@@ -1,13 +1,10 @@
 /**
  * 设备外框：手机 / 电脑窗口 / 平板 / 纯屏幕板
- * sizeLabel 可选 —— 全屏预览改由工具条展示尺寸时不传，避免与边缘拖拽手柄冲突
  *
- * 手机：顶部系统状态栏占位（含灵动岛），页面内容从状态栏下方开始，避免摄像头遮挡。
+ * 手机对标 Apple 营销机模：灵动岛落在顶框（硬件区），不叠压屏幕内容；
+ * 页面区域全幅显示，无额外状态栏条。
  */
 import type { ReactNode } from 'react'
-
-/** 状态栏高度：容纳灵动岛并留出上下内边距 */
-const PHONE_STATUS_BAR_H = 44
 
 export function DeviceFrame({
   kind,
@@ -27,21 +24,19 @@ export function DeviceFrame({
   if (kind === 'phone') {
     return (
       <div className="flex flex-col items-center gap-3">
-        <div className="relative rounded-[28px] bg-[var(--color-grey-1100)] p-[8px] shadow-[var(--elevation-overlay)] ring-1 ring-[var(--alpha-light-10)]">
-          <div className="flex flex-col overflow-hidden rounded-[22px] bg-[var(--color-bg-base)]">
-            {/* 系统状态栏：占位，灵动岛/摄像头落在此区域内，不叠压页面 */}
-            <div
-              className="relative z-[1] flex shrink-0 items-center justify-center bg-[var(--color-grey-1100)]"
-              style={{ height: PHONE_STATUS_BAR_H }}
-              aria-hidden="true"
-            >
-              <div className="h-[18px] w-[72px] rounded-full bg-[var(--color-grey-1200)] ring-1 ring-[var(--alpha-light-8)]" />
-            </div>
-            <div className="min-h-0 min-w-0 flex-1">
-              {children}
-            </div>
+        <div className="phone-device" data-device="iphone">
+          {/* 灵动岛：仅占顶框硬件区，不进入屏幕 */}
+          <div className="phone-device-island" aria-hidden="true">
+            <span className="phone-device-island-lens" />
           </div>
-          <div className="pointer-events-none absolute bottom-[10px] left-1/2 z-10 h-[3px] w-[80px] -translate-x-1/2 rounded-full bg-[var(--alpha-light-24)]" aria-hidden="true" />
+
+          {/* 屏幕：完整页面，无遮挡 */}
+          <div className="phone-device-screen">
+            {children}
+          </div>
+
+          {/* Home Indicator：底框内 */}
+          <div className="phone-device-home" aria-hidden="true" />
         </div>
         {sizeHint}
       </div>

@@ -10,6 +10,7 @@ import {
   updateSession,
   getSession,
   replaceSession,
+  readWorkspaceProjectName,
 } from '@design-agent/agent-core'
 import type {
   ChatSession,
@@ -103,6 +104,24 @@ async function writeEnd(
 
   const updated = await replaceSession(next)
   return publish(sessionId, updated)
+}
+
+/**
+ * 用工作空间 .design 的 config.projectName 回填会话标题。
+ * Agent 策展标题优于首条消息截断；当前无手动改名入口，直接覆盖。
+ * 标题变化时经 session_status SSE 推送，侧栏实时更新。
+ */
+export async function syncSessionTitleFromWorkspace(sessionId: string): Promise<void> {
+  try {
+    const session = await getSession(sessionId)
+    if (!session?.workspacePath) return
+    const name = readWorkspaceProjectName(session.workspacePath)
+    if (!name || name === session.title) return
+    const updated = await updateSession(sessionId, { title: name })
+    if (updated) await publish(sessionId, updated)
+  } catch {
+    // 标题同步失败不影响主流程
+  }
 }
 
 /** 开始执行：busy + disk running；清 ended* */

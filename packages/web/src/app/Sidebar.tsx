@@ -2,11 +2,9 @@ import { useState, useEffect, useMemo } from 'react'
 import {
   Plus, Search, Settings,
   Trash2, FolderOpen,
-  Check, X,
-  Sun, Moon, Blocks,
+  Check, X, Blocks,
 } from 'lucide-react'
 import type { ChatSession } from '../types'
-import { BrandMark } from '../shared/ui/BrandMark'
 
 interface Props {
   sessions: ChatSession[]
@@ -16,8 +14,6 @@ interface Props {
   onDelete: (id: string) => void
   onOpenSkills: () => void
   onOpenSettings: () => void
-  onToggleTheme: () => void
-  scheme: 'light' | 'dark'
   installedSkillsCount?: number
   /** 演示模式：禁用新建并提示 */
   demoMode?: boolean
@@ -25,7 +21,6 @@ interface Props {
 
 export function Sidebar({
   sessions, currentId, onSelect, onNew, onDelete, onOpenSkills, onOpenSettings,
-  onToggleTheme, scheme,
   installedSkillsCount = 0, demoMode = false,
 }: Props) {
   const [search, setSearch] = useState('')
@@ -70,85 +65,29 @@ export function Sidebar({
   return (
     <aside
       data-component="panel"
-      className="flex h-full w-[280px] shrink-0 flex-col border-r border-[var(--color-border-muted)] bg-[var(--color-bg-deep)] md:w-[300px]"
+      className="flex h-full w-[272px] shrink-0 flex-col bg-[var(--color-bg-deep)]"
     >
-      {/* Header - 仅保留品牌标识 + 设置入口（灰块一体，无分割线） */}
-      <div className="sticky top-0 z-10 flex h-12 shrink-0 items-center justify-between bg-[var(--color-bg-deep)]/90 px-3.5 backdrop-blur-md">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-[var(--radius-lg)] bg-[var(--color-bg-contrast)] text-[var(--color-text-contrast)]">
-            <BrandMark size={15} />
-          </div>
-          <span className="text-[14px] font-semibold tracking-[-0.02em]" translate="no">Design Agent</span>
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            onClick={onToggleTheme}
-            data-component="icon-button"
-            data-variant="ghost-muted"
-            data-size="normal"
-            title={scheme === 'dark' ? '切换到浅色' : '切换到深色'}
-            aria-label={scheme === 'dark' ? '切换到浅色' : '切换到深色'}
-          >
-            {scheme === 'dark'
-              ? <Sun size={15} aria-hidden="true" />
-              : <Moon size={15} aria-hidden="true" />
-            }
-          </button>
-          <button
-            onClick={onOpenSettings}
-            data-component="icon-button"
-            data-variant="ghost-muted"
-            data-size="normal"
-            title="配置"
-            aria-label="打开配置"
-          >
-            <Settings size={15} aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-
-      {/* Content 区 */}
       <div className="flex flex-1 flex-col overflow-hidden px-3 pt-3">
-        {/* 导航项 */}
-        <div className="mb-2 space-y-0.5">
-          <button
-            onClick={onNew}
-            disabled={demoMode}
-            title={demoMode ? '演示模式下无法新建任务' : undefined}
-            aria-label={demoMode ? '演示模式下无法新建任务' : '新建任务'}
-            data-component="button"
-            data-variant="contrast"
-            data-size="large"
-            className={`mb-1 flex w-full items-center justify-center gap-2 px-3 py-2 text-[13px] font-medium ${
-              demoMode ? 'cursor-not-allowed opacity-50' : ''
-            }`}
-          >
-            <Plus size={14} aria-hidden="true" />
-            新建任务
-          </button>
-
-          <button
-            onClick={onOpenSkills}
-            data-component="button"
-            data-variant="ghost-muted"
-            data-size="normal"
-            className="flex w-full items-center justify-between px-2.5 py-1.5 text-[13px] transition-colors"
-          >
-            <span className="flex items-center gap-2">
-              <Blocks size={14} aria-hidden="true" />
-              技能市场
-            </span>
-            {installedSkillsCount > 0 && (
-              <span className="tabular-nums text-[11px] text-[var(--color-text-faint)]">
-                {installedSkillsCount}
-              </span>
-            )}
-          </button>
-        </div>
+        {/* 新建任务：品牌 accent 主 CTA */}
+        <button
+          onClick={onNew}
+          disabled={demoMode}
+          title={demoMode ? '演示模式下无法新建任务' : undefined}
+          aria-label={demoMode ? '演示模式下无法新建任务' : '新建任务'}
+          data-component="button"
+          data-variant="accent"
+          data-size="large"
+          className={`mb-3 flex w-full items-center justify-center gap-2 px-3 py-2 text-[13px] font-medium ${
+            demoMode ? 'cursor-not-allowed opacity-50' : ''
+          }`}
+        >
+          <Plus size={14} aria-hidden="true" />
+          新建任务
+        </button>
 
         {/* 任务列表标题 + 搜索切换 */}
-        <div className="mb-2 mt-1 flex items-center justify-between px-3">
-          <span className="text-[12px] text-[var(--color-text-faint)] tabular-nums">
+        <div className="mb-2 flex items-center justify-between px-2">
+          <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--color-text-faint)] tabular-nums">
             {listCountLabel}
           </span>
           <button
@@ -205,7 +144,7 @@ export function Sidebar({
               {!search && (
                 <button
                   onClick={onNew}
-                  className="mt-3 text-[12px] text-[var(--color-text-accent)] transition-colors duration-200 hover:text-[var(--color-text-accent-hover)] hover:underline"
+                  className="mt-3 text-[12px] text-[var(--color-accent-subtle-fg)] transition-colors duration-200 hover:underline"
                 >
                   新建第一个任务
                 </button>
@@ -215,7 +154,7 @@ export function Sidebar({
             <div role="list">
               {sessionGroups.map(group => (
                 <div key={group.key}>
-                  <div className="text-[11px] text-[var(--color-text-faint)] px-3 py-1">{group.label}</div>
+                  <div className="px-2 pb-1 pt-3 text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--color-text-faint)]">{group.label}</div>
                   {group.items.map(s => (
                     <div
                       key={s.id}
@@ -223,16 +162,17 @@ export function Sidebar({
                       aria-current={s.id === currentId ? 'true' : undefined}
                       data-component="list-item"
                       data-state={s.id === currentId ? 'active' : undefined}
-                      className="group relative mb-0.5 flex items-start gap-2 px-2.5 py-2 text-left transition-colors"
+                      className="group relative mb-0.5 flex items-start gap-2.5 px-2 py-2 text-left transition-colors"
                     >
+                      <SessionMonogram session={s} />
                       <button
                         onClick={() => onSelect(s)}
                         className="min-w-0 flex-1 text-left"
                       >
-                        <div className="truncate text-[13px] font-medium leading-snug">{s.title}</div>
-                        <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--color-text-faint)]">
+                        <div className="line-clamp-2 text-[13px] font-medium leading-snug">{s.title}</div>
+                        <div className="mt-1 flex items-center gap-1.5 text-xs text-[var(--color-text-faint)]">
                           <SessionStatusBadge session={s} />
-                          <span className="text-[10px] text-[var(--color-text-faint)]">
+                          <span className="text-[10px] text-[var(--color-text-faint)] tabular-nums">
                             {duplicateTitles.has(s.title)
                               ? formatAbsoluteTime(s.updatedAt)
                               : formatRelativeTime(s.updatedAt)}
@@ -264,7 +204,7 @@ export function Sidebar({
                       ) : (
                         <button
                           onClick={() => setConfirmDelete(s.id)}
-                          className="absolute right-2 top-2 rounded p-1 text-[var(--color-text-faint)] opacity-100 transition-opacity hover:bg-[var(--alpha-dark-4)] hover:text-[var(--color-state-danger-fg)] md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                          className="absolute right-1.5 top-1.5 rounded p-1 text-[var(--color-text-faint)] opacity-100 transition-opacity hover:bg-[var(--alpha-dark-4)] hover:text-[var(--color-state-danger-fg)] md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
                           title="删除会话"
                           aria-label={`删除会话 ${s.title}`}
                         >
@@ -278,8 +218,63 @@ export function Sidebar({
             </div>
           )}
         </div>
+
+        {/* 底部导航：技能市场 + 配置 */}
+        <div className="mt-2 space-y-0.5 border-t border-[var(--color-border-muted)] py-2">
+          <button
+            onClick={onOpenSkills}
+            data-component="button"
+            data-variant="ghost-muted"
+            data-size="normal"
+            className="flex w-full items-center justify-between px-2.5 py-1.5 text-[13px] transition-colors"
+          >
+            <span className="flex items-center gap-2">
+              <Blocks size={14} aria-hidden="true" />
+              技能市场
+            </span>
+            {installedSkillsCount > 0 && (
+              <span className="tabular-nums text-[11px] text-[var(--color-text-faint)]">
+                {installedSkillsCount}
+              </span>
+            )}
+          </button>
+          <button
+            onClick={onOpenSettings}
+            data-component="button"
+            data-variant="ghost-muted"
+            data-size="normal"
+            className="flex w-full items-center gap-2 px-2.5 py-1.5 text-[13px] transition-colors"
+          >
+            <Settings size={14} aria-hidden="true" />
+            配置
+          </button>
+        </div>
       </div>
     </aside>
+  )
+}
+
+/**
+ * 会话字母徽章：标题首字符，中性灰底（克制，区分度交给 Agent 策展标题）。
+ * 运行中在右上角显示 accent 脉冲点。
+ */
+function SessionMonogram({ session }: { session: ChatSession }) {
+  const letter = useMemo(() => {
+    const clean = session.title.trim().replace(/^[^\p{L}\p{N}]+/u, '')
+    return (clean.charAt(0) || 'D').toUpperCase()
+  }, [session.title])
+  const running = session.status === 'running'
+
+  return (
+    <span
+      className="relative mt-0.5 flex h-7 w-7 shrink-0 select-none items-center justify-center rounded-[8px] bg-[var(--color-bg-layer-2)] text-[12px] font-semibold text-[var(--color-text-muted)]"
+      aria-hidden="true"
+    >
+      {letter}
+      {running && (
+        <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[var(--color-accent)] animate-pulse-dot ring-2 ring-[var(--color-bg-deep)]" />
+      )}
+    </span>
   )
 }
 
@@ -287,7 +282,7 @@ export function Sidebar({
 function SessionStatusBadge({ session }: { session: ChatSession }) {
   if (session.status === 'running') {
     return (
-      <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-text-base)] animate-pulse-dot" aria-label="运行中" />
+      <span className="text-[10px] font-medium text-[var(--color-accent-subtle-fg)]" aria-label="运行中">执行中</span>
     )
   }
   if (session.status === 'error' || session.endedReason === 'watchdog'

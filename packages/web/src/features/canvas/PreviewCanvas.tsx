@@ -1,10 +1,10 @@
-import { useState, useMemo, useEffect, useRef, memo, useCallback } from 'react'
+import { useState, useMemo, useEffect, useRef, useCallback, memo } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Monitor, Smartphone, Tablet, RefreshCw, ExternalLink, Code2, Eye,
   ZoomIn, ZoomOut, Maximize2, Copy, Check, Loader2, AlertCircle, FileCode,
   Plus, Minus, Layers, X, FolderOpen, FileText, ChevronLeft, ChevronRight,
-  Download, HelpCircle, MessageSquarePlus,
+  Download, MessageSquarePlus, HelpCircle,
 } from 'lucide-react'
 import type { CanvasPage, ChatSession, DesignDeviceType } from '../../types'
 import { isHtmlSkeletonOrEmpty } from '@design-agent/shared'
@@ -15,7 +15,6 @@ import { DeviceFrame } from './DeviceFrame'
 import {
   DEVICE_SIZES,
   type PreviewViewport,
-  cardAspectFor,
   frameKindFor,
   resolvePreviewSize,
   toPreviewDevice,
@@ -37,34 +36,57 @@ function isEmptyHtml(html: string | undefined): boolean {
   return isHtmlSkeletonOrEmpty(html)
 }
 
-const CARD_GAP_X = 48
-const CARD_GAP_Y = 48
+/** 无 canvasPages 时的遗留单页：转成合成页面，走统一画廊 */
+function syntheticPage(html: string): CanvasPage {
+  return {
+    pageId: '__single-preview__',
+    title: '页面预览',
+    status: 'done',
+    html,
+    timestamp: 0,
+  }
+}
+
+// ============================================================================
+// 画布根：画廊画布（所有页面铺开 + 平移缩放）+ 全屏预览
+// ============================================================================
 
 export function PreviewCanvas({ html, canvasPages, isRunning, session, onPreviewChange, onCloseMobile, onAddToConversation }: Props) {
   const [reloadKey, setReloadKey] = useState(0)
   const [fullscreenPageId, setFullscreenPageId] = useState<string | null>(null)
   const [adHocPage, setAdHocPage] = useState<CanvasPage | null>(null)
-  const [showCode, setShowCode] = useState(false)
 
-  const pages = canvasPages ?? []
-  const hasCanvas = pages.length > 0
+  const rawPages = canvasPages ?? []
+  const pages = useMemo<CanvasPage[]>(() => {
+    if (rawPages.length > 0) return rawPages
+    if (html) return [syntheticPage(html)]
+    return []
+  }, [rawPages, html])
 
-  // 稳定引用：保证下方 CanvasPageCard 的 memo 在全屏开关等重渲时仍然生效
-  const handleReload = useCallback(() => setReloadKey(k => k + 1), [])
+  const allPages = useMemo<CanvasPage[]>(
+    () => (adHocPage && !pages.some(p => p.pageId === adHocPage.pageId)) ? [...pages, adHocPage] : pages,
+    [pages, adHocPage],
+  )
 
+  const generatingCount = rawPages.filter(p => p.status === 'generating').length
+  const doneCount = rawPages.filter(p => p.status === 'done').length
+  const errorCount = rawPages.filter(p => p.status === 'error').length
+
+  // 会话切换：重置画布状态
   useEffect(() => {
-    setFullscreenPageId(null)
     setAdHocPage(null)
+    setFullscreenPageId(null)
   }, [session?.id])
 
-  const viewablePages = pages.filter(p => p.status === 'done' && p.html)
+  const viewablePages = allPages.filter(p => p.status === 'done' && p.html && !isEmptyHtml(p.html))
   const fullscreenPage = fullscreenPageId
-    ? viewablePages.find(p => p.pageId === fullscreenPageId)
-      ?? (adHocPage?.pageId === fullscreenPageId ? adHocPage : null)
+    ? viewablePages.find(p => p.pageId === fullscreenPageId) ?? null
     : null
   const fullscreenIndex = fullscreenPage
     ? viewablePages.findIndex(p => p.pageId === fullscreenPage.pageId)
     : -1
+
+  const handleReload = useCallback(() => setReloadKey(k => k + 1), [])
 
   function navigateFullscreen(offset: number) {
     if (fullscreenIndex < 0) return
@@ -73,17 +95,17 @@ export function PreviewCanvas({ html, canvasPages, isRunning, session, onPreview
   }
 
   function handleOpenFile(path: string, content: string) {
-    if (!hasCanvas) {
+    if (rawPages.length === 0) {
       onPreviewChange?.(content)
       return
     }
     const rel = path.replace('/workspace/', '')
-    const match = viewablePages.find(p => p.path === rel || p.pageId === rel.replace(/\.html$/, ''))
+    const match = allPages.find(p => p.path === rel || p.pageId === rel.replace(/\.html$/, ''))
     if (match) {
       setFullscreenPageId(match.pageId)
       return
     }
-    const projectDevice = pages.find(p => p.deviceType)?.deviceType
+    const projectDevice = rawPages.find(p => p.deviceType)?.deviceType
     const page: CanvasPage = {
       pageId: `file:${path}`,
       title: rel,
@@ -97,210 +119,97 @@ export function PreviewCanvas({ html, canvasPages, isRunning, session, onPreview
     setFullscreenPageId(page.pageId)
   }
 
-  const fullscreenNode = fullscreenPage && createPortal(
-    <FullscreenPreview
-      page={fullscreenPage}
-      pageIndex={fullscreenIndex}
-      pageCount={viewablePages.length}
-      onPrev={() => navigateFullscreen(-1)}
-      onNext={() => navigateFullscreen(1)}
-      reloadKey={reloadKey}
-      onReload={() => setReloadKey(k => k + 1)}
-      onClose={() => setFullscreenPageId(null)}
-      sessionId={session?.id}
-    />,
-    document.body,
-  )
-
-  if (hasCanvas) {
-    return (
-      <CanvasShell onCloseMobile={onCloseMobile} session={session} onOpenFile={handleOpenFile}>
-        <InfiniteCanvas
-          pages={pages}
-          reloadKey={reloadKey}
-          onReload={handleReload}
-          onOpenPage={setFullscreenPageId}
-          sessionId={session?.id}
-          onAddToConversation={onAddToConversation}
-          backgrounded={!!fullscreenPage}
-        />
-        {fullscreenNode}
-      </CanvasShell>
-    )
-  }
-
-  if (!html) {
-    return (
-      <CanvasShell onCloseMobile={onCloseMobile} session={session} onOpenFile={handleOpenFile}>
-        <EmptyState isRunning={isRunning} />
-        {fullscreenNode}
-      </CanvasShell>
-    )
-  }
-
-  return (
-    <CanvasShell onCloseMobile={onCloseMobile} session={session} onOpenFile={handleOpenFile}>
-      <SinglePreview
-        html={html}
-        pagePath={pages[0]?.path}
-        deviceType={pages[0]?.deviceType}
-        showCode={showCode}
-        onToggleCode={() => setShowCode(!showCode)}
-        reloadKey={reloadKey}
-        onReload={handleReload}
-        sessionId={session?.id}
-      />
-      {fullscreenNode}
-    </CanvasShell>
-  )
-}
-
-function openHtmlInNewTab(html: string) {
-  const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }))
-  window.open(url, '_blank')
-  setTimeout(() => URL.revokeObjectURL(url), 60_000)
-}
-
-function downloadHtml(html: string, filename: string) {
-  const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }))
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename.endsWith('.html') ? filename : `${filename}.html`
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
-
-function tbBtnClass(dark: boolean, active = false) {
-  if (dark) {
-    return `rounded-md p-1.5 transition-colors ${
-      active ? 'bg-[var(--alpha-light-12)] text-[var(--color-text-contrast)]' : 'text-[var(--color-text-contrast)]/60 hover:bg-[var(--alpha-light-8)] hover:text-[var(--color-text-contrast)]'
-    }`
-  }
-  return `rounded-md p-1.5 transition-colors ${
-    active
-      ? 'bg-[var(--alpha-dark-8)] text-[var(--color-text-base)]'
-      : 'text-[var(--color-text-faint)] hover:bg-[var(--alpha-dark-4)] hover:text-[var(--color-text-base)]'
-  }`
-}
-
-function TbDivider({ dark }: { dark: boolean }) {
-  return <div className={`mx-1 h-4 w-px ${dark ? 'bg-white/15' : 'bg-[var(--color-border-base)]'}`} aria-hidden="true" />
-}
-
-// ============================================================================
-// 画布外壳
-// ============================================================================
-
-function CanvasShell({ children, onCloseMobile, session, onOpenFile }: {
-  children: React.ReactNode
-  onCloseMobile?: () => void
-  session?: ChatSession | null
-  onOpenFile: (path: string, content: string) => void
-}) {
-  const [showFiles, setShowFiles] = useState(false)
-  const [files, setFiles] = useState<string[]>([])
-
-  async function loadFiles() {
-    if (!session) return
-    try {
-      const list = await api.getWorkspaceFiles(session.id, '/workspace')
-      setFiles(list)
-    } catch { /* ignore */ }
-  }
-
-  async function handleFileClick(path: string) {
-    if (!session) return
-    try {
-      const content = await api.readFile(session.id, path)
-      onOpenFile(path, content)
-      setShowFiles(false)
-    } catch { /* ignore */ }
-  }
+  const statusText = [
+    `${allPages.length} 个页面`,
+    generatingCount > 0 ? `${doneCount}/${rawPages.length} 完成` : '',
+    errorCount > 0 ? `${errorCount} 失败` : '',
+  ].filter(Boolean).join(' · ')
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden bg-[var(--color-bg-deep)]">
-      {children}
-      {onCloseMobile && (
-        <button
-          onClick={onCloseMobile}
-          className="absolute right-3 top-3 z-40 flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-raised)] md:hidden"
-          title="关闭预览"
-          aria-label="关闭预览"
-        >
-          <X size={14} aria-hidden="true" />
-        </button>
-      )}
-      {session && (
-        <div className="absolute bottom-4 left-4 z-30">
-          <button
-            onClick={() => { setShowFiles(!showFiles); if (!showFiles) loadFiles() }}
-            className={`flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-raised)] transition-colors duration-200 ${showFiles ? 'text-[var(--color-text-accent)]' : 'text-[var(--color-text-faint)] hover:text-[var(--color-text-base)]'}`}
-            title="生成文件"
-            aria-label="查看生成文件"
-            aria-expanded={showFiles}
-            aria-haspopup="true"
-          >
-            <FolderOpen size={15} aria-hidden="true" />
-          </button>
-          {showFiles && (
-            <>
-              <div className="fixed inset-0 z-10" onClick={() => setShowFiles(false)} aria-hidden="true" />
-              <div className="absolute bottom-12 left-0 z-20 max-h-80 w-64 overflow-y-auto overscroll-contain rounded-lg border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-floating)]" role="listbox" aria-label="生成文件列表">
-                <div className="border-b border-[var(--color-border-muted)] px-3 py-2 text-[13px] font-medium text-[var(--color-text-faint)]">
-                  生成文件 ({files.length})
-                </div>
-                {files.length === 0 ? (
-                  <div className="px-3 py-6 text-center text-xs text-[var(--color-text-faint)]">暂无文件</div>
-                ) : files.map((f) => {
-                  const isHtml = f.endsWith('.html')
-                  const name = f.replace('/workspace/', '')
-                  if (!isHtml) {
-                    return (
-                      <div
-                        key={f}
-                        className="flex w-full cursor-default items-center gap-2 border-b border-[var(--color-border-muted)] px-3 py-2 text-left text-[13px] text-[var(--color-text-faint)] last:border-0"
-                        title="暂不支持预览此类型文件"
-                      >
-                        <FileText size={12} className="shrink-0" aria-hidden="true" />
-                        <span className="truncate">{name}</span>
-                      </div>
-                    )
-                  }
-                  return (
-                    <button
-                      key={f}
-                      onClick={() => handleFileClick(f)}
-                      className="flex w-full items-center gap-2 border-b border-[var(--color-border-muted)] px-3 py-2 text-left text-[13px] last:border-0 hover:bg-[var(--alpha-dark-4)]"
-                      title="打开预览"
-                    >
-                      <Code2 size={12} className="shrink-0 text-[var(--color-state-info-fg)]" aria-hidden="true" />
-                      <span className="truncate">{name}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            </>
+      {/* ===== 顶栏：页面计数 / 操作（无边线，底色差分区） ===== */}
+      <header className="flex h-11 shrink-0 items-center justify-between gap-2 bg-[var(--color-bg-base)] px-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <Layers size={13} className="shrink-0 text-[var(--color-text-faint)]" aria-hidden="true" />
+          <span className="truncate text-[12px] font-medium tabular-nums text-[var(--color-text-muted)]">
+            {allPages.length > 0 ? statusText : '画布'}
+          </span>
+          {isRunning && generatingCount > 0 && (
+            <Loader2 size={11} className="shrink-0 animate-spin text-[var(--color-accent)]" aria-hidden="true" />
           )}
         </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {allPages.length > 0 && (
+            <button
+              onClick={handleReload}
+              className={tbBtnClass(false)}
+              title="重新加载所有页面"
+              aria-label="重新加载所有页面"
+            >
+              <RefreshCw size={13} aria-hidden="true" />
+            </button>
+          )}
+          {session && <FilesButton session={session} onOpenFile={handleOpenFile} />}
+          {onCloseMobile && (
+            <button
+              onClick={onCloseMobile}
+              className={`${tbBtnClass(false)} md:hidden`}
+              title="关闭预览"
+              aria-label="关闭预览"
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* ===== 主体：画廊画布 / 空态 ===== */}
+      {allPages.length === 0 ? (
+        <EmptyStage isRunning={isRunning} />
+      ) : (
+        <GalleryCanvas
+          pages={allPages}
+          reloadKey={reloadKey}
+          sessionId={session?.id}
+          onOpenPage={setFullscreenPageId}
+          onAddToConversation={onAddToConversation}
+          backgrounded={!!fullscreenPage}
+        />
+      )}
+
+      {/* ===== 全屏预览（portal） ===== */}
+      {fullscreenPage && createPortal(
+        <FullscreenPreview
+          page={fullscreenPage}
+          pageIndex={fullscreenIndex}
+          pageCount={viewablePages.length}
+          onPrev={() => navigateFullscreen(-1)}
+          onNext={() => navigateFullscreen(1)}
+          reloadKey={reloadKey}
+          onReload={() => setReloadKey(k => k + 1)}
+          onClose={() => setFullscreenPageId(null)}
+          sessionId={session?.id}
+        />,
+        document.body,
       )}
     </div>
   )
 }
 
 // ============================================================================
-// 无限画布
+// 画廊画布：所有页面铺在一张可平移缩放的画布上
+// - 卡片尺寸随页面数量自适应（单页 = 接近满幅的大卡）
+// - 内容变化时自动 fit（用户手动操作过视口则不打扰）
 // ============================================================================
 
-function InfiniteCanvas({
-  pages, reloadKey, onReload, onOpenPage, sessionId, onAddToConversation, backgrounded,
-}: {
+const GAP_X = 56
+const GAP_Y = 56
+
+function GalleryCanvas({ pages, reloadKey, sessionId, onOpenPage, onAddToConversation, backgrounded }: {
   pages: CanvasPage[]
   reloadKey: number
-  onReload: () => void
-  onOpenPage: (pageId: string) => void
   sessionId?: string
+  onOpenPage: (pageId: string) => void
   onAddToConversation?: (page: CanvasPage) => void
   /** 全屏预览打开时为 true：隐藏背景画布（停掉缩略 iframe 的绘制开销，不卸载、不丢状态） */
   backgrounded?: boolean
@@ -310,10 +219,7 @@ function InfiniteCanvas({
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 })
   const [showHelp, setShowHelp] = useState(false)
 
-  const generatingCount = pages.filter(p => p.status === 'generating').length
-  const errorCount = pages.filter(p => p.status === 'error').length
-  const doneCount = pages.filter(p => p.status === 'done').length
-
+  // 卡片尺寸随页面数量变化 → 重新测量内容区
   useEffect(() => {
     const el = wrapRef.current
     if (!el) return
@@ -327,6 +233,7 @@ function InfiniteCanvas({
     return () => ro.disconnect()
   }, [pages.length])
 
+  // 自动 fit：内容就绪且用户未手动操作过视口时，把全部页面装进视野
   useEffect(() => {
     if (contentSize.width > 0 && contentSize.height > 0 && pages.length > 0 && !panZoom.hasUserInteracted()) {
       panZoom.fitTo(contentSize.width, contentSize.height)
@@ -334,155 +241,166 @@ function InfiniteCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contentSize, pages.length])
 
-  const statusText = [
-    `${pages.length} 个页面`,
-    generatingCount > 0 ? `${doneCount}/${pages.length} 完成` : '',
-    errorCount > 0 ? `${errorCount} 失败` : '',
-  ].filter(Boolean).join(' · ')
+  // 容器尺寸变化（面板拖拽 / 窗口缩放）时保持 fit；用户手动缩放平移过则不打扰
+  useEffect(() => {
+    const el = panZoom.containerRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => {
+      if (contentSize.width > 0 && contentSize.height > 0 && !panZoom.hasUserInteracted()) {
+        panZoom.fitTo(contentSize.width, contentSize.height)
+      }
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contentSize])
 
   return (
     <div
-      className="flex flex-1 flex-col bg-[var(--color-bg-deep)]"
+      className="relative flex-1 overflow-hidden"
       style={backgrounded ? { visibility: 'hidden' } : undefined}
       aria-hidden={backgrounded || undefined}
     >
-      <div className="flex h-12 items-center justify-between border-b border-[var(--color-border-base)] bg-[var(--color-bg-base)] px-4">
-        <div className="flex min-w-0 items-center gap-2">
-          <Layers size={14} className="shrink-0 text-[var(--color-text-faint)]" aria-hidden="true" />
-          <span className="truncate text-[13px] font-medium text-[var(--color-text-muted)]">{statusText}</span>
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            onClick={onReload}
-            className={tbBtnClass(false)}
-            title="重新加载所有页面"
-            aria-label="重新加载所有页面"
-          >
-            <RefreshCw size={13} aria-hidden="true" />
-          </button>
+      <div
+        ref={panZoom.containerRef}
+        className={`absolute inset-0 select-none ${panZoom.isPanning ? 'cursor-grabbing' : 'cursor-grab'}`}
+        style={{ touchAction: 'none' }}
+        {...panZoom.panHandlers}
+      >
+        <div
+          className="absolute left-0 top-0 origin-top-left will-change-transform"
+          style={{ transform: panZoom.transform, touchAction: 'none' }}
+        >
+          <div ref={wrapRef} className="p-14">
+            <GalleryGrid
+              pages={pages}
+              reloadKey={reloadKey}
+              sessionId={sessionId}
+              onOpenPage={onOpenPage}
+              onAddToConversation={onAddToConversation}
+            />
+          </div>
         </div>
       </div>
 
-      <div className="relative flex-1 overflow-hidden">
-        <div
-          ref={panZoom.containerRef}
-          className={`absolute inset-0 canvas-grid select-none ${panZoom.isPanning ? 'cursor-grabbing' : 'cursor-grab'}`}
-          style={{ touchAction: 'none' }}
-          {...panZoom.panHandlers}
-        >
-          <div
-            className="absolute top-0 left-0 origin-top-left will-change-transform"
-            style={{ transform: panZoom.transform, touchAction: 'none' }}
-          >
-            <div ref={wrapRef} className="flex flex-col p-16" style={{ gap: CARD_GAP_Y }}>
-              <PageGridRow
-                pages={pages}
-                reloadKey={reloadKey}
-                onOpenPage={onOpenPage}
-                sessionId={sessionId}
-                onAddToConversation={onAddToConversation}
-              />
-            </div>
+      {/* ===== 缩放控制（右下） ===== */}
+      <div className="absolute bottom-4 right-4 z-30 flex flex-col items-end gap-2">
+        {showHelp && (
+          <div className="w-56 rounded-xl border border-[var(--color-border-base)] bg-[var(--color-bg-base)] p-3 text-[12px] leading-relaxed text-[var(--color-text-muted)] shadow-[var(--elevation-floating)]">
+            <div className="mb-1.5 font-medium text-[var(--color-text-base)]">画布操作</div>
+            <ul className="space-y-1 text-[var(--color-text-faint)]">
+              <li>滚轮 / 双指滑动：平移</li>
+              <li>⌘/Ctrl + 滚轮 / 双指捏合：缩放</li>
+              <li>拖拽空白处：平移</li>
+              <li>点击卡片：全屏预览</li>
+            </ul>
           </div>
-
-          <div className="absolute bottom-4 right-4 z-30 flex flex-col items-end gap-2">
-            {showHelp && (
-              <div className="w-56 rounded-xl border border-[var(--color-border-base)] bg-[var(--color-bg-base)] p-3 text-[12px] leading-relaxed text-[var(--color-text-muted)] shadow-[var(--elevation-floating)]">
-                <div className="mb-1.5 font-medium text-[var(--color-text-base)]">画布操作</div>
-                <ul className="space-y-1 text-[var(--color-text-faint)]">
-                  <li>滚轮 / 双指滑动：平移</li>
-                  <li>⌘/Ctrl + 滚轮 / 双指捏合：缩放</li>
-                  <li>拖拽空白处：平移</li>
-                  <li>点击卡片：全屏预览</li>
-                </ul>
-              </div>
-            )}
-            <div className="flex items-center overflow-hidden rounded-xl border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-raised)]" role="group" aria-label="画布缩放控制">
-              <button onClick={panZoom.zoomOut} title="缩小" aria-label="缩小画布" className="flex h-9 w-9 items-center justify-center border-r border-[var(--color-border-base)] text-[var(--color-text-faint)] transition-colors hover:bg-[var(--color-bg-deep)]">
-                <Minus size={14} aria-hidden="true" />
-              </button>
-              <button onClick={() => panZoom.zoomTo(1)} title="回到 100%" aria-label="缩放回到 100%" className="h-9 border-r border-[var(--color-border-base)] px-3 text-[12px] font-medium tabular-nums text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-deep)]">
-                {Math.round(panZoom.viewport.zoom * 100)}%
-              </button>
-              <button onClick={panZoom.zoomIn} title="放大" aria-label="放大画布" className="flex h-9 w-9 items-center justify-center border-r border-[var(--color-border-base)] text-[var(--color-text-faint)] transition-colors hover:bg-[var(--color-bg-deep)]">
-                <Plus size={14} aria-hidden="true" />
-              </button>
-              <button onClick={() => panZoom.fitTo(contentSize.width, contentSize.height)} title="适配屏幕" aria-label="适配屏幕" className="flex h-9 w-9 items-center justify-center border-r border-[var(--color-border-base)] text-[var(--color-text-faint)] transition-colors hover:bg-[var(--color-bg-deep)]">
-                <Maximize2 size={14} aria-hidden="true" />
-              </button>
-              <button onClick={() => setShowHelp(v => !v)} title="操作说明" aria-label="操作说明" aria-expanded={showHelp} className={`flex h-9 w-9 items-center justify-center transition-colors hover:bg-[var(--color-bg-deep)] ${showHelp ? 'text-[var(--color-text-accent)]' : 'text-[var(--color-text-faint)]'}`}>
-                <HelpCircle size={14} aria-hidden="true" />
-              </button>
-            </div>
-          </div>
+        )}
+        <div className="flex items-center overflow-hidden rounded-xl border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-raised)]" role="group" aria-label="画布缩放控制">
+          <button onClick={panZoom.zoomOut} title="缩小" aria-label="缩小画布" className="flex h-9 w-9 items-center justify-center border-r border-[var(--color-border-base)] text-[var(--color-text-faint)] transition-colors hover:bg-[var(--color-bg-deep)]">
+            <Minus size={14} aria-hidden="true" />
+          </button>
+          <button onClick={() => panZoom.zoomTo(1)} title="回到 100%" aria-label="缩放回到 100%" className="h-9 border-r border-[var(--color-border-base)] px-3 text-[12px] font-medium tabular-nums text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-deep)]">
+            {Math.round(panZoom.viewport.zoom * 100)}%
+          </button>
+          <button onClick={panZoom.zoomIn} title="放大" aria-label="放大画布" className="flex h-9 w-9 items-center justify-center border-r border-[var(--color-border-base)] text-[var(--color-text-faint)] transition-colors hover:bg-[var(--color-bg-deep)]">
+            <Plus size={14} aria-hidden="true" />
+          </button>
+          <button onClick={() => panZoom.fitTo(contentSize.width, contentSize.height)} title="适配屏幕" aria-label="适配屏幕" className="flex h-9 w-9 items-center justify-center border-r border-[var(--color-border-base)] text-[var(--color-text-faint)] transition-colors hover:bg-[var(--color-bg-deep)]">
+            <Maximize2 size={14} aria-hidden="true" />
+          </button>
+          <button onClick={() => setShowHelp(v => !v)} title="操作说明" aria-label="操作说明" aria-expanded={showHelp} className={`flex h-9 w-9 items-center justify-center transition-colors hover:bg-[var(--color-bg-deep)] ${showHelp ? 'text-[var(--color-accent-subtle-fg)]' : 'text-[var(--color-text-faint)]'}`}>
+            <HelpCircle size={14} aria-hidden="true" />
+          </button>
         </div>
       </div>
     </div>
   )
 }
 
-function PageGridRow({ pages, reloadKey, onOpenPage, sessionId, onAddToConversation }: {
+// ============================================================================
+// 画廊网格：卡片尺寸随页面数量自适应
+// ============================================================================
+
+/** 网格列数：少页面放宽，多页面加密 */
+function galleryColumns(count: number): number {
+  if (count === 1) return 1
+  if (count <= 4) return 2
+  if (count <= 9) return 3
+  return 4
+}
+
+/**
+ * 卡片尺寸（逻辑像素）：保持设备宽高比。
+ * 页面越少卡片越大 —— 单页是接近满幅的主角，多页是均匀的画廊。
+ */
+function galleryCardSize(dt: DesignDeviceType | undefined, count: number): { w: number; h: number } {
+  const device = toPreviewDevice(dt)
+  const ratio = DEVICE_SIZES[device].h / DEVICE_SIZES[device].w
+  const targetW = count === 1 ? 900 : count === 2 ? 620 : count <= 4 ? 460 : 380
+  const maxH = count === 1 ? 620 : count === 2 ? 520 : 440
+  let w = targetW
+  let h = Math.round(w * ratio)
+  if (h > maxH) {
+    h = maxH
+    w = Math.round(h / ratio)
+  }
+  return { w, h }
+}
+
+function GalleryGrid({ pages, reloadKey, sessionId, onOpenPage, onAddToConversation }: {
   pages: CanvasPage[]
   reloadKey: number
-  onOpenPage: (pageId: string) => void
   sessionId?: string
+  onOpenPage: (pageId: string) => void
   onAddToConversation?: (page: CanvasPage) => void
 }) {
-  const cols = computeGridColumns(pages.length)
+  const cols = galleryColumns(pages.length)
   const rows: CanvasPage[][] = []
   for (let i = 0; i < pages.length; i += cols) {
     rows.push(pages.slice(i, i + cols))
   }
-  // 用首卡尺寸做占位对齐
-  const pad = cardAspectFor(pages[0]?.deviceType)
 
   return (
-    <>
+    <div className="flex flex-col" style={{ gap: GAP_Y }}>
       {rows.map((row, rowIdx) => (
-        <div key={rowIdx} className="flex" style={{ gap: CARD_GAP_X }}>
+        <div key={rowIdx} className="flex" style={{ gap: GAP_X }}>
           {row.map((page) => (
-            <CanvasPageCard
+            <GalleryCard
               key={page.pageId}
               page={page}
+              size={galleryCardSize(page.deviceType, pages.length)}
               reloadKey={reloadKey}
-              onOpen={onOpenPage}
               sessionId={sessionId}
+              onOpen={onOpenPage}
               onAddToConversation={onAddToConversation}
             />
           ))}
-          {row.length < cols && Array.from({ length: cols - row.length }).map((_, i) => (
-            <div key={`pad-${i}`} style={{ width: pad.w, height: pad.h }} />
-          ))}
         </div>
       ))}
-    </>
+    </div>
   )
 }
 
-function computeGridColumns(pageCount: number): number {
-  if (pageCount === 1) return 1
-  if (pageCount <= 4) return 2
-  return 3
-}
-
 // ============================================================================
-// 画布卡片
+// 画廊卡片：标题在上，缩略预览在中，hover 浮现操作
 // ============================================================================
 
-const CanvasPageCard = memo(function CanvasPageCard({ page, reloadKey, onOpen, sessionId, onAddToConversation }: {
+const GalleryCard = memo(function GalleryCard({ page, size, reloadKey, sessionId, onOpen, onAddToConversation }: {
   page: CanvasPage
+  size: { w: number; h: number }
   reloadKey: number
-  onOpen: (pageId: string) => void
   sessionId?: string
+  onOpen: (pageId: string) => void
   onAddToConversation?: (page: CanvasPage) => void
 }) {
   const clickable = page.status === 'done' && !!page.html && !isEmptyHtml(page.html)
   const canAttach = page.status === 'done' && !!page.path && !!onAddToConversation
-  const card = cardAspectFor(page.deviceType)
-  const previewDevice = toPreviewDevice(page.deviceType)
-  const deviceSize = DEVICE_SIZES[previewDevice]
-  const scale = card.w / deviceSize.w
-  const thumbHeight = Math.round(card.h / scale)
+  const device = toPreviewDevice(page.deviceType)
+  const deviceSize = DEVICE_SIZES[device]
+  const scale = size.w / deviceSize.w
+  // iframe 逻辑高度：显示高度（缩放后）须撑满卡片，否则底部露出空底
+  const thumbHeight = Math.ceil(size.h / scale)
 
   // srcdoc 预处理（base 注入 + 相对 URL 重写）开销与 HTML 大小成正比，避免每次渲染重算
   const srcDoc = useMemo(
@@ -497,31 +415,14 @@ const CanvasPageCard = memo(function CanvasPageCard({ page, reloadKey, onOpen, s
     }
   }
 
-  function handleAdd(e: React.MouseEvent) {
-    e.stopPropagation()
-    e.preventDefault()
-    if (!page.path || !onAddToConversation) return
-    onAddToConversation(page)
-  }
-
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-1.5 px-1 text-xs text-[var(--color-text-faint)]" style={{ width: card.w }}>
+      {/* 标题行：常显标题；状态/操作右置 */}
+      <div className="flex items-center gap-1.5 px-0.5 text-xs text-[var(--color-text-faint)]" style={{ width: size.w }}>
         <FileCode size={12} className="shrink-0" aria-hidden="true" />
         <span className="min-w-0 truncate" title={page.title}>{page.title}</span>
-        {canAttach ? (
-          <button
-            type="button"
-            onClick={handleAdd}
-            className="ml-auto flex shrink-0 items-center gap-1 rounded px-1 py-0.5 text-[10px] text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-layer-1)] hover:text-[var(--color-text-accent)]"
-            title="添加到对话"
-            aria-label={`将 ${page.title} 添加到对话`}
-          >
-            <MessageSquarePlus size={12} aria-hidden="true" />
-            添加到对话
-          </button>
-        ) : page.status === 'generating' ? (
-          <span className="ml-auto flex shrink-0 items-center gap-1 text-[10px] text-[var(--color-text-accent)]">
+        {page.status === 'generating' ? (
+          <span className="ml-auto flex shrink-0 items-center gap-1 text-[10px] text-[var(--color-accent-subtle-fg)]">
             <Loader2 size={10} className="animate-spin" aria-hidden="true" />
             生成中
           </span>
@@ -538,19 +439,19 @@ const CanvasPageCard = memo(function CanvasPageCard({ page, reloadKey, onOpen, s
         onClick={clickable ? () => onOpen(page.pageId) : undefined}
         onKeyDown={clickable ? handleKeyDown : undefined}
         className={[
-          'group relative bg-[var(--color-bg-base)] border rounded-lg shadow-[var(--elevation-raised)] transition-[border-color,box-shadow] duration-200',
+          'group relative overflow-hidden rounded-[10px] bg-[var(--color-bg-base)] shadow-[var(--elevation-floating)] transition-shadow duration-200',
           clickable
-            ? 'cursor-pointer border-[var(--color-border-base)] hover:border-[var(--color-text-accent)]/40 hover:shadow-[var(--elevation-floating)]'
-            : 'border-[var(--color-border-base)]',
+            ? 'cursor-pointer hover:shadow-[var(--elevation-overlay)]'
+            : '',
         ].join(' ')}
-        style={{ width: card.w, height: card.h }}
+        style={{ width: size.w, height: size.h }}
       >
         {page.status === 'generating' ? (
           <GeneratingSkeleton />
         ) : page.status === 'error' ? (
-          <ErrorSkeleton error={page.error} />
-        ) : page.html && !isEmptyHtml(page.html) ? (
-          <div className="absolute inset-0 overflow-hidden rounded-lg">
+          <ErrorCard error={page.error} />
+        ) : clickable ? (
+          <div className="absolute inset-0 overflow-hidden">
             <iframe
               key={`${page.pageId}-${reloadKey}`}
               srcDoc={srcDoc}
@@ -565,24 +466,38 @@ const CanvasPageCard = memo(function CanvasPageCard({ page, reloadKey, onOpen, s
               }}
               sandbox="allow-scripts"
               title={page.title}
+              tabIndex={-1}
             />
           </div>
-        ) : page.status === 'done' ? (
+        ) : (
           <div className="flex h-full flex-col items-center justify-center gap-1 px-4 text-center">
             <span className="text-[12px] font-medium text-[var(--color-text-muted)]">页面内容为空</span>
             <span className="text-[11px] text-[var(--color-text-faint)]">生成可能未完成，可追加指令重试</span>
           </div>
-        ) : null}
+        )}
 
+        {/* hover：暗化 + 操作浮现 */}
         {clickable && (
           <>
-            <div className="pointer-events-none absolute inset-0 rounded-lg bg-black/0 transition-colors group-hover:bg-black/8" aria-hidden="true" />
-            <div
-              className="pointer-events-none absolute bottom-2 left-1/2 z-10 flex -translate-x-1/2 translate-y-1 items-center gap-1.5 rounded-[var(--radius-lg)] bg-[var(--color-bg-base)]/95 px-2.5 py-1 text-[11px] font-medium text-[var(--color-text-muted)] opacity-0 shadow-[var(--elevation-raised)] backdrop-blur-sm transition-all duration-150 group-hover:translate-y-0 group-hover:opacity-100"
-              aria-hidden="true"
-            >
-              <Maximize2 size={11} />
-              点击预览
+            <div className="pointer-events-none absolute inset-0 bg-black/0 transition-colors group-hover:bg-black/8" aria-hidden="true" />
+            <div className="absolute right-2 top-2 z-10 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+              {canAttach && (
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); onAddToConversation(page) }}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--color-bg-base)]/95 text-[var(--color-text-muted)] shadow-[var(--elevation-raised)] backdrop-blur-sm transition-colors hover:text-[var(--color-accent-subtle-fg)]"
+                  title="添加到对话"
+                  aria-label={`将 ${page.title} 添加到对话`}
+                >
+                  <MessageSquarePlus size={13} aria-hidden="true" />
+                </button>
+              )}
+              <div
+                className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--color-bg-base)]/95 text-[var(--color-text-muted)] shadow-[var(--elevation-raised)] backdrop-blur-sm"
+                aria-hidden="true"
+              >
+                <Maximize2 size={13} />
+              </div>
             </div>
           </>
         )}
@@ -594,16 +509,17 @@ const CanvasPageCard = memo(function CanvasPageCard({ page, reloadKey, onOpen, s
 function GeneratingSkeleton() {
   return (
     <div className="absolute inset-0 overflow-hidden rounded-lg bg-[var(--color-bg-layer-1)]" role="status" aria-live="polite" aria-label="页面生成中">
-      <div className="absolute top-3 left-3 right-3 h-2 rounded bg-[var(--color-bg-layer-3)] animate-pulse" aria-hidden="true" />
-      <div className="absolute top-8 left-3 right-3 h-12 rounded bg-[var(--color-bg-layer-3)] animate-pulse" aria-hidden="true" />
-      <div className="absolute top-24 left-3 right-3 h-3 rounded bg-[var(--color-bg-layer-3)] animate-pulse" aria-hidden="true" />
-      <div className="absolute left-3 right-3 h-3 rounded bg-[var(--color-bg-layer-3)] animate-pulse" style={{ top: '120px' }} aria-hidden="true" />
+      <div className="absolute left-3 right-3 top-3 h-2 animate-pulse rounded bg-[var(--color-bg-layer-3)]" aria-hidden="true" />
+      <div className="absolute left-3 right-3 top-8 h-12 animate-pulse rounded bg-[var(--color-bg-layer-3)]" aria-hidden="true" />
+      <div className="absolute left-3 right-3 top-24 h-3 animate-pulse rounded bg-[var(--color-bg-layer-3)]" aria-hidden="true" />
+      <div className="absolute left-3 right-3 h-3 animate-pulse rounded bg-[var(--color-bg-layer-3)]" style={{ top: '120px' }} aria-hidden="true" />
     </div>
   )
 }
 
-function ErrorSkeleton({ error }: { error?: string }) {
-  function handleRetry() {
+function ErrorCard({ error }: { error?: string }) {
+  function handleRetry(e: React.MouseEvent) {
+    e.stopPropagation()
     const input = document.getElementById('message-input') as HTMLTextAreaElement | null
     if (input) {
       input.focus()
@@ -638,13 +554,145 @@ function ErrorSkeleton({ error }: { error?: string }) {
 }
 
 // ============================================================================
+// 文件浏览（顶栏按钮 + 弹出列表）
+// ============================================================================
+
+function FilesButton({ session, onOpenFile }: {
+  session: ChatSession
+  onOpenFile: (path: string, content: string) => void
+}) {
+  const [showFiles, setShowFiles] = useState(false)
+  const [files, setFiles] = useState<string[]>([])
+
+  async function loadFiles() {
+    try {
+      const list = await api.getWorkspaceFiles(session.id, '/workspace')
+      setFiles(list)
+    } catch { /* ignore */ }
+  }
+
+  async function handleFileClick(path: string) {
+    try {
+      const content = await api.readFile(session.id, path)
+      onOpenFile(path, content)
+      setShowFiles(false)
+    } catch { /* ignore */ }
+  }
+
+  return (
+    <div className="relative">
+      <button
+        onClick={() => { setShowFiles(!showFiles); if (!showFiles) loadFiles() }}
+        className={tbBtnClass(false, showFiles)}
+        title="生成文件"
+        aria-label="查看生成文件"
+        aria-expanded={showFiles}
+        aria-haspopup="true"
+      >
+        <FolderOpen size={13} aria-hidden="true" />
+      </button>
+      {showFiles && (
+        <>
+          <div className="fixed inset-0 z-10" onClick={() => setShowFiles(false)} aria-hidden="true" />
+          <div className="absolute right-0 top-9 z-20 max-h-80 w-64 overflow-y-auto overscroll-contain rounded-lg border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-floating)]" role="listbox" aria-label="生成文件列表">
+            <div className="border-b border-[var(--color-border-muted)] px-3 py-2 text-[13px] font-medium text-[var(--color-text-faint)]">
+              生成文件 ({files.length})
+            </div>
+            {files.length === 0 ? (
+              <div className="px-3 py-6 text-center text-xs text-[var(--color-text-faint)]">暂无文件</div>
+            ) : files.map((f) => {
+              const isHtml = f.endsWith('.html')
+              const name = f.replace('/workspace/', '')
+              if (!isHtml) {
+                return (
+                  <div
+                    key={f}
+                    className="flex w-full cursor-default items-center gap-2 border-b border-[var(--color-border-muted)] px-3 py-2 text-left text-[13px] text-[var(--color-text-faint)] last:border-0"
+                    title="暂不支持预览此类型文件"
+                  >
+                    <FileText size={12} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">{name}</span>
+                  </div>
+                )
+              }
+              return (
+                <button
+                  key={f}
+                  onClick={() => handleFileClick(f)}
+                  className="flex w-full items-center gap-2 border-b border-[var(--color-border-muted)] px-3 py-2 text-left text-[13px] last:border-0 hover:bg-[var(--alpha-dark-4)]"
+                  title="打开预览"
+                >
+                  <Code2 size={12} className="shrink-0 text-[var(--color-accent-subtle-fg)]" aria-hidden="true" />
+                  <span className="truncate">{name}</span>
+                </button>
+              )
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+// ============================================================================
+// 空态：品牌时刻（生成中 vs 待命）
+// ============================================================================
+
+function EmptyStage({ isRunning }: { isRunning?: boolean }) {
+  return (
+    <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden px-6">
+      {/* 静物舞台：暗示「页面将落在这里」 */}
+      <div
+        className="pointer-events-none mb-8 w-[min(300px,72vw)] rounded-[var(--radius-xl)] bg-[var(--color-bg-base)] shadow-[var(--elevation-floating)]"
+        aria-hidden="true"
+      >
+        <div className="flex h-8 items-center gap-1.5 border-b border-[var(--color-border-muted)] px-3">
+          <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-bg-layer-3)]" />
+          <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-bg-layer-3)]" />
+          <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-bg-layer-3)]" />
+          <span className="ml-2 h-2.5 w-24 rounded-sm bg-[var(--color-bg-layer-2)]" />
+        </div>
+        <div className="space-y-2.5 p-4">
+          <div className="h-2.5 w-2/5 rounded-sm bg-[var(--color-accent-subtle-bg)]" />
+          <div className="h-2 w-full rounded-sm bg-[var(--color-bg-layer-2)]" />
+          <div className="h-2 w-4/5 rounded-sm bg-[var(--color-bg-layer-2)]" />
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            <div className="aspect-[4/3] rounded-[var(--radius-md)] bg-[var(--color-bg-layer-2)]" />
+            <div className="aspect-[4/3] rounded-[var(--radius-md)] bg-[var(--color-bg-layer-2)]" />
+            <div className="aspect-[4/3] rounded-[var(--radius-md)] bg-[var(--color-bg-layer-2)]" />
+          </div>
+        </div>
+      </div>
+
+      {isRunning ? (
+        <>
+          <div className="flex items-center gap-2 text-[15px] font-medium tracking-[-0.02em] text-[var(--color-text-base)]">
+            <Loader2 size={16} className="animate-spin text-[var(--color-accent)]" aria-hidden="true" />
+            正在生成页面
+          </div>
+          <div className="mt-2 max-w-[280px] text-center text-[13px] leading-relaxed text-[var(--color-text-faint)]">
+            完成后将自动显示在画布上
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="text-[15px] font-medium tracking-[-0.02em] text-[var(--color-text-base)]">
+            画布待命
+          </div>
+          <div className="mt-2 max-w-[280px] text-center text-[13px] leading-relaxed text-[var(--color-text-faint)]">
+            在对话区描述设计需求，生成的页面将实时显示在这里
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+// ============================================================================
 // 全屏预览（点阵画布 + 浮动胶囊工具条 + 四边拖拽调整视口）
 // ============================================================================
 
-/**
- * iframe 延迟挂载时长：略大于 fs-in 入场动画（160ms）。
- * 点击后先渲染轻量外壳 + 骨架让动画流畅播完，再承担 srcdoc 解析/脚本执行的主线程成本。
- */
+/** iframe 延迟挂载：略大于入场动画，避免 srcdoc 解析阻塞切换动效 */
 const IFRAME_MOUNT_DELAY_MS = 200
 
 function FullscreenPreview({
@@ -759,7 +807,7 @@ function FullscreenPreview({
       <div className="relative z-50 flex shrink-0 items-start justify-between gap-3 p-3">
         {/* 左：标题 + 翻页 */}
         <div className={`${pill} max-w-[32vw]`}>
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-lg)] bg-[var(--color-bg-layer-2)] text-[var(--color-text-muted)]">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-lg)] bg-[var(--color-accent-subtle-bg)] text-[var(--color-accent-subtle-fg)]">
             <FileCode size={13} aria-hidden="true" />
           </div>
           <span className="truncate pl-0.5 pr-1 text-[13px] font-medium text-[var(--color-text-base)]" title={page.description || page.title}>
@@ -829,7 +877,7 @@ function FullscreenPreview({
                     </div>
                     <button
                       onClick={applyCustom}
-                      className="mt-2.5 w-full rounded-lg bg-[var(--color-bg-contrast)] py-1.5 text-[12px] font-medium text-[var(--color-text-contrast)] shadow-[var(--elevation-button-contrast)] transition-[background,box-shadow] duration-200 ease-out hover:shadow-[var(--elevation-button-contrast-hover)]"
+                      className="mt-2.5 w-full rounded-lg bg-[var(--color-accent)] py-1.5 text-[12px] font-medium text-[var(--color-accent-fg)] shadow-[var(--elevation-accent)] transition-colors hover:bg-[var(--color-accent-hover)]"
                     >
                       应用
                     </button>
@@ -892,7 +940,7 @@ function FullscreenPreview({
                       role="status"
                       aria-live="polite"
                     >
-                      <Loader2 size={18} className="animate-spin text-[var(--color-text-faint)]" aria-hidden="true" />
+                      <Loader2 size={18} className="animate-spin text-[var(--color-accent)]" aria-hidden="true" />
                       <span className="text-[12px] text-[var(--color-text-faint)]">页面加载中…</span>
                     </div>
                   ) : null}
@@ -1010,7 +1058,7 @@ function FrameResizer({ size, zoom, onResizeStart, onResize, children }: {
               : side === 'w' ? '-left-[3px] top-1/2 h-9 w-1.5 -translate-y-1/2'
               : side === 's' ? '-bottom-[3px] left-1/2 h-1.5 w-9 -translate-x-1/2'
               : '-top-[3px] left-1/2 h-1.5 w-9 -translate-x-1/2'
-            } ${highlighted ? 'bg-[var(--color-bg-contrast)] opacity-100' : 'bg-[var(--color-text-faint)] opacity-40 group-hover/frame:opacity-70'}`}
+            } ${highlighted ? 'bg-[var(--color-accent)] opacity-100' : 'bg-[var(--color-text-faint)] opacity-40 group-hover/frame:opacity-70'}`}
           />
         )
       })}
@@ -1021,83 +1069,58 @@ function FrameResizer({ size, zoom, onResizeStart, onResize, children }: {
 }
 
 // ============================================================================
-// 单页预览
+// 共享小件
 // ============================================================================
 
-function SinglePreview({
-  html, pagePath, deviceType, showCode, onToggleCode, reloadKey, onReload, sessionId,
-}: {
-  html: string
-  pagePath?: string
-  deviceType?: DesignDeviceType
-  showCode: boolean
-  onToggleCode: () => void
-  reloadKey: number
-  onReload: () => void
-  sessionId?: string
-}) {
-  const [viewport, setViewport] = useState<PreviewViewport>({
-    kind: 'preset',
-    device: toPreviewDevice(deviceType),
-  })
-  const size = resolvePreviewSize(viewport)
-  const fit = useFitToWidth(size)
-  const kind = frameKindFor(viewport, deviceType)
-  const srcDoc = useMemo(
-    () => injectPreviewBase(html, sessionId, pagePath),
-    [html, sessionId, pagePath],
-  )
+function openHtmlInNewTab(html: string) {
+  const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }))
+  window.open(url, '_blank')
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
 
-  useEffect(() => {
-    setViewport({ kind: 'preset', device: toPreviewDevice(deviceType) })
-  }, [deviceType])
+function downloadHtml(html: string, filename: string) {
+  const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename.endsWith('.html') ? filename : `${filename}.html`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 
+function tbBtnClass(dark: boolean, active = false) {
+  if (dark) {
+    return `rounded-md p-1.5 transition-colors ${
+      active ? 'bg-[var(--alpha-light-12)] text-[var(--color-text-contrast)]' : 'text-[var(--color-text-contrast)]/60 hover:bg-[var(--alpha-light-8)] hover:text-[var(--color-text-contrast)]'
+    }`
+  }
+  return `rounded-md p-1.5 transition-colors ${
+    active
+      ? 'bg-[var(--alpha-dark-8)] text-[var(--color-text-base)]'
+      : 'text-[var(--color-text-faint)] hover:bg-[var(--alpha-dark-4)] hover:text-[var(--color-text-base)]'
+  }`
+}
+
+function TbDivider({ dark }: { dark: boolean }) {
+  return <div className={`mx-1 h-4 w-px ${dark ? 'bg-white/15' : 'bg-[var(--color-border-base)]'}`} aria-hidden="true" />
+}
+
+function CopyButton({ html, dark }: { html: string; dark: boolean }) {
+  const [copied, setCopied] = useState(false)
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(html)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch { /* ignore */ }
+  }
   return (
-    <div className="flex flex-1 flex-col bg-[#0a0a0a]">
-      <div className="relative z-20 flex h-12 items-center justify-between border-b border-white/10 bg-[#111] px-3 text-white">
-        <div className="flex items-center gap-2">
-          <DeviceButton dark active={viewport.kind === 'preset' && viewport.device === 'desktop'} onClick={() => setViewport({ kind: 'preset', device: 'desktop' })} title="桌面端">
-            <Monitor size={13} aria-hidden="true" />
-          </DeviceButton>
-          <DeviceButton dark active={viewport.kind === 'preset' && viewport.device === 'mobile'} onClick={() => setViewport({ kind: 'preset', device: 'mobile' })} title="移动端">
-            <Smartphone size={13} aria-hidden="true" />
-          </DeviceButton>
-          <DeviceButton dark active={viewport.kind === 'preset' && viewport.device === 'tablet'} onClick={() => setViewport({ kind: 'preset', device: 'tablet' })} title="平板">
-            <Tablet size={13} aria-hidden="true" />
-          </DeviceButton>
-          <span className="ml-2 text-xs tabular-nums text-white/40">{size.w} × {size.h}</span>
-        </div>
-        <div className="flex items-center gap-1">
-          <PreviewToolbarActions
-            dark
-            html={html}
-            filename="preview.html"
-            showCode={showCode}
-            onToggleCode={onToggleCode}
-            fit={fit}
-            onReload={onReload}
-          />
-        </div>
-      </div>
-
-      {showCode ? (
-        <CodeView html={html} />
-      ) : (
-        <div ref={fit.containerRef} className="flex flex-1 items-center justify-center overflow-auto p-6">
-          <div className="origin-center transition-transform" style={{ transform: `scale(${fit.zoom})` }}>
-            <DeviceFrame kind={kind} title="Preview" sizeLabel={`${size.w} × ${size.h}`}>
-              <iframe
-                key={reloadKey}
-                srcDoc={srcDoc}
-                style={{ width: size.w, height: size.h, border: 0, display: 'block' }}
-                sandbox="allow-scripts allow-forms allow-popups"
-                title="preview"
-              />
-            </DeviceFrame>
-          </div>
-        </div>
-      )}
-    </div>
+    <button onClick={handleCopy} className={tbBtnClass(dark)} title="复制源码" aria-label="复制源码">
+      {copied
+        ? <Check size={13} className="text-[var(--color-state-success-fg)]" aria-hidden="true" />
+        : <Copy size={13} aria-hidden="true" />}
+    </button>
   )
 }
 
@@ -1112,17 +1135,8 @@ function PreviewToolbarActions({
   fit: ReturnType<typeof useFitToWidth>
   onReload: () => void
 }) {
-  const [copied, setCopied] = useState(false)
   const iconSize = dark ? 14 : 13
   const textMuted = dark ? 'text-white/50' : 'text-[var(--color-text-faint)]'
-
-  async function handleCopy() {
-    try {
-      await navigator.clipboard.writeText(html)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch { /* ignore */ }
-  }
 
   return (
     <>
@@ -1162,13 +1176,7 @@ function PreviewToolbarActions({
         {showCode ? <Eye size={iconSize} aria-hidden="true" /> : <Code2 size={iconSize} aria-hidden="true" />}
         {showCode ? '预览' : '源码'}
       </button>
-      {showCode && (
-        <button onClick={handleCopy} className={tbBtnClass(dark)} title="复制源码" aria-label="复制源码">
-          {copied
-            ? <Check size={iconSize} className={dark ? 'text-[var(--color-state-success-fg)]' : 'text-[var(--color-text-accent)]'} aria-hidden="true" />
-            : <Copy size={iconSize} aria-hidden="true" />}
-        </button>
-      )}
+      {showCode && <CopyButton html={html} dark={dark} />}
       <button onClick={onReload} className={tbBtnClass(dark)} title="刷新" aria-label="刷新预览">
         <RefreshCw size={iconSize} aria-hidden="true" />
       </button>
@@ -1179,55 +1187,6 @@ function PreviewToolbarActions({
         <ExternalLink size={iconSize} aria-hidden="true" />
       </button>
     </>
-  )
-}
-
-function EmptyState({ isRunning }: { isRunning?: boolean }) {
-  return (
-    <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden bg-[var(--color-bg-deep)] canvas-grid px-6">
-      {/* 静物舞台：暗示「页面将落在这里」 */}
-      <div
-        className="pointer-events-none mb-8 w-[min(280px,70vw)] rounded-[var(--radius-xl)] border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-raised)]"
-        aria-hidden="true"
-      >
-        <div className="flex h-8 items-center gap-1.5 border-b border-[var(--color-border-muted)] px-3">
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-bg-layer-3)]" />
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-bg-layer-3)]" />
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-bg-layer-3)]" />
-        </div>
-        <div className="space-y-2.5 p-4">
-          <div className="h-2.5 w-2/5 rounded-sm bg-[var(--color-bg-layer-2)]" />
-          <div className="h-2 w-full rounded-sm bg-[var(--color-bg-layer-2)]" />
-          <div className="h-2 w-4/5 rounded-sm bg-[var(--color-bg-layer-2)]" />
-          <div className="mt-3 grid grid-cols-3 gap-2">
-            <div className="aspect-[4/3] rounded-[var(--radius-md)] bg-[var(--color-bg-layer-2)]" />
-            <div className="aspect-[4/3] rounded-[var(--radius-md)] bg-[var(--color-bg-layer-2)]" />
-            <div className="aspect-[4/3] rounded-[var(--radius-md)] bg-[var(--color-bg-layer-2)]" />
-          </div>
-        </div>
-      </div>
-
-      {isRunning ? (
-        <>
-          <div className="flex items-center gap-2 text-[15px] font-medium tracking-[-0.02em] text-[var(--color-text-base)]">
-            <Loader2 size={16} className="animate-spin text-[var(--color-text-muted)]" aria-hidden="true" />
-            正在生成页面
-          </div>
-          <div className="mt-2 max-w-[280px] text-center text-[13px] leading-relaxed text-[var(--color-text-faint)]">
-            完成后将自动显示在画布上
-          </div>
-        </>
-      ) : (
-        <>
-          <div className="text-[15px] font-medium tracking-[-0.02em] text-[var(--color-text-base)]">
-            画布预览
-          </div>
-          <div className="mt-2 max-w-[280px] text-center text-[13px] leading-relaxed text-[var(--color-text-faint)]">
-            在对话区描述设计需求，生成的页面将实时显示在这里
-          </div>
-        </>
-      )}
-    </div>
   )
 }
 
@@ -1261,7 +1220,7 @@ function DeviceButton({ active, onClick, title, children, dark = false }: {
 }) {
   const cls = dark
     ? (active ? 'bg-white/12 text-white' : 'text-white/55 hover:bg-white/8 hover:text-white')
-    : (active ? 'bg-[var(--color-bg-contrast)] text-[var(--color-text-contrast)]' : 'text-[var(--color-text-faint)] hover:bg-[var(--color-bg-deep)] hover:text-[var(--color-text-base)]')
+    : (active ? 'bg-[var(--color-accent-subtle-bg)] text-[var(--color-accent-subtle-fg)]' : 'text-[var(--color-text-faint)] hover:bg-[var(--color-bg-deep)] hover:text-[var(--color-text-base)]')
   return (
     <button
       onClick={onClick}

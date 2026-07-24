@@ -1,10 +1,9 @@
 import { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo, memo, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Send, Loader2, Square, Check, ChevronDown, ChevronUp, PanelLeft, PanelRight, X, Copy, ArrowDown, Monitor, Palette } from 'lucide-react'
-import type { ChatSession, Message, AskUserQuestionItem, DesignLibrary, Part } from '../../types'
+import { Send, Loader2, Square, Check, ChevronDown, ChevronUp, X, Copy, ArrowDown, Monitor, Palette, Sparkles } from 'lucide-react'
+import type { ChatSession, Message, AskUserQuestionItem, DesignLibrary } from '../../types'
 import { messagePreviewText } from '../../types'
 import { AssistantTurn } from './message'
-import { deriveTasksFromParts, TaskProgressAffordance } from './TaskProgress'
 import { ComposerEditor, clearComposer, parseComposerMarkup, serializeComposer } from './ComposerEditor'
 import { SessionStatusBanner } from './SessionStatusBanner'
 import { BrandMark } from '../../shared/ui/BrandMark'
@@ -30,11 +29,6 @@ interface Props {
   onAnswer: (answers: string[]) => Promise<void> | void
   sending: boolean
   stopping?: boolean
-  leftPanelOpen?: boolean
-  rightPanelOpen?: boolean
-  canvasPageCount?: number
-  onToggleLeftPanel?: () => void
-  onToggleRightPanel?: () => void
   /** 画布「添加到对话」：插入输入框内联 chip */
   pendingPageInsert?: ComposerAttachment | null
   onPendingPageInsertConsumed?: () => void
@@ -44,7 +38,6 @@ export function Workspace({
   session, messages, pendingQuestion,
   libraries, selectedLibrary, onSelectLibrary,
   onSend, onStop, onAnswer, sending, stopping,
-  leftPanelOpen, rightPanelOpen, canvasPageCount, onToggleLeftPanel, onToggleRightPanel,
   pendingPageInsert, onPendingPageInsertConsumed,
 }: Props) {
   const [composerEmpty, setComposerEmpty] = useState(true)
@@ -67,13 +60,6 @@ export function Workspace({
       setAnswering(false)
     }
   }, [pendingQuestion])
-
-  const headerTasks = useMemo(() => {
-    if (session?.status !== 'running') return []
-    const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
-    const parts: Part[] = lastAssistant?.role === 'assistant' ? lastAssistant.parts : []
-    return deriveTasksFromParts(parts)
-  }, [messages, session?.status])
 
   async function handleSubmit() {
     const el = editorRef.current
@@ -264,56 +250,6 @@ export function Workspace({
     <main data-component="panel" className="flex h-full w-full flex-col overflow-hidden bg-[var(--color-bg-base)]">
       <div className="relative flex flex-1 flex-col overflow-hidden">
         {isRunning && <div className="agent-progress-bar" aria-hidden="true" />}
-
-        <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center justify-between gap-2 bg-[var(--color-bg-base)]/90 px-4 backdrop-blur-md md:px-6">
-          <div className="flex min-w-0 items-center gap-2">
-            {onToggleLeftPanel && (
-              <button
-                onClick={onToggleLeftPanel}
-                data-component="icon-button"
-                data-variant="ghost-muted"
-                data-size="large"
-                className={`hidden lg:flex ${leftPanelOpen ? 'text-[var(--color-text-base)]' : 'text-[var(--color-text-faint)]'}`}
-                title={leftPanelOpen ? '收起任务列表' : '展开任务列表'}
-                aria-label={leftPanelOpen ? '收起任务列表' : '展开任务列表'}
-                aria-expanded={leftPanelOpen}
-              >
-                <PanelLeft size={15} aria-hidden="true" />
-              </button>
-            )}
-            <h1 className="truncate text-[14px] font-medium tracking-[-0.01em]">
-              {session?.title || '新建设计'}
-            </h1>
-            {isRunning && (
-              <div className="flex shrink-0 items-center gap-1.5 text-[12px] text-[var(--color-text-muted)]">
-                <Loader2 size={11} className="animate-spin" aria-hidden="true" />
-                执行中
-              </div>
-            )}
-          </div>
-          <div className="relative flex shrink-0 items-center gap-1">
-            <TaskProgressAffordance tasks={headerTasks} />
-            {onToggleRightPanel && (
-              <button
-                onClick={onToggleRightPanel}
-                data-component="icon-button"
-                data-variant="ghost-muted"
-                data-size="large"
-                className={`relative hidden lg:flex ${rightPanelOpen ? 'text-[var(--color-text-base)]' : 'text-[var(--color-text-faint)]'}`}
-                title={rightPanelOpen ? '收起预览画布' : '展开预览画布'}
-                aria-label={rightPanelOpen ? '收起预览画布' : '展开预览画布'}
-                aria-expanded={rightPanelOpen}
-              >
-                <PanelRight size={15} aria-hidden="true" />
-                {!!canvasPageCount && canvasPageCount > 0 && !rightPanelOpen && (
-                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-md bg-[var(--color-bg-layer-3)] px-1 text-[9px] font-medium tabular-nums text-[var(--color-text-base)]">
-                    {canvasPageCount}
-                  </span>
-                )}
-              </button>
-            )}
-          </div>
-        </header>
 
         {showStatusBanner ? (
           <SessionStatusBanner
@@ -681,33 +617,39 @@ function WelcomeState({ composer, onPick, disabled }: {
         }}
         aria-hidden="true"
       />
-      <div className="relative mx-auto my-auto flex w-full max-w-[640px] flex-col items-center px-6 py-16">
-        <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-[var(--radius-xl)] bg-[var(--color-bg-contrast)] text-[var(--color-text-contrast)] shadow-[var(--elevation-button-contrast)]" aria-hidden="true">
-          <BrandMark size={20} />
+      <div className="relative mx-auto my-auto flex w-full max-w-[680px] flex-col items-center px-6 py-16">
+        <div
+          className="mb-6 flex h-12 w-12 items-center justify-center rounded-[14px] text-white shadow-[var(--elevation-accent)]"
+          style={{ background: 'linear-gradient(135deg, var(--color-accent) 0%, var(--color-indigo-500) 55%, var(--color-indigo-400) 100%)' }}
+          aria-hidden="true"
+        >
+          <BrandMark size={22} />
         </div>
-        <h1 className="text-[28px] font-semibold tracking-[-0.04em] text-[var(--color-text-base)] md:text-[32px]" translate="no">
-          Design Agent
+        <h1 className="text-center text-[32px] font-semibold leading-[1.18] tracking-[-0.045em] text-[var(--color-text-base)] md:text-[40px]">
+          说出想法，<span className="text-[var(--color-accent)]">看见设计</span>
+          <span className="welcome-caret" aria-hidden="true" />
         </h1>
-        <p className="mt-2.5 mb-9 max-w-[380px] text-center text-[14px] leading-relaxed text-[var(--color-text-muted)]">
-          描述需求，生成可预览、可交付的页面原型
+        <p className="mt-3.5 mb-10 max-w-[420px] text-center text-[14px] leading-relaxed text-[var(--color-text-muted)]">
+          描述需求，Design Agent 为你生成可预览、可交付的页面原型
         </p>
 
         <div className="w-full">{composer}</div>
 
-        <div className="mt-6 flex w-full flex-wrap items-center justify-center gap-x-1 gap-y-2">
-          <span className="mr-1 text-[12px] text-[var(--color-text-faint)]">试试</span>
-          {STARTERS.map((s, i) => (
-            <span key={s.label} className="inline-flex items-center">
-              {i > 0 && <span className="mx-1.5 text-[var(--color-border-strong)]" aria-hidden="true">·</span>}
-              <button
-                type="button"
-                onClick={() => !disabled && onPick(s.prompt)}
-                disabled={disabled}
-                className="text-[13px] font-medium text-[var(--color-text-muted)] underline-offset-2 transition-colors duration-200 hover:text-[var(--color-text-base)] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {s.label}
-              </button>
-            </span>
+        <div className="mt-7 flex w-full flex-wrap items-center justify-center gap-2">
+          <span className="mr-0.5 flex items-center gap-1 text-[12px] text-[var(--color-text-faint)]">
+            <Sparkles size={11} aria-hidden="true" />
+            试试
+          </span>
+          {STARTERS.map((s) => (
+            <button
+              key={s.label}
+              type="button"
+              onClick={() => !disabled && onPick(s.prompt)}
+              disabled={disabled}
+              className="rounded-full border border-[var(--color-border-base)] bg-[var(--color-bg-base)] px-3 py-1 text-[12.5px] font-medium text-[var(--color-text-muted)] transition-all duration-200 hover:border-[var(--color-accent)]/40 hover:text-[var(--color-accent-subtle-fg)] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {s.label}
+            </button>
           ))}
         </div>
       </div>
@@ -826,7 +768,7 @@ const MessageRow = memo(function MessageRow({ message, streaming }: {
     const delivery = message.role === 'user' ? message.delivery : undefined
     const isDropped = delivery === 'dropped'
     return (
-      <div className="mb-6" data-component="session-turn">
+      <div className="mb-5" data-component="session-turn">
         <div
           data-component="user-message"
           data-delivery={delivery || 'accepted'}
@@ -875,8 +817,11 @@ const MessageRow = memo(function MessageRow({ message, streaming }: {
   const failed = message.role === 'assistant' && message.outcome === 'error'
 
   return (
-    <div className="mb-6" data-component="session-turn">
+    <div className="mb-10" data-component="session-turn">
       <div data-component="assistant-message">
+        <div data-slot="turn-avatar" aria-hidden="true">
+          <BrandMark size={11} />
+        </div>
         <div data-slot="session-turn-assistant-content" className="w-full">
           <AssistantTurn
             parts={parts}

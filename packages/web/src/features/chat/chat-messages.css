@@ -47,7 +47,7 @@
   contain-intrinsic-size: auto 120px;
 }
 
-/* ── assistant-message：纯文本/inline parts，无气泡，左对齐 ── */
+/* ── assistant-message：回合轨（左侧 rail + 品牌徽标节点），内容右缩 ── */
 [data-component="assistant-message"] {
   position: relative;
   width: 100%;
@@ -55,6 +55,32 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 12px;
+  padding-left: 30px;
+}
+
+/* 回合轨竖线：徽标节点下方贯穿整轮 */
+[data-component="assistant-message"]::before {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 26px;
+  bottom: 2px;
+  width: 1px;
+  background: var(--color-border-muted);
+}
+
+[data-slot="turn-avatar"] {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  border-radius: var(--radius-md);
+  background: var(--color-accent-subtle-bg);
+  color: var(--color-accent-subtle-fg);
 }
 
 /* ── Composer：内联页面 chip（Cursor / Claude Code 风格）── */
@@ -74,19 +100,14 @@
   padding: 1px 6px 1px 5px;
   vertical-align: baseline;
   border-radius: var(--radius-md);
-  background: var(--color-bg-layer-2);
-  color: var(--color-text-base);
-  box-shadow: inset 0 0 0 0.5px var(--color-border-base);
+  background: var(--color-accent-subtle-bg);
+  color: var(--color-accent-subtle-fg);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-accent) 25%, transparent);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.5;
   user-select: none;
   cursor: default;
-}
-
-[data-color-scheme="dark"] .composer-page-chip {
-  background: var(--color-bg-layer-2);
-  color: var(--color-text-base);
 }
 
 .composer-page-chip-icon {
@@ -126,17 +147,12 @@
   padding: 0 5px;
   vertical-align: baseline;
   border-radius: var(--radius-sm);
-  background: var(--color-bg-layer-2);
-  color: var(--color-text-base);
-  box-shadow: inset 0 0 0 0.5px var(--color-border-base);
+  background: var(--color-accent-subtle-bg);
+  color: var(--color-accent-subtle-fg);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-accent) 25%, transparent);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.45;
-}
-
-[data-color-scheme="dark"] .composer-page-chip-inline {
-  background: var(--color-bg-layer-2);
-  color: var(--color-text-base);
 }
 
 /* ── AskUserQuestion：Claude Code 风格卡片（停靠输入框上方）── */
@@ -402,18 +418,16 @@
 }
 
 [data-slot="ask-user-btn-primary"] {
-  background: var(--color-grey-1000, #1a1a1a);
-  color: var(--color-grey-50, #fafafa);
+  background: var(--color-accent);
+  color: var(--color-accent-fg);
 }
 
-[data-color-scheme="dark"] [data-slot="ask-user-btn-primary"] {
-  background: var(--color-grey-100, #f0f0f0);
-  color: var(--color-grey-1000, #141414);
-}
-
-[data-slot="ask-user-btn-cancel"]:hover:not(:disabled),
-[data-slot="ask-user-btn-primary"]:hover:not(:disabled) {
+[data-slot="ask-user-btn-cancel"]:hover:not(:disabled) {
   opacity: 0.92;
+}
+
+[data-slot="ask-user-btn-primary"]:hover:not(:disabled) {
+  background: var(--color-accent-hover);
 }
 
 [data-slot="ask-user-btn-cancel"]:active:not(:disabled),
@@ -486,8 +500,8 @@
   overflow: hidden;
   background: var(--color-bg-layer-2);
   border: none;
-  padding: 8px 12px;
-  border-radius: 10px;
+  padding: 9px 13px;
+  border-radius: 12px;
   max-width: 100%;
   -webkit-user-select: text;
   user-select: text;
@@ -535,8 +549,8 @@
 
 [data-slot="text-part-body"] {
   margin-top: 0;
-  font-size: 13px;
-  line-height: 1.7;
+  font-size: 13.5px;
+  line-height: 1.75;
   color: var(--color-text-base);
   word-break: break-word;
 }

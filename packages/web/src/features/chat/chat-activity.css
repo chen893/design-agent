@@ -119,18 +119,33 @@
   width: fit-content;
   max-width: 100%;
   min-height: 28px;
-  padding: 2px 0;
+  padding: 3px 10px 3px 10px;
   background: transparent;
   border: none;
   cursor: pointer;
   text-align: left;
   font: inherit;
   color: var(--color-text-muted);
-  border-radius: var(--radius-md, 6px);
+  border-radius: var(--radius-pill);
+  transition: background-color 160ms ease, color 160ms ease;
 }
 .task-activity-toggle:hover {
-  background: transparent;
+  background: var(--color-bg-layer-2);
   color: var(--color-text-base);
+}
+/* 完成态：品牌 accent 药丸，一眼可辨的回合收尾 */
+.task-activity-toggle.task-state-completed {
+  background: var(--color-accent-subtle-bg);
+  color: var(--color-accent-subtle-fg);
+}
+.task-activity-toggle.task-state-completed:hover {
+  background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  color: var(--color-accent-subtle-fg);
+}
+.task-activity-toggle.task-state-completed .task-activity-elapsed,
+.task-activity-toggle.task-state-completed .task-activity-chev {
+  color: var(--color-accent-subtle-fg);
+  opacity: 0.7;
 }
 .task-activity-summary {
   font-size: 13px;
@@ -144,6 +159,16 @@
   font-size: 13px;
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
+}
+/* 过程统计：折叠态的一行摘要（N 步 · N 写入 · N 失败） */
+.task-activity-stats {
+  font-size: 12px;
+  color: var(--color-text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.task-activity-toggle.task-state-completed .task-activity-stats {
+  color: var(--color-accent-subtle-fg);
+  opacity: 0.6;
 }
 .task-activity-chev {
   color: var(--color-text-faint);

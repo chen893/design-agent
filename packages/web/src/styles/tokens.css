@@ -5,20 +5,20 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 
 @theme {
-  /* ── 调色板：中性灰阶 12 阶 ── */
-  --color-grey-50: #ffffff;
-  --color-grey-100: #f7f7f8;
-  --color-grey-200: #efeff1;
-  --color-grey-300: #e4e4e7;
-  --color-grey-400: #d4d4d8;
-  --color-grey-500: #a1a1aa;
-  --color-grey-600: #71717a;
-  --color-grey-700: #52525b;
-  --color-grey-800: #3f3f46;
-  --color-grey-900: #27272a;
-  --color-grey-1000: #1c1c1f;
-  --color-grey-1100: #121214;
-  --color-grey-1200: #09090b;
+  /* ── 调色板：暖石灰阶 12 阶（stone，微暖中性，去 Tailwind 默认冷感） ── */
+  --color-grey-50: #fcfcfa;
+  --color-grey-100: #f5f5f3;
+  --color-grey-200: #edede9;
+  --color-grey-300: #e3e3de;
+  --color-grey-400: #d4d4ce;
+  --color-grey-500: #a2a29b;
+  --color-grey-600: #71716a;
+  --color-grey-700: #52524c;
+  --color-grey-800: #3f3f3a;
+  --color-grey-900: #282824;
+  --color-grey-1000: #1d1d1a;
+  --color-grey-1100: #141412;
+  --color-grey-1200: #0b0b0a;
 
   /* 旧 --color-blue-* → 中性灰（兼容残留引用，不再引入色相） */
   --color-blue-100: var(--color-grey-100);
@@ -30,6 +30,16 @@
   --color-blue-700: var(--color-grey-1100);
   --color-blue-800: var(--color-grey-1100);
   --color-blue-900: var(--color-grey-1200);
+
+  /* ── 调色板：品牌强调色 Electric Indigo ── */
+  --color-indigo-50: #eef2ff;
+  --color-indigo-100: #e0e7ff;
+  --color-indigo-300: #a5b4fc;
+  --color-indigo-400: #818cf8;
+  --color-indigo-500: #6366f1;
+  --color-indigo-600: #4f46e5;
+  --color-indigo-700: #4338ca;
+  --color-indigo-950: #1e1b4b;
 
   /* ── 调色板：语义色 ── */
   --color-green-100: #ecfdf3;
@@ -120,6 +130,15 @@
   --color-state-info-bg: var(--color-grey-200);
   --color-state-info-fg: var(--color-grey-800);
 
+  /* accent-* → 品牌强调（严格节制：发送键/运行态/激活环/徽标/焦点） */
+  --color-accent: var(--color-indigo-600);
+  --color-accent-hover: var(--color-indigo-700);
+  --color-accent-fg: #ffffff;
+  --color-accent-subtle-bg: var(--color-indigo-50);
+  --color-accent-subtle-fg: var(--color-indigo-700);
+  --color-accent-ring: #4f46e52e;
+  --color-accent-on-dark: var(--color-indigo-300);
+
   /* ── 字体 ── */
   --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
@@ -185,6 +204,14 @@
     0px 2px 6px 0px rgba(0, 0, 0, 0.16),
     0px 0px 0px 0.5px var(--color-grey-900),
     inset 0px 1px 0px 0px rgba(255, 255, 255, 0.22);
+  --elevation-accent:
+    0px 1px 3px 0px rgba(79, 70, 229, 0.32),
+    0px 0px 0px 0.5px rgba(67, 56, 202, 0.4),
+    inset 0px 1px 0px 0px rgba(255, 255, 255, 0.16);
+  --elevation-accent-hover:
+    0px 3px 8px 0px rgba(79, 70, 229, 0.4),
+    0px 0px 0px 0.5px rgba(67, 56, 202, 0.4),
+    inset 0px 1px 0px 0px rgba(255, 255, 255, 0.22);
   --elevation-switch-off:
     inset 0px 1px 1px 0px var(--alpha-dark-8),
     inset 0px 0.5px 0.5px 0px var(--alpha-dark-8),
@@ -237,6 +264,14 @@
   --color-state-info-bg: var(--color-grey-900);
   --color-state-info-fg: var(--color-grey-300);
 
+  --color-accent: var(--color-indigo-400);
+  --color-accent-hover: var(--color-indigo-300);
+  --color-accent-fg: var(--color-grey-1200);
+  --color-accent-subtle-bg: #6366f11f;
+  --color-accent-subtle-fg: var(--color-indigo-300);
+  --color-accent-ring: #818cf838;
+  --color-accent-on-dark: var(--color-indigo-300);
+
   --elevation-raised:
     0px 2px 4px 0px var(--alpha-dark-30),
     0px 1px 2px 0px var(--alpha-dark-30),
@@ -268,7 +303,13 @@
     inset 0px -0.5px 0px 0px var(--alpha-light-10),
     inset 0px 0px 0px 0.5px var(--alpha-light-16);
   --elevation-switch-on:
-    inset 0px -0.5px 0px 0px var(--alpha-light-10),
+    inset 0px 2px 2px 0px var(--alpha-light-10),
     inset 0px 0px 0px 0.5px var(--alpha-light-16);
+  --elevation-accent:
+    0px 2px 6px 0px rgba(99, 102, 241, 0.3),
+    0px 0px 0px 0.5px rgba(129, 140, 248, 0.45);
+  --elevation-accent-hover:
+    0px 4px 12px 0px rgba(99, 102, 241, 0.38),
+    0px 0px 0px 0.5px rgba(129, 140, 248, 0.55);
 }
 

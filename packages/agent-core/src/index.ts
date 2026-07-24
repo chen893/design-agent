@@ -48,6 +48,7 @@ export {
   scanAndEmitPageGenerated,
   extractHtmlTitle,
 } from './workspace-scanner.js'
+export { readWorkspaceProjectName } from './project-device.js'
 export * from './part-builders.js'
 export {
   projectSessionMessages,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { ThinkingBlock } from './ThinkingBlock'
 import { ToolFamilyGroup } from './ToolFamilyGroup'
@@ -47,6 +47,35 @@ export function TaskActivityCard({
   const runState = running ? 'running' : hasError ? 'error' : 'completed'
   const elapsed = useLiveElapsed(running, startedAt, endedAt)
 
+  // 过程统计：折叠态也能一眼知道这轮做了什么（工具数 / 写文件数 / 失败数）
+  const stats = useMemo(() => {
+    let tools = 0
+    let writes = 0
+    let errors = 0
+    const tally = (name: string, errored: boolean) => {
+      tools++
+      if (/^(Write|Edit)$/.test(name)) writes++
+      if (errored) errors++
+    }
+    for (const e of entries) {
+      if (e.kind === 'thinking') continue
+      if (e.kind === 'tool') {
+        tally(e.part.name, toolHasError(e.part, streaming))
+      } else {
+        for (const p of e.items) tally(p.name, toolHasError(p, streaming))
+      }
+    }
+    return { tools, writes, errors }
+  }, [entries, streaming])
+
+  const statsText = !running && stats.tools > 0
+    ? [
+        `${stats.tools} 步`,
+        stats.writes > 0 ? `${stats.writes} 写入` : '',
+        stats.errors > 0 ? `${stats.errors} 失败` : '',
+      ].filter(Boolean).join(' · ')
+    : ''
+
   return (
     <div className={`task-activity${open ? ' is-open' : ''}`} data-component="task-activity">
       <button
@@ -62,6 +91,7 @@ export function TaskActivityCard({
       >
         <span className={`task-activity-summary${running ? ' shimmer-text' : ''}`}>{stateLabel}</span>
         {elapsed ? <span className="task-activity-elapsed">{elapsed}</span> : null}
+        {statsText ? <span className="task-activity-stats">{statsText}</span> : null}
         <span className="task-activity-chev" aria-hidden>
           <ChevronDown size={13} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
         </span>

@@ -5,6 +5,7 @@ import {
   getMessages, ensureSessionWorkspace,
   runDesignAgent, listDesignLibraries,
   createSteerUserMessage,
+  readWorkspaceProjectName,
   type AgentHost,
   type AgentRunDoneResult,
 } from '@design-agent/agent-core'
@@ -33,6 +34,7 @@ import {
   takeEndIntent,
   classifyAgentFailure,
   occupancyFromRuntime,
+  syncSessionTitleFromWorkspace,
 } from '../session-lifecycle.js'
 import type { AskUserQuestionItem, SSEEvent, UserMessage } from '@design-agent/shared'
 import { appError } from '@design-agent/shared'
@@ -61,7 +63,16 @@ async function requireSession(req: { params: { id: string } }, res: import('expr
 // ===== Sessions =====
 
 router.get('/sessions', async (_req, res) => {
-  res.json(await listSessionsHealthy())
+  const sessions = await listSessionsHealthy()
+  // 标题自愈：.design 的 config.projectName（Agent 策展）优于早期消息截断标题；
+  // 仅在变化时写盘，历史会话随列表加载静默升级
+  const healed = await Promise.all(sessions.map(async (s) => {
+    if (!s.workspacePath) return s
+    const name = readWorkspaceProjectName(s.workspacePath)
+    if (!name || name === s.title) return s
+    return (await updateSession(s.id, { title: name })) ?? s
+  }))
+  res.json(healed)
 })
 
 router.post('/sessions', async (req, res) => {
@@ -271,6 +282,9 @@ function startAgentForSession(args: StartAgentArgs): void {
         } else {
           await markSuccess(sessionId, { assistantMsgId })
         }
+
+        // 回合结束：用 .design 的 projectName 回填会话标题（任何结局都可能已产出）
+        void syncSessionTitleFromWorkspace(sessionId)
 
         console.log(`[agent] done for session ${sessionId}${shouldContinue ? ' (continued)' : ''}`)
 

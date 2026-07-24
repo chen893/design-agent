@@ -51,19 +51,19 @@
     background-image: linear-gradient(var(--alpha-light-24), var(--alpha-light-24)), linear-gradient(var(--color-bg-contrast), var(--color-bg-contrast));
   }
 
-  /* accent 变体 → 近黑主 CTA（Claude Code 风格，不再用蓝）*/
+  /* accent 变体 → 品牌主 CTA（Electric Indigo）*/
   [data-component="button"][data-variant="accent"] {
-    background: var(--color-bg-contrast);
-    color: var(--color-text-contrast);
-    box-shadow: var(--elevation-button-contrast);
-    text-shadow: 0 0.5px 0.5px rgba(0,0,0,0.3);
+    background: var(--color-accent);
+    color: var(--color-accent-fg);
+    box-shadow: var(--elevation-accent);
+    text-shadow: 0 0.5px 0.5px rgba(0,0,0,0.18);
   }
   [data-component="button"][data-variant="accent"]:hover {
-    background-image: linear-gradient(var(--alpha-light-12), var(--alpha-light-12)), linear-gradient(var(--color-bg-contrast), var(--color-bg-contrast));
-    box-shadow: var(--elevation-button-contrast-hover);
+    background: var(--color-accent-hover);
+    box-shadow: var(--elevation-accent-hover);
   }
   [data-component="button"][data-variant="accent"]:active {
-    background-image: linear-gradient(var(--alpha-light-24), var(--alpha-light-24)), linear-gradient(var(--color-bg-contrast), var(--color-bg-contrast));
+    transform: translateY(0.5px);
   }
 
   /* danger 变体 */
@@ -343,20 +343,19 @@
   }
   [data-component="list-item"][data-state="active"] {
     background: var(--alpha-dark-8);
-    box-shadow: none;
+    box-shadow: inset 2px 0 0 var(--color-accent);
   }
 
-  /* ── Composer：签名输入物件 ── */
+  /* ── Composer：签名输入物件（无边框，投影分层；聚焦时 accent 环） ── */
   [data-component="composer-shell"] {
     border-radius: var(--radius-2xl);
-    border: 1px solid var(--color-border-base);
+    border: none;
     background: var(--color-bg-base);
-    box-shadow: var(--elevation-raised);
-    transition: border-color 200ms ease-out, box-shadow 200ms ease-out;
+    box-shadow: var(--elevation-floating);
+    transition: box-shadow 200ms ease-out;
   }
   [data-component="composer-shell"]:focus-within {
-    border-color: var(--color-border-strong);
-    box-shadow: var(--elevation-floating);
+    box-shadow: var(--elevation-floating), 0 0 0 3px var(--color-accent-ring);
   }
 
   [data-component="composer-send"] {
@@ -366,14 +365,14 @@
     width: 36px;
     height: 36px;
     border-radius: var(--radius-xl);
-    background: var(--color-bg-contrast);
-    color: var(--color-text-contrast);
-    box-shadow: var(--elevation-button-contrast);
+    background: var(--color-accent);
+    color: var(--color-accent-fg);
+    box-shadow: var(--elevation-accent);
     transition: background 200ms ease-out, box-shadow 200ms ease-out, transform 200ms ease-out;
   }
   [data-component="composer-send"]:hover:not(:disabled) {
-    background-image: linear-gradient(var(--alpha-light-12), var(--alpha-light-12)), linear-gradient(var(--color-bg-contrast), var(--color-bg-contrast));
-    box-shadow: var(--elevation-button-contrast-hover);
+    background: var(--color-accent-hover);
+    box-shadow: var(--elevation-accent-hover);
   }
   [data-component="composer-send"]:active:not(:disabled) {
     transform: translateY(0.5px);
