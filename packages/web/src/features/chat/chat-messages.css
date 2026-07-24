@@ -1,0 +1,707 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   opencode 消息渲染组件 — data-component 属性选择器
+   严格遵循 opencode message-part.css / basic-tool.css / session-turn.css 规范
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── text-shimmer：opencode 工具 pending 指示器（文字流光，非 spinner）── */
+/* active=true 时文字流光扫描；active=false 时正常显示 */
+[data-component="text-shimmer"] {
+  display: inline;
+  font: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+}
+[data-component="text-shimmer"][data-active="true"] {
+  background: linear-gradient(
+    90deg,
+    var(--color-text-faint) 0%,
+    var(--color-text-base) 50%,
+    var(--color-text-faint) 100%
+  );
+  background-size: 200% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: text-shimmer-sweep 2.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-component="text-shimmer"][data-active="true"] {
+    animation: none;
+    background: none;
+    -webkit-text-fill-color: currentColor;
+    color: var(--color-text-muted);
+  }
+}
+
+/* ── session-turn：每轮对话容器（user message + 其触发的 assistant parts）──
+   content-visibility：长会话跳过屏外 layout/paint（Vercel rendering-content-visibility） */
+[data-component="session-turn"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  align-self: stretch;
+  width: 100%;
+  min-width: 0;
+  gap: 0;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
+
+/* ── assistant-message：纯文本/inline parts，无气泡，左对齐 ── */
+[data-component="assistant-message"] {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+/* ── Composer：内联页面 chip（Cursor / Claude Code 风格）── */
+.composer-editor[data-empty="true"]:before {
+  content: attr(data-placeholder);
+  color: var(--color-text-faint);
+  pointer-events: none;
+  float: left;
+  height: 0;
+}
+
+.composer-page-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 2px;
+  padding: 1px 6px 1px 5px;
+  vertical-align: baseline;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-layer-2);
+  color: var(--color-text-base);
+  box-shadow: inset 0 0 0 0.5px var(--color-border-base);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  user-select: none;
+  cursor: default;
+}
+
+[data-color-scheme="dark"] .composer-page-chip {
+  background: var(--color-bg-layer-2);
+  color: var(--color-text-base);
+}
+
+.composer-page-chip-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.composer-page-chip-label {
+  max-width: 12em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-page-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 1px;
+  padding: 1px;
+  border-radius: var(--radius-xs);
+  opacity: 0.55;
+  color: inherit;
+}
+
+.composer-page-chip-remove:hover {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.composer-page-chip-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 0 2px;
+  padding: 0 5px;
+  vertical-align: baseline;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-layer-2);
+  color: var(--color-text-base);
+  box-shadow: inset 0 0 0 0.5px var(--color-border-base);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+[data-color-scheme="dark"] .composer-page-chip-inline {
+  background: var(--color-bg-layer-2);
+  color: var(--color-text-base);
+}
+
+/* ── AskUserQuestion：Claude Code 风格卡片（停靠输入框上方）── */
+.ask-user-dock {
+  margin-bottom: 10px;
+}
+
+.ask-user-card,
+[data-component="ask-user-card"] {
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  border: 0.5px solid var(--color-border-base);
+  background: var(--color-bg-base);
+  box-shadow: var(--elevation-floating, 0 8px 28px rgba(0, 0, 0, 0.08));
+  font-family: var(--font-sans);
+}
+
+[data-slot="ask-user-header"] {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 16px 8px;
+}
+
+[data-slot="ask-user-title-block"] {
+  min-width: 0;
+  flex: 1;
+}
+
+[data-slot="ask-user-header-label"] {
+  margin-bottom: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--color-text-faint);
+}
+
+[data-slot="ask-user-question"] {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+  letter-spacing: -0.01em;
+  color: var(--color-text-base);
+}
+
+[data-slot="ask-user-hint"] {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--color-text-faint);
+}
+
+[data-slot="ask-user-header-actions"] {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+[data-slot="ask-user-stepper"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--color-text-faint);
+}
+
+[data-slot="ask-user-step-label"] {
+  min-width: 3.2em;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+
+[data-slot="ask-user-step-btn"],
+[data-slot="ask-user-close"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--color-text-faint);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+[data-slot="ask-user-step-btn"]:hover:not(:disabled),
+[data-slot="ask-user-close"]:hover:not(:disabled) {
+  background: var(--color-bg-layer-2);
+  color: var(--color-text-base);
+}
+
+[data-slot="ask-user-step-btn"]:disabled,
+[data-slot="ask-user-close"]:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+[data-slot="ask-user-options"] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 10px 8px;
+}
+
+[data-slot="ask-user-option"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+[data-slot="ask-user-option"]:hover,
+[data-slot="ask-user-option"][data-focused="true"],
+[data-slot="ask-user-option"][data-picked="true"] {
+  background: var(--color-bg-layer-2);
+}
+
+[data-slot="ask-user-option-main"] {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+[data-slot="ask-user-option-label"] {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--color-text-base);
+}
+
+[data-slot="ask-user-option-desc"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 440;
+  line-height: 18px;
+  color: var(--color-text-muted);
+}
+
+[data-slot="ask-user-option-check"] {
+  flex-shrink: 0;
+  color: var(--color-text-base);
+}
+
+[data-slot="ask-user-option-keys"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+[data-slot="ask-kbd-mini"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--color-bg-base);
+  border: 0.5px solid var(--color-border-base);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--color-text-faint);
+}
+
+[data-slot="ask-user-other"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 10px 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-lg);
+  cursor: text;
+  transition: background-color 0.12s ease;
+}
+
+[data-slot="ask-user-other"][data-focused="true"],
+[data-slot="ask-user-other"][data-picked="true"] {
+  background: var(--color-bg-layer-2);
+}
+
+[data-slot="ask-user-other-label"] {
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-base);
+}
+
+[data-slot="ask-user-other-input"] {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  border-bottom: 1px solid var(--color-border-base);
+  border-radius: 0;
+  background: transparent;
+  padding: 2px 0 4px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--color-text-base);
+  outline: none;
+}
+
+[data-slot="ask-user-other-input"]::placeholder {
+  color: var(--color-text-faint);
+}
+
+[data-slot="ask-user-other-input"]:focus {
+  border-bottom-color: var(--color-text-muted);
+}
+
+[data-slot="ask-user-other-count"] {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-faint);
+}
+
+[data-slot="ask-user-footer"] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px 14px;
+}
+
+[data-slot="ask-user-btn-cancel"],
+[data-slot="ask-user-btn-primary"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px 0 14px;
+  border: none;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: opacity 0.12s ease, transform 0.1s ease;
+}
+
+[data-slot="ask-user-btn-cancel"] {
+  background: var(--color-bg-layer-2);
+  color: var(--color-text-base);
+}
+
+[data-slot="ask-user-btn-primary"] {
+  background: var(--color-grey-1000, #1a1a1a);
+  color: var(--color-grey-50, #fafafa);
+}
+
+[data-color-scheme="dark"] [data-slot="ask-user-btn-primary"] {
+  background: var(--color-grey-100, #f0f0f0);
+  color: var(--color-grey-1000, #141414);
+}
+
+[data-slot="ask-user-btn-cancel"]:hover:not(:disabled),
+[data-slot="ask-user-btn-primary"]:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+[data-slot="ask-user-btn-cancel"]:active:not(:disabled),
+[data-slot="ask-user-btn-primary"]:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+[data-slot="ask-user-btn-cancel"]:disabled,
+[data-slot="ask-user-btn-primary"]:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+[data-slot="ask-kbd"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-bg-base) 55%, transparent);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--color-text-muted);
+}
+
+[data-slot="ask-kbd"][data-on-dark="true"] {
+  background: color-mix(in srgb, #fff 18%, transparent);
+  color: color-mix(in srgb, #fff 85%, transparent);
+}
+
+[data-color-scheme="dark"] [data-slot="ask-kbd"][data-on-dark="true"] {
+  background: color-mix(in srgb, #000 12%, transparent);
+  color: color-mix(in srgb, #000 70%, transparent);
+}
+
+/* ── user-message：右对齐气泡（opencode new-layout 规范）── */
+[data-component="user-message"] {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 440;
+  line-height: 20px;
+  letter-spacing: -0.04px;
+  color: var(--color-text-base);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  align-self: stretch;
+  width: 100%;
+  max-width: 100%;
+  gap: 0;
+}
+
+[data-slot="user-message-body"] {
+  width: fit-content;
+  max-width: min(82%, 64ch);
+  margin-left: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+[data-slot="user-message-text"] {
+  display: inline-block;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: hidden;
+  background: var(--color-bg-layer-2);
+  border: none;
+  padding: 8px 12px;
+  border-radius: 10px;
+  max-width: 100%;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* 排队中的 steer 已挪到输入框上方 FollowUpQueue；dropped 仍走时间线弱化样式 */
+[data-component="user-message"][data-delivery="dropped"] [data-slot="user-message-text"] {
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--color-border-base) 70%, transparent);
+  color: var(--color-text-faint);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--color-text-faint) 50%, transparent);
+}
+
+[data-slot="user-message-copy-wrapper"] {
+  min-height: 24px;
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  width: 100%;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+[data-component="user-message"]:hover [data-slot="user-message-copy-wrapper"],
+[data-component="user-message"]:focus-within [data-slot="user-message-copy-wrapper"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* ── text-part：assistant 文本块，无气泡，左对齐，可用户选中 ── */
+[data-component="text-part"] {
+  width: 100%;
+  margin-top: 24px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+[data-component="text-part"]:first-child {
+  margin-top: 0;
+}
+
+[data-slot="text-part-body"] {
+  margin-top: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--color-text-base);
+  word-break: break-word;
+}
+
+/* 纯文本兜底（无 markdown 时） */
+[data-slot="text-part-body"]:not([data-markdown="true"]) {
+  white-space: pre-wrap;
+}
+
+/* assistant markdown：工具风，但保留可读的标题阶梯 */
+[data-slot="text-part-body"][data-markdown="true"] > :first-child {
+  margin-top: 0;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] > :last-child {
+  margin-bottom: 0;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] p {
+  margin: 0.55em 0;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] h1,
+[data-slot="text-part-body"][data-markdown="true"] h2,
+[data-slot="text-part-body"][data-markdown="true"] h3,
+[data-slot="text-part-body"][data-markdown="true"] h4 {
+  margin: 1em 0 0.4em;
+  font-weight: 600;
+  color: var(--color-text-base);
+  letter-spacing: -0.02em;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] h1 {
+  font-size: 18px;
+  line-height: 1.35;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] h2 {
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] h3,
+[data-slot="text-part-body"][data-markdown="true"] h4 {
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] ul,
+[data-slot="text-part-body"][data-markdown="true"] ol {
+  margin: 0.45em 0;
+  padding-left: 1.25em;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] li {
+  margin: 0.2em 0;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] li > p {
+  margin: 0.15em 0;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] strong {
+  font-weight: 600;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] a {
+  color: var(--color-text-base);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: var(--color-border-strong);
+}
+
+[data-slot="text-part-body"][data-markdown="true"] a:hover {
+  text-decoration-color: var(--color-text-muted);
+}
+
+[data-slot="text-part-body"][data-markdown="true"] hr {
+  margin: 0.9em 0;
+  border: none;
+  border-top: 1px solid var(--color-border-muted);
+}
+
+[data-slot="text-part-body"][data-markdown="true"] blockquote {
+  margin: 0.55em 0;
+  padding-left: 0.75em;
+  border-left: 2px solid var(--color-border-muted);
+  color: var(--color-text-muted);
+}
+
+[data-slot="md-inline-code"] {
+  padding: 0.1em 0.35em;
+  border-radius: 3px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  background: var(--color-bg-layer-2);
+  color: var(--color-text-base);
+}
+
+[data-slot="md-code-block"] {
+  margin: 0.65em 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-muted);
+  background: var(--color-bg-layer-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+  white-space: pre;
+}
+
+[data-slot="md-code-block"] code {
+  font-family: inherit;
+  font-size: inherit;
+  background: transparent;
+  padding: 0;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] table {
+  display: block;
+  width: 100%;
+  margin: 0.65em 0;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] th,
+[data-slot="text-part-body"][data-markdown="true"] td {
+  padding: 4px 8px;
+  border: 1px solid var(--color-border-muted);
+  text-align: left;
+}
+
+[data-slot="text-part-body"][data-markdown="true"] th {
+  font-weight: 600;
+  background: var(--color-bg-layer-2);
+}
+
+[data-slot="text-part-copy-wrapper"] {
+  min-height: 24px;
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+[data-component="text-part"]:hover [data-slot="text-part-copy-wrapper"],
+[data-component="text-part"]:focus-within [data-slot="text-part-copy-wrapper"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* ── reasoning-part：思考摘要，muted 色，可折叠 ── */
+[data-component="reasoning-part"] {
+  width: 100%;
+  color: var(--color-text-muted);
+  line-height: 20px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+

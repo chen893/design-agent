@@ -1,0 +1,518 @@
+/* ── tool-part-wrapper：工具调用外层，占满宽度 ── */
+[data-component="tool-part-wrapper"] {
+  width: 100%;
+}
+
+/* ── tool-trigger：单行内联工具触发器（opencode InlineTool 规范）──
+   [icon] Title subtitle/args [status] [arrow]
+   font-size 13px (new-layout)，行高 20px，flex baseline 对齐 */
+[data-component="tool-trigger"] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 24px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  gap: 0;
+  justify-content: flex-start;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 440;
+  line-height: 20px;
+  letter-spacing: -0.04px;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 0;
+  min-height: 24px;
+}
+
+[data-component="tool-trigger"][data-clickable="true"] {
+  cursor: pointer;
+}
+
+[data-slot="basic-tool-tool-trigger-content"] {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: calc(100% - 24px);
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  gap: 8px;
+}
+
+[data-slot="basic-tool-tool-indicator"] {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+[data-slot="basic-tool-tool-spinner"] {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--color-text-faint);
+}
+
+[data-slot="basic-tool-tool-info"] {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+}
+
+[data-slot="basic-tool-tool-info-structured"] {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-start;
+}
+
+[data-slot="basic-tool-tool-info-main"] {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+[data-slot="basic-tool-tool-title"] {
+  flex-shrink: 0;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 530;
+  line-height: 20px;
+  letter-spacing: -0.04px;
+  color: var(--color-text-base);
+  text-transform: capitalize;
+}
+
+[data-slot="basic-tool-tool-subtitle"] {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 440;
+  line-height: 20px;
+  letter-spacing: -0.04px;
+  color: var(--color-text-muted);
+}
+
+[data-slot="basic-tool-tool-arg"] {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 440;
+  line-height: 20px;
+  letter-spacing: -0.04px;
+  color: var(--color-text-faint);
+}
+
+[data-component="tool-param-ellipsis"] {
+  position: relative;
+}
+
+[data-component="tool-param-tooltip"] {
+  position: fixed;
+  z-index: 80;
+  max-width: min(560px, 85vw);
+  max-height: min(320px, 50vh);
+  overflow-y: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--color-grey-1000);
+  color: var(--color-grey-50);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  font-weight: 440;
+  line-height: 1.45;
+  letter-spacing: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  box-shadow: var(--elevation-floating, 0 8px 24px rgba(0, 0, 0, 0.18));
+  pointer-events: none;
+  transform: translateY(calc(-100% - 10px));
+}
+
+[data-component="tool-param-tooltip"]::after {
+  content: '';
+  position: absolute;
+  left: 16px;
+  top: 100%;
+  border: 6px solid transparent;
+  border-top-color: var(--color-grey-1000);
+}
+
+[data-slot="basic-tool-tool-action"] {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+/* ── context-tool-group：连续 read/glob/grep/list 合并为 "收集上下文" 折叠组 ── */
+[data-component="context-tool-group-trigger"] {
+  width: 100%;
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0;
+  cursor: default;
+  padding: 2px 0;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 440;
+  line-height: 20px;
+  letter-spacing: -0.04px;
+  color: var(--color-text-muted);
+}
+
+[data-slot="context-tool-group-arrow"] {
+  color: var(--color-icon-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-right: 6px;
+  transition: transform 0.15s ease;
+}
+
+[data-component="context-tool-group-trigger"][aria-expanded="true"] [data-slot="context-tool-group-arrow"] {
+  transform: rotate(90deg);
+}
+
+[data-slot="context-tool-group-title"] {
+  flex-shrink: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+[data-component="context-tool-group-list"] {
+  padding-top: 0;
+  padding-right: 0;
+  padding-bottom: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+[data-slot="context-tool-group-item"] {
+  min-width: 0;
+  padding: 0;
+}
+
+/* ── task-tool-card：子 agent 单行内联（opencode new-layout 规范）──
+   new-layout 下无 border/padding/background，内部 surface 有 padding 8px 12px + bg-layer-01 */
+[data-component="task-tool-card"] {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-component="task-tool-surface"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--color-bg-layer-1);
+  transition: background-color 0.15s ease;
+}
+
+[data-component="task-tool-card"]:hover [data-component="task-tool-surface"],
+[data-component="task-tool-card"]:focus-visible [data-component="task-tool-surface"] {
+  background: var(--color-bg-layer-1);
+}
+
+[data-component="task-tool-spinner"],
+[data-component="task-tool-icon"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+[data-component="task-tool-title"] {
+  flex-shrink: 0;
+  font-family: var(--font-sans);
+  font-style: normal;
+  font-weight: 530;
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: -0.04px;
+  color: var(--color-text-base);
+}
+
+[data-component="task-tool-action"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--color-text-faint);
+  margin-left: auto;
+  opacity: 0;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+[data-component="task-tool-card"]:hover [data-component="task-tool-action"],
+[data-component="task-tool-card"]:focus-visible [data-component="task-tool-action"] {
+  opacity: 1;
+}
+
+/* ── tool-output：工具结果展开区，等宽字体，可滚动 ── */
+[data-component="tool-output"] {
+  white-space: pre;
+  padding: 0;
+  margin-bottom: 24px;
+  height: fit-content;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+[data-component="tool-output"][data-scrollable] {
+  height: auto;
+  max-height: 240px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+[data-component="tool-output"][data-scrollable]::-webkit-scrollbar {
+  display: none;
+}
+
+/* ── bash-output：命令输出容器，带边框圆角 ── */
+[data-component="bash-output"] {
+  width: 100%;
+  border: 0.5px solid var(--color-border-base);
+  border-radius: 6px;
+  background: transparent;
+  position: relative;
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+[data-slot="bash-copy"] {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+[data-component="bash-output"]:hover [data-slot="bash-copy"],
+[data-component="bash-output"]:focus-within [data-slot="bash-copy"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+[data-slot="bash-scroll"] {
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  max-height: 240px;
+  scrollbar-width: none;
+}
+
+[data-slot="bash-scroll"]::-webkit-scrollbar {
+  display: none;
+}
+
+[data-slot="reasoning-scroll"] {
+  scrollbar-width: thin;
+}
+
+[data-slot="bash-pre"] {
+  margin: 0;
+  padding: 12px;
+}
+
+[data-slot="bash-pre"] code {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--color-text-muted);
+}
+
+/* ── file-content：文件内容查看器（Read/Write/Edit 结果区）
+   参考 opencode ToolFileAccordion + file viewer，文件头 + 代码区（不叠 UI 行号）── */
+[data-component="file-content"] {
+  width: 100%;
+  border: 0.5px solid var(--color-border-base);
+  border-radius: 6px;
+  background: var(--color-bg-layer-1);
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+[data-component="file-content"][data-error="true"] {
+  border-color: var(--color-state-danger-border, var(--color-border-base));
+}
+
+[data-slot="file-header"] {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 0.5px solid var(--color-border-muted);
+  background: var(--color-bg-layer-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  min-width: 0;
+}
+
+[data-slot="file-icon"] {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+[data-slot="file-directory"] {
+  color: var(--color-text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 50%;
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+[data-slot="file-name"] {
+  color: var(--color-text-muted);
+  font-weight: 530;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+
+[data-slot="file-copy"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease;
+}
+
+[data-component="file-content"]:hover [data-slot="file-copy"],
+[data-slot="file-copy"]:focus-visible {
+  opacity: 1;
+}
+
+[data-slot="file-copy"]:hover {
+  background: var(--color-bg-layer-1);
+}
+
+[data-slot="file-body"] {
+  overflow: auto;
+  max-height: 280px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+[data-slot="file-body"]::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+  display: none !important;
+}
+
+[data-slot="file-pre"] {
+  margin: 0;
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+[data-slot="file-pre"] code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ── session-turn-thinking：思考中状态行 ── */
+[data-slot="session-turn-thinking"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  width: 100%;
+  min-width: 0;
+  color: var(--color-text-muted);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 530;
+  line-height: 20px;
+  min-height: 20px;
+}
+
+/* ── session-turn-assistant-content：assistant parts 容器 ── */
+[data-slot="session-turn-assistant-content"] {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 12px;
+}
+
+/* ── collapsible-arrow：折叠箭头 ── */
+[data-slot="collapsible-arrow"] {
+  color: var(--color-icon-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  transition: transform 0.15s ease, color 0.15s ease;
+}
+
+[data-slot="collapsible-arrow"]:hover {
+  color: var(--color-text-muted);
+}
+

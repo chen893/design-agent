@@ -1,0 +1,78 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   Base layer — 元素重置 + 基础样式
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+@layer base {
+  * {
+    box-sizing: border-box;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  html, body, #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+  }
+
+  button {
+    font-family: inherit;
+    font-size: inherit;
+    letter-spacing: inherit;
+    cursor: pointer;
+    border: none;
+    background: none;
+    padding: 0;
+    color: inherit;
+    font-variant-numeric: tabular-nums;
+    touch-action: manipulation;
+  }
+
+  textarea, input {
+    font-family: inherit;
+    font-size: 13px;
+    letter-spacing: -0.011em;
+  }
+
+  select {
+    background-color: var(--color-bg-base);
+    color: var(--color-text-base);
+    font-family: inherit;
+    font-size: 13px;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    text-wrap: balance;
+    margin: 0;
+  }
+
+  p {
+    text-wrap: pretty;
+    margin: 0;
+  }
+
+  /* 焦点环：focus-visible 避免点击时显示 */
+  button:focus-visible,
+  textarea:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  a:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--color-border-focus);
+    outline-offset: 2px;
+  }
+
+  /* 选中文字 — 中性黑灰，不引入色相 */
+  ::selection {
+    background: var(--color-grey-200);
+    color: var(--color-grey-1100);
+  }
+
+  /* iOS 聚焦防缩放 */
+  @media (hover: none) and (pointer: coarse) {
+    textarea, input, select {
+      font-size: 16px !important;
+    }
+  }
+}
+

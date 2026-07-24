@@ -1,0 +1,83 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   Utilities layer
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+@layer utilities {
+  .overscroll-contain { overscroll-behavior: contain; }
+
+  .safe-pt { padding-top: env(safe-area-inset-top); }
+  .safe-pb { padding-bottom: env(safe-area-inset-bottom); }
+
+  /* 跳转链接（无障碍）*/
+  .skip-link {
+    position: absolute;
+    top: -100px;
+    left: 8px;
+    z-index: 1000;
+    padding: 8px 16px;
+    background: var(--color-bg-accent);
+    color: var(--color-text-inverse);
+    border-radius: var(--radius-md);
+    font-size: 13px;
+    text-decoration: none;
+    transition: top 0.2s;
+  }
+  .skip-link:focus-visible { top: 8px; }
+
+  /* 隐藏滚动条 */
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* 响应式辅助 */
+  @media (max-width: 768px) {
+    .hide-on-mobile { display: none !important; }
+  }
+  @media (max-width: 1024px) {
+    .hide-on-tablet { display: none !important; }
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   滚动条（全局）
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-border-strong);
+  border-radius: var(--radius-pill);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-faint);
+}
+
+/* 消息区内隐藏滚动条（仍可滚动），避免工具输出/思考块刷出多条滚动条 */
+[data-component="assistant-message"],
+[data-component="assistant-message"] *,
+[data-slot="session-turn-assistant-content"],
+[data-slot="session-turn-assistant-content"] *,
+[data-component="text-part"],
+[data-component="text-part"] *,
+[data-component="task-tool-card"],
+[data-component="task-tool-card"] * {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+
+[data-component="assistant-message"] *::-webkit-scrollbar,
+[data-slot="session-turn-assistant-content"] *::-webkit-scrollbar,
+[data-component="text-part"] *::-webkit-scrollbar,
+[data-component="task-tool-card"] *::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+  display: none !important;
+}

@@ -45,7 +45,6 @@ export const AssistantTurn = memo(function AssistantTurn({
       {taskActivity && (
         <TaskActivityCard
           activity={taskActivity}
-          hasConclusion={hasConclusion}
           streaming={streaming}
           failed={failed}
           startedAt={startedAt}

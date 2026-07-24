@@ -1,0 +1,274 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   Quiet Studio 设计系统 — 三层 token 架构
+   调色板(中性灰阶+alpha) → 语义(bg/text/icon/border/overlay/state) → 组件
+   气质：克制、黑主色工具壳（近黑 CTA，无额外品牌色相）
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+@theme {
+  /* ── 调色板：中性灰阶 12 阶 ── */
+  --color-grey-50: #ffffff;
+  --color-grey-100: #f7f7f8;
+  --color-grey-200: #efeff1;
+  --color-grey-300: #e4e4e7;
+  --color-grey-400: #d4d4d8;
+  --color-grey-500: #a1a1aa;
+  --color-grey-600: #71717a;
+  --color-grey-700: #52525b;
+  --color-grey-800: #3f3f46;
+  --color-grey-900: #27272a;
+  --color-grey-1000: #1c1c1f;
+  --color-grey-1100: #121214;
+  --color-grey-1200: #09090b;
+
+  /* 旧 --color-blue-* → 中性灰（兼容残留引用，不再引入色相） */
+  --color-blue-100: var(--color-grey-100);
+  --color-blue-200: var(--color-grey-200);
+  --color-blue-300: var(--color-grey-300);
+  --color-blue-400: var(--color-grey-400);
+  --color-blue-500: var(--color-grey-600);
+  --color-blue-600: var(--color-grey-1000);
+  --color-blue-700: var(--color-grey-1100);
+  --color-blue-800: var(--color-grey-1100);
+  --color-blue-900: var(--color-grey-1200);
+
+  /* ── 调色板：语义色 ── */
+  --color-green-100: #ecfdf3;
+  --color-green-500: #34d399;
+  --color-green-800: #067647;
+  --color-green-1200: #0d3320;
+
+  --color-yellow-100: #fef9ec;
+  --color-yellow-500: #f5c84c;
+  --color-yellow-800: #a16207;
+  --color-yellow-1200: #3d3014;
+
+  --color-red-100: #fef3f2;
+  --color-red-500: #f97066;
+  --color-red-800: #b42318;
+  --color-red-1200: #3b1210;
+
+  /* ── Alpha 系列（overlay/elevation/border 跨主题通用）── */
+  --alpha-dark-0: #00000000;
+  --alpha-dark-2: #00000005;
+  --alpha-dark-4: #0000000a;
+  --alpha-dark-6: #0000000f;
+  --alpha-dark-8: #00000014;
+  --alpha-dark-10: #0000001a;
+  --alpha-dark-12: #0000001f;
+  --alpha-dark-14: #00000024;
+  --alpha-dark-16: #00000029;
+  --alpha-dark-20: #00000033;
+  --alpha-dark-24: #0000003d;
+  --alpha-dark-30: #0000004d;
+  --alpha-dark-40: #00000066;
+  --alpha-dark-60: #00000099;
+  --alpha-dark-70: #000000b3;
+
+  --alpha-light-0: #ffffff00;
+  --alpha-light-2: #ffffff05;
+  --alpha-light-6: #ffffff0f;
+  --alpha-light-8: #ffffff14;
+  --alpha-light-10: #ffffff1a;
+  --alpha-light-12: #ffffff1f;
+  --alpha-light-14: #ffffff24;
+  --alpha-light-16: #ffffff29;
+  --alpha-light-20: #ffffff33;
+  --alpha-light-24: #ffffff3d;
+  --alpha-light-30: #ffffff4d;
+  --alpha-light-40: #ffffff66;
+  --alpha-light-100: #ffffff;
+
+  /* ── 语义 token → Tailwind 命名空间映射 ── */
+  /* bg-* → 背景 */
+  --color-bg-base: var(--color-grey-50);
+  --color-bg-deep: var(--color-grey-100);
+  --color-bg-layer-1: var(--color-grey-100);
+  --color-bg-layer-2: var(--color-grey-200);
+  --color-bg-layer-3: var(--color-grey-300);
+  --color-bg-layer-4: var(--color-grey-400);
+  --color-bg-inverse: var(--color-grey-1100);
+  --color-bg-contrast: var(--color-grey-1000);
+  --color-bg-button: var(--color-grey-50);
+  --color-bg-accent: var(--color-grey-1000);
+  --color-bg-accent-secondary: var(--color-grey-700);
+
+  --color-text-base: var(--color-grey-1100);
+  --color-text-muted: var(--color-grey-700);
+  --color-text-faint: var(--color-grey-600);
+  --color-text-inverse: var(--color-grey-50);
+  --color-text-contrast: var(--color-grey-50);
+  --color-text-accent: var(--color-grey-800);
+  --color-text-accent-hover: var(--color-grey-1100);
+
+  --color-icon-base: var(--color-grey-800);
+  --color-icon-muted: var(--color-grey-600);
+  --color-icon-accent: var(--color-grey-800);
+
+  /* border-* → 边框（用 alpha 而非实色，跨主题通用）*/
+  --color-border-muted: var(--alpha-dark-8);
+  --color-border-base: var(--alpha-dark-10);
+  --color-border-strong: var(--alpha-dark-20);
+  --color-border-focus: var(--alpha-dark-40);
+
+  /* state-* → 语义状态色 */
+  --color-state-success-bg: var(--color-green-100);
+  --color-state-success-fg: var(--color-green-800);
+  --color-state-warning-bg: var(--color-yellow-100);
+  --color-state-warning-fg: var(--color-yellow-800);
+  --color-state-danger-bg: var(--color-red-100);
+  --color-state-danger-fg: var(--color-red-800);
+  --color-state-info-bg: var(--color-grey-200);
+  --color-state-info-fg: var(--color-grey-800);
+
+  /* ── 字体 ── */
+  --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+
+  /* ── 圆角（统一尺度：禁止组件内随意 10/14/16px）── */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-pill: 9999px;
+
+  /* ── 响应式断点 ── */
+  --breakpoint-sm: 640px;
+  --breakpoint-md: 768px;
+  --breakpoint-lg: 1024px;
+  --breakpoint-xl: 1280px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   语义 token：浅色（默认）+ 暗色（[data-color-scheme="dark"]）
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+:root {
+  color-scheme: light;
+  font-family: var(--font-sans);
+  color: var(--color-text-base);
+  background-color: var(--color-bg-deep);
+  /* 14px 基准 — 保留工具密度，拉开标题层级 */
+  font-size: 14px;
+  line-height: 1.5;
+  letter-spacing: -0.011em;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "ss01" on, "cv11" on;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ── Elevation：工具壳清晰抬升（避免营销软阴影把 IDE 抹糊）── */
+:root {
+  --elevation-raised:
+    0px 1px 2px 0px rgba(0, 0, 0, 0.06),
+    0px 0px 0px 0.5px var(--alpha-dark-14);
+  --elevation-floating:
+    0px 4px 12px 0px rgba(0, 0, 0, 0.1),
+    0px 1px 3px 0px rgba(0, 0, 0, 0.06),
+    0px 0px 0px 0.5px var(--alpha-dark-14);
+  --elevation-overlay:
+    0px 12px 28px 0px rgba(0, 0, 0, 0.12),
+    0px 4px 8px 0px rgba(0, 0, 0, 0.06),
+    0px 0px 0px 0.5px var(--alpha-dark-16);
+  --elevation-button:
+    0px 1px 2px 0px rgba(0, 0, 0, 0.06),
+    0px 0px 0px 0.5px var(--alpha-dark-14);
+  --elevation-button-contrast:
+    0px 1px 2px 0px rgba(0, 0, 0, 0.14),
+    0px 0px 0px 0.5px var(--color-grey-900),
+    inset 0px 1px 0px 0px rgba(255, 255, 255, 0.18);
+  --elevation-button-contrast-hover:
+    0px 2px 6px 0px rgba(0, 0, 0, 0.16),
+    0px 0px 0px 0.5px var(--color-grey-900),
+    inset 0px 1px 0px 0px rgba(255, 255, 255, 0.22);
+  --elevation-switch-off:
+    inset 0px 1px 1px 0px var(--alpha-dark-8),
+    inset 0px 0.5px 0.5px 0px var(--alpha-dark-8),
+    inset 0px 0px 0px 0.5px var(--alpha-dark-10);
+  --elevation-switch-on:
+    inset 0px 2px 2px 0px var(--alpha-dark-10),
+    inset 0px 1px 1px 0px var(--alpha-dark-10),
+    inset 0px 0px 0px 0.5px var(--alpha-dark-20);
+}
+
+/* ── 暗色主题 ── */
+[data-color-scheme="dark"] {
+  color-scheme: dark;
+
+  --color-bg-base: var(--color-grey-1100);
+  --color-bg-deep: var(--color-grey-1200);
+  --color-bg-layer-1: var(--color-grey-1000);
+  --color-bg-layer-2: var(--color-grey-900);
+  --color-bg-layer-3: var(--color-grey-800);
+  --color-bg-layer-4: var(--color-grey-700);
+  --color-bg-inverse: var(--color-grey-50);
+  --color-bg-contrast: var(--color-grey-700);
+  --color-bg-button: var(--alpha-light-6);
+  --color-bg-accent: var(--color-grey-100);
+  --color-bg-accent-secondary: var(--color-grey-400);
+
+  --color-text-base: var(--color-grey-100);
+  --color-text-muted: var(--color-grey-500);
+  --color-text-faint: var(--color-grey-600);
+  --color-text-inverse: var(--color-grey-1100);
+  --color-text-contrast: var(--color-grey-50);
+  --color-text-accent: var(--color-grey-300);
+  --color-text-accent-hover: var(--color-grey-100);
+
+  --color-icon-base: var(--color-grey-400);
+  --color-icon-muted: var(--color-grey-600);
+  --color-icon-accent: var(--color-grey-300);
+
+  --color-border-muted: var(--alpha-light-8);
+  --color-border-base: var(--alpha-light-10);
+  --color-border-strong: var(--alpha-light-20);
+  --color-border-focus: var(--alpha-light-40);
+
+  --color-state-success-bg: var(--color-green-1200);
+  --color-state-success-fg: var(--color-green-500);
+  --color-state-warning-bg: var(--color-yellow-1200);
+  --color-state-warning-fg: var(--color-yellow-500);
+  --color-state-danger-bg: var(--color-red-1200);
+  --color-state-danger-fg: var(--color-red-500);
+  --color-state-info-bg: var(--color-grey-900);
+  --color-state-info-fg: var(--color-grey-300);
+
+  --elevation-raised:
+    0px 2px 4px 0px var(--alpha-dark-30),
+    0px 1px 2px 0px var(--alpha-dark-30),
+    0px 0px 0px 0.5px var(--alpha-light-16),
+    0px -0.5px 0px 0px var(--alpha-light-6);
+  --elevation-floating:
+    0px 8px 16px 0px var(--alpha-dark-30),
+    0px 4px 8px 0px var(--alpha-dark-30),
+    0px 0px 0px 0.5px var(--alpha-light-16),
+    0px -0.5px 0px 0px var(--alpha-light-6);
+  --elevation-overlay:
+    0px 16px 32px 0px var(--alpha-dark-30),
+    0px 8px 16px 0px var(--alpha-dark-30),
+    0px 0px 0px 0.5px var(--alpha-light-16),
+    0px -0.5px 0px 0px var(--alpha-light-6);
+  --elevation-button:
+    0px 1px 2px 0px var(--alpha-dark-40),
+    0px 0px 0px 0.5px var(--alpha-light-20),
+    0px -0.5px 0px 0px var(--alpha-light-10);
+  --elevation-button-contrast:
+    0px 1px 2px 0px var(--alpha-dark-40),
+    0px 0px 0px 0.5px var(--alpha-light-40),
+    0px -0.5px 0px 0px var(--alpha-light-30);
+  --elevation-button-contrast-hover:
+    0px 4px 12px 0px var(--alpha-dark-40),
+    0px 0px 0px 0.5px var(--alpha-light-40),
+    inset 0px 4px 8px 0px var(--alpha-light-20);
+  --elevation-switch-off:
+    inset 0px -0.5px 0px 0px var(--alpha-light-10),
+    inset 0px 0px 0px 0.5px var(--alpha-light-16);
+  --elevation-switch-on:
+    inset 0px -0.5px 0px 0px var(--alpha-light-10),
+    inset 0px 0px 0px 0.5px var(--alpha-light-16);
+}
+

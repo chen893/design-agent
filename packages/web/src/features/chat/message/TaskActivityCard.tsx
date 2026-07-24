@@ -1,38 +1,36 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown, Loader2, Search, Wrench } from 'lucide-react'
-import { familySummaryLabel } from './buildBlocks'
+import { ChevronDown } from 'lucide-react'
 import { ThinkingBlock } from './ThinkingBlock'
 import { ToolFamilyGroup } from './ToolFamilyGroup'
-import { ToolRow, ToolSummaryRow, toolHasError } from './ToolRow'
+import { ToolRow, toolHasError } from './ToolRow'
 import type { TaskActivity, TaskActivityEntry } from './types'
 import { useLiveElapsed } from './useLiveElapsed'
 
 /**
- * 回合级过程审计卡（对齐 open-design TaskActivityCard）：
- * - 运行中且尚无结论：只显示当前活动行
- * - 有结论或结束后：Working/Done disclosure + accordion
+ * 回合级过程审计卡：始终展示完整历史（思考 + 工具）；
+ * 运行中默认展开，结束后可折叠。
  */
 export function TaskActivityCard({
   activity,
-  hasConclusion,
   streaming,
   failed,
   startedAt,
   endedAt,
 }: {
   activity: TaskActivity
-  hasConclusion: boolean
   streaming?: boolean
   failed?: boolean
   startedAt?: number
   endedAt?: number
 }) {
   const { entries, trailingThinking } = activity
-  const [open, setOpen] = useState(!!streaming)
+  const [open, setOpen] = useState(true)
   const [userToggled, setUserToggled] = useState(false)
 
+  // 运行中强制展开；结束后若用户没手动操作过则收起
   useEffect(() => {
-    if (!userToggled) setOpen(!!streaming)
+    if (userToggled) return
+    setOpen(!!streaming)
   }, [streaming, userToggled])
 
   const running = !!streaming
@@ -48,25 +46,6 @@ export function TaskActivityCard({
   const stateLabel = running ? '工作中…' : hasError ? '未完成' : '已完成'
   const runState = running ? 'running' : hasError ? 'error' : 'completed'
   const elapsed = useLiveElapsed(running, startedAt, endedAt)
-
-  const currentIndex = entries.length - 1
-  const currentEntry = currentIndex >= 0 ? entries[currentIndex] : undefined
-
-  if (running && !hasConclusion && currentEntry) {
-    return (
-      <div
-        className="task-activity task-activity-current"
-        data-run-state="running"
-        data-testid="task-activity-current"
-        aria-live="polite"
-        aria-atomic="true"
-      >
-        <div key={entryKey(currentEntry, currentIndex)} className="task-activity-current-row">
-          <CurrentActivityRow entry={currentEntry} streaming />
-        </div>
-      </div>
-    )
-  }
 
   return (
     <div className={`task-activity${open ? ' is-open' : ''}`} data-component="task-activity">
@@ -114,62 +93,6 @@ function entryKey(entry: TaskActivityEntry, index: number): string {
   if (entry.kind === 'thinking') return `thinking-${index}`
   if (entry.kind === 'tool-group') return `group-${entry.family}-${entry.items[0]?.id ?? index}`
   return `tool-${entry.part.id}`
-}
-
-function CurrentActivityRow({
-  entry,
-  streaming,
-}: {
-  entry: TaskActivityEntry
-  streaming?: boolean
-}) {
-  if (entry.kind === 'thinking') {
-    return (
-      <div className="task-activity-current-thinking-wrap">
-        <div className="task-activity-current-thinking">
-          <span className="thinking-status is-running" aria-hidden>
-            <Loader2 size={12} className="animate-spin" />
-          </span>
-          <span className="shimmer-text text-[13px] font-medium text-[var(--color-text-muted)]">
-            思考中…
-          </span>
-        </div>
-        {/* 运行中也挂载 ThinkingBlock：有正文即可展开看流式/整块思考，并正确计时 */}
-        {entry.text.trim() && (
-          <ThinkingBlock
-            text={entry.text}
-            streaming
-            startedAt={entry.startedAt}
-            endedAt={entry.endedAt}
-          />
-        )}
-      </div>
-    )
-  }
-  if (entry.kind === 'tool-group') {
-    const Icon = entry.family === 'context' ? Search : Wrench
-    return (
-      <div className="task-activity-current-thinking">
-        <span className="thinking-status is-running" aria-hidden>
-          <Loader2 size={12} className="animate-spin" />
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <Icon size={12} className="text-[var(--color-text-faint)]" aria-hidden />
-          <span className="shimmer-text text-[13px] font-medium text-[var(--color-text-muted)]">
-            {familySummaryLabel(entry.family, entry.items.length)}
-          </span>
-        </span>
-      </div>
-    )
-  }
-  return (
-    <div className="task-activity-current-thinking">
-      <span className="thinking-status is-running" aria-hidden>
-        <Loader2 size={12} className="animate-spin" />
-      </span>
-      <ToolSummaryRow part={entry.part} streaming={streaming} />
-    </div>
-  )
 }
 
 function ActivityEntry({
