@@ -48,6 +48,11 @@ export const ChatSessionSchema = z.object({
   workspacePath: z.string(),
   /** 该会话选定的设计系统库 ID（如 dl_builtin_apple）；按会话隔离，可为空 */
   designLibrary: z.string().optional(),
+  /**
+   * 该会话选用的设计 Skill（整包替换默认 solo-prototype）。
+   * 缺省 / 非法时运行时回退为 solo-prototype。
+   */
+  designSkillId: z.string().optional(),
   previewUrl: z.string().optional(),
   /** Claude Agent SDK session id — 多轮 resume 主键；权威 transcript 在 .claude/projects */
   claudeSessionId: z.string().optional(),

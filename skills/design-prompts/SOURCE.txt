@@ -1,0 +1,6 @@
+Upstream: https://www.designprompts.dev/ (local ~/.claude/skills/design-prompts)
+  prompts/*.md
+  styles-mapping.json
+  selection-guide.md
+
+Host bridge: file-specs/design-minimal.md + Host Contract in SKILL.md

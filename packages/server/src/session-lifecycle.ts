@@ -127,7 +127,11 @@ export async function syncSessionTitleFromWorkspace(sessionId: string): Promise<
 /** 开始执行：busy + disk running；清 ended* */
 export async function setBusy(
   sessionId: string,
-  extra?: { title?: string; designLibrary?: string | undefined },
+  extra?: {
+    title?: string
+    designLibrary?: string | undefined
+    designSkillId?: string | undefined
+  },
 ): Promise<ChatSession | undefined> {
   occupancyBySession.set(sessionId, { type: 'busy' })
   const patch: Partial<ChatSession> = {
@@ -138,6 +142,7 @@ export async function setBusy(
   }
   if (extra?.title) patch.title = extra.title
   if (extra && 'designLibrary' in extra) patch.designLibrary = extra.designLibrary
+  if (extra && 'designSkillId' in extra) patch.designSkillId = extra.designSkillId
   const updated = await updateSession(sessionId, patch)
   if (!updated) return undefined
   return publish(sessionId, updated)

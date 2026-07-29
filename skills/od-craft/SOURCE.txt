@@ -1,0 +1,7 @@
+Synthesized from Open Design:
+  skills/taste-skill (brief inference + three dials)
+  skills/frontend-design (workflow + craft)
+  craft/anti-ai-slop.md → references/anti-slop.md
+  craft/{typography,color,animation-discipline,accessibility-baseline}.md → references/craft-checklist.md
+
+Host bridge: file-specs/design-minimal.md + Host Contract in SKILL.md

@@ -1,9 +1,9 @@
 import type { ChatSession, MessageOutcome, SessionOccupancy } from './session.js'
 import type { Message, Part } from './message.js'
 import type { AppErrorBody } from './errors.js'
+import type { DesignDeviceType } from './host-contract.js'
 
-/** 项目级设备优先（与 .design config.deviceType 对齐） */
-export type DesignDeviceType = 'desktop' | 'tablet' | 'mobile' | 'freeSize'
+export type { DesignDeviceType } from './host-contract.js'
 
 export interface PageGeneratingData {
   pageId: string

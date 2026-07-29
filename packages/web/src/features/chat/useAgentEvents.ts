@@ -251,8 +251,27 @@ function createPartDeltaBuffer(
   }
 }
 
+/** 内容质量分：优先更长正文/更完整工具，避免「碎片 part 多」赢过干净 transcript */
+function assistantContentScore(m: AssistantMessage): number {
+  let score = 0
+  for (const p of m.parts) {
+    if (p.type === 'text' || p.type === 'reasoning') {
+      score += p.text.length
+    } else if (p.type === 'tool') {
+      score += 100
+      if (p.state.status === 'completed' || p.state.status === 'error') score += 40
+      if (hasMeaningfulToolInput(p.state.input)) score += 20
+    }
+  }
+  return score
+}
+
 function pickRicherAssistant(a: AssistantMessage, b: AssistantMessage): AssistantMessage {
-  return a.parts.length >= b.parts.length ? a : b
+  const sa = assistantContentScore(a)
+  const sb = assistantContentScore(b)
+  if (sa !== sb) return sa > sb ? a : b
+  // 同分时 part 更少者更可能是已合并的干净投影（而非流式碎片）
+  return a.parts.length <= b.parts.length ? a : b
 }
 
 function assistantsOverlap(a: AssistantMessage, b: AssistantMessage): boolean {

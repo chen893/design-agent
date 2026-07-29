@@ -119,6 +119,9 @@ function createChipElement(page: ComposerAttachment, onRemove: (el: HTMLElement)
 type Props = {
   pendingInsert?: ComposerAttachment | null
   onPendingInsertConsumed?: () => void
+  /** 预填纯文本草稿（创建 Skill 等）；写入后回调 consumed */
+  pendingDraftText?: string | null
+  onPendingDraftConsumed?: () => void
   disabled?: boolean
   placeholder?: string
   onEmptyChange?: (empty: boolean) => void
@@ -129,6 +132,8 @@ type Props = {
 export function ComposerEditor({
   pendingInsert,
   onPendingInsertConsumed,
+  pendingDraftText,
+  onPendingDraftConsumed,
   disabled,
   placeholder,
   onEmptyChange,
@@ -198,6 +203,30 @@ export function ComposerEditor({
   useEffect(() => {
     if (pendingInsert) insertPage(pendingInsert)
   }, [pendingInsert, insertPage])
+
+  useEffect(() => {
+    if (!pendingDraftText) return
+    const el = internalRef.current
+    if (!el) return
+    el.focus()
+    el.textContent = pendingDraftText
+    // 尽量把光标放到「目标」行后，方便直接改描述
+    const sel = window.getSelection()
+    const range = document.createRange()
+    const textNode = el.firstChild
+    if (textNode && textNode.nodeType === Node.TEXT_NODE) {
+      const raw = textNode.textContent || ''
+      const marker = '目标：\n- '
+      const idx = raw.indexOf(marker)
+      const pos = idx >= 0 ? idx + marker.length : raw.length
+      range.setStart(textNode, Math.min(pos, raw.length))
+      range.collapse(true)
+      sel?.removeAllRanges()
+      sel?.addRange(range)
+    }
+    syncEmpty()
+    onPendingDraftConsumed?.()
+  }, [pendingDraftText, onPendingDraftConsumed, syncEmpty])
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (e.key === 'Enter' && !e.shiftKey) {

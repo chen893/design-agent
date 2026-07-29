@@ -118,6 +118,120 @@ describe('orphan thinking_delta seeding', () => {
   })
 })
 
+describe('uuid thrash mid-stream', () => {
+  it('keeps one text part when stream_event uuid changes every delta', async () => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((e) => events.push(e))
+    const chunks = ['Host', ' Contract', '清楚', '了', '：', 'workspace']
+
+    for (let i = 0; i < chunks.length; i++) {
+      await handleSDKMessage(
+        {
+          type: 'stream_event',
+          uuid: `asst-thrash-${i}`,
+          session_id: 'c1',
+          parent_tool_use_id: null,
+          event: {
+            type: 'content_block_delta',
+            index: 0,
+            delta: { type: 'text_delta', text: chunks[i] },
+          },
+        } as any,
+        ctx,
+      )
+    }
+
+    const textUpsertIds = new Set(
+      events
+        .filter((e): e is Extract<SSEEvent, { type: 'part.upsert' }> => e.type === 'part.upsert')
+        .map((e) => e.data.part)
+        .filter((p) => p.type === 'text')
+        .map((p) => p.id),
+    )
+    expect(textUpsertIds.size).toBe(1)
+    expect(ctx.streamPartIds.get(0)).toBe([...textUpsertIds][0])
+
+    const deltas = events.filter((e) => e.type === 'part.delta')
+    expect(deltas).toHaveLength(chunks.length)
+    expect(deltas.every((e) => e.type === 'part.delta' && e.data.partId === [...textUpsertIds][0])).toBe(true)
+  })
+
+  it('content_block_start still replaces index mapping for the next assistant message', async () => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((e) => events.push(e))
+
+    await handleSDKMessage(
+      {
+        type: 'stream_event',
+        uuid: 'msg-1',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        event: {
+          type: 'content_block_start',
+          index: 0,
+          content_block: { type: 'text', text: '' },
+        },
+      } as any,
+      ctx,
+    )
+    await handleSDKMessage(
+      {
+        type: 'stream_event',
+        uuid: 'msg-1',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        event: {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'text_delta', text: 'first' },
+        },
+      } as any,
+      ctx,
+    )
+    const firstId = ctx.streamPartIds.get(0)
+    expect(firstId).toBeTruthy()
+
+    await handleSDKMessage(
+      {
+        type: 'stream_event',
+        uuid: 'msg-2',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        event: {
+          type: 'content_block_start',
+          index: 0,
+          content_block: { type: 'text', text: '' },
+        },
+      } as any,
+      ctx,
+    )
+    const secondId = ctx.streamPartIds.get(0)
+    expect(secondId).toBeTruthy()
+    expect(secondId).not.toBe(firstId)
+
+    await handleSDKMessage(
+      {
+        type: 'stream_event',
+        uuid: 'msg-2-thrash',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        event: {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'text_delta', text: 'second' },
+        },
+      } as any,
+      ctx,
+    )
+    expect(ctx.streamPartIds.get(0)).toBe(secondId)
+    const lastDelta = events.filter((e) => e.type === 'part.delta').at(-1)
+    expect(lastDelta).toMatchObject({
+      type: 'part.delta',
+      data: { partId: secondId, delta: 'second' },
+    })
+  })
+})
+
 describe('stream + assistant message part dedupe', () => {
   it('reuses stream part ids when the final assistant message arrives', async () => {
     const events: SSEEvent[] = []

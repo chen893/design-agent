@@ -1,6 +1,6 @@
 import type { Part, ToolPart } from '../../../types'
 import { AGENT_TOOLS, TASK_LIST_TOOLS, toolFamily, type ToolFamily } from './constants'
-import { scrubText } from './scrub'
+import { mergeAssistantTextChunks } from './scrub'
 import type { Block } from './types'
 
 function isHiddenTaskListTool(part: Part): boolean {
@@ -27,8 +27,8 @@ export function buildBlocks(parts: Part[]): Block[] {
       let endedAt: number | undefined
       while (i < topLevel.length && topLevel[i]!.type === 'reasoning') {
         const r = topLevel[i] as Extract<Part, { type: 'reasoning' }>
-        const t = scrubText(r.text)
-        if (t) texts.push(t)
+        // 保留空白：流式碎片常以 " word" 形式到达，trim 后拼接会丢空格
+        if (r.text) texts.push(r.text)
         if (r.startedAt != null) {
           startedAt = startedAt == null ? r.startedAt : Math.min(startedAt, r.startedAt)
         }
@@ -37,10 +37,11 @@ export function buildBlocks(parts: Part[]): Block[] {
         }
         i++
       }
-      if (texts.length > 0) {
+      const text = mergeAssistantTextChunks(texts)
+      if (text) {
         blocks.push({
           kind: 'thinking',
-          text: texts.join('\n\n'),
+          text,
           ...(startedAt != null ? { startedAt } : {}),
           ...(endedAt != null ? { endedAt } : {}),
         })
@@ -51,12 +52,13 @@ export function buildBlocks(parts: Part[]): Block[] {
     if (part.type === 'text') {
       const texts: string[] = []
       while (i < topLevel.length && topLevel[i]!.type === 'text') {
-        const t = scrubText((topLevel[i] as { text: string }).text)
+        const t = (topLevel[i] as { text: string }).text
         if (t) texts.push(t)
         i++
       }
-      if (texts.length > 0) {
-        blocks.push({ kind: 'text', text: texts.join('\n\n') })
+      const text = mergeAssistantTextChunks(texts)
+      if (text) {
+        blocks.push({ kind: 'text', text })
       }
       continue
     }

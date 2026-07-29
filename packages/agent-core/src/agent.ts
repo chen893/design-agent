@@ -6,7 +6,7 @@
  *         → 资源层（最新 solo-prototype@* + design_libraries） → 沙箱与会话层
  *
  * 本文件只关心 query 的启停与生命周期，消息解析在 sdk-message-handler.ts，
- * 工具在 mcp-tools.ts，prompt 在 agent-definitions.ts，扫描在 workspace-scanner.ts。
+ * 工具：host-tools.ts（Host Contract）+ mcp-tools.ts（生图）；prompt 在 agent-definitions.ts，扫描在 workspace-scanner.ts。
  *
  * 主 Agent：Skill 工具加载 solo-prototype（扫描 skills/solo-prototype@* 取最新），
  * 直写 .design / CSS / HTML；官方脚本仅 active 版本 script/*.mjs。
@@ -25,11 +25,15 @@ import {
   PROJECT_CLAUDE_DIR,
   PROJECT_ROOT,
   getDesignLibrariesRoot,
-  ensureSoloPrototypeSkillLink,
-  SOLO_PROTOTYPE_SKILL_DIR,
-  SOLO_PROTOTYPE_VERSION,
 } from './paths.js'
 import { designServer } from './mcp-tools.js'
+import { hostToolsServer, HOST_TOOL_NAMES } from './host-tools.js'
+import {
+  prepareDesignSkillForRun,
+  writeActiveSkillPointer,
+  DEFAULT_DESIGN_SKILL_ID,
+  type ResolvedDesignSkill,
+} from './design-skills.js'
 import {
   evaluateBashPermission,
   logBashPermissionDenied,
@@ -149,16 +153,18 @@ function loadAgentRuntimeConfig(): {
  *
  * - AskUserQuestion：等 UI 答案后 allow + updatedInput.answers
  * - Bash：node 官方脚本白名单；拒绝时打 `[agent:permission] DENY Bash` 日志
- * - Skill：仅允许 solo-prototype（兜底；正常路径由 skills 选项作用域批准）
+ * - Skill：仅允许本会话选定的设计 Skill（兜底；正常路径由 skills 选项作用域批准）
  * - 其它落到 prompt 的工具：透传 allow
  */
 function createPermissionGate(args: {
   sessionId: string
   workspacePath: string
+  allowedSkillIds: ReadonlySet<string>
+  extraScriptDirs: readonly string[]
   onAskUserQuestion: (questions: AskUserQuestionItem[]) => Promise<string[]>
   waitingForUser: { current: boolean }
 }): CanUseTool {
-  const { sessionId, workspacePath, onAskUserQuestion, waitingForUser } = args
+  const { sessionId, workspacePath, allowedSkillIds, extraScriptDirs, onAskUserQuestion, waitingForUser } = args
   return async (toolName, input, { toolUseID }) => {
     if (toolName === 'AskUserQuestion') {
       const questions = (input.questions as AskUserQuestionItem[]) || []
@@ -198,7 +204,7 @@ function createPermissionGate(args: {
 
     if (toolName === 'Bash') {
       const command = typeof input.command === 'string' ? input.command : ''
-      const decision = evaluateBashPermission(command, workspacePath)
+      const decision = evaluateBashPermission(command, workspacePath, extraScriptDirs)
       if (!decision.allow) {
         logBashPermissionDenied({
           sessionId,
@@ -216,14 +222,15 @@ function createPermissionGate(args: {
     }
 
     // Skill 白名单兜底：skills 选项负责 listing + Skill(name) 自动批准；
-    // 未批准的 Skill 调用落到此处时一律拒绝（含 ~/.claude/skills、plugin skills）。
+    // 未批准的 Skill 调用落到此处时一律拒绝（含辅助市场 skill、plugin skills）。
     if (toolName === 'Skill') {
       const skill = typeof input.skill === 'string' ? input.skill.trim() : ''
-      if (skill !== 'solo-prototype') {
-        console.warn(`[agent] Skill denied: only solo-prototype allowed (got ${skill || '(empty)'})`)
+      if (!skill || !allowedSkillIds.has(skill)) {
+        const allowed = [...allowedSkillIds].join(', ') || DEFAULT_DESIGN_SKILL_ID
+        console.warn(`[agent] Skill denied: only [${allowed}] allowed (got ${skill || '(empty)'})`)
         return {
           behavior: 'deny' as const,
-          message: `Skill denied: only solo-prototype is allowed (got ${skill || '(empty)'})`,
+          message: `Skill denied: only design skill [${allowed}] is allowed (got ${skill || '(empty)'})`,
           toolUseID,
         }
       }
@@ -248,6 +255,8 @@ export interface AgentRunOptions {
   userMessage: string
   workspacePath: string
   designLibrary?: string
+  /** 会话选用的设计 Skill；缺省为 solo-prototype */
+  designSkillId?: string
   /** Claude SDK session to resume; omit for a fresh session */
   claudeSessionId?: string
   /** Assistant message id for this turn (SSE message.upsert / part.*) */
@@ -304,6 +313,7 @@ export async function runDesignAgent(opts: AgentRunOptions): Promise<AgentRunHan
     userMessage,
     workspacePath,
     designLibrary,
+    designSkillId,
     claudeSessionId: resumeSessionId,
     assistantMessageId,
     host,
@@ -311,12 +321,13 @@ export async function runDesignAgent(opts: AgentRunOptions): Promise<AgentRunHan
     onError,
   } = opts
 
-  // Re-scan skills/solo-prototype@* so a long-lived server picks up new versions
-  // without restart, and never rewrites the symlink back to a stale pin.
-  ensureSoloPrototypeSkillLink()
+  const designSkill = prepareDesignSkillForRun(designSkillId)
+  writeActiveSkillPointer(workspacePath, designSkill)
+  const allowedSkillIds = new Set<string>([designSkill.id])
+  const extraScriptDirs = designSkill.scriptDir ? [designSkill.scriptDir] : []
 
-  const appendPrompt = buildAppendPrompt(workspacePath, designLibrary)
-  const additionalDirectories = buildAdditionalDirectories(designLibrary)
+  const appendPrompt = buildAppendPrompt(workspacePath, designLibrary, designSkill)
+  const additionalDirectories = buildAdditionalDirectories(designLibrary, designSkill)
 
   const abortController = new AbortController()
   const waitingForUser = { current: false }
@@ -329,6 +340,9 @@ export async function runDesignAgent(opts: AgentRunOptions): Promise<AgentRunHan
     workspacePath,
     appendPrompt,
     additionalDirectories,
+    designSkill,
+    allowedSkillIds,
+    extraScriptDirs,
     onAskUserQuestion,
     waitingForUser,
     resume: resumeSessionId,
@@ -338,11 +352,12 @@ export async function runDesignAgent(opts: AgentRunOptions): Promise<AgentRunHan
   console.log(
     `[agent] workspace: ${workspacePath}\n` +
     `[agent] designLibrary: ${designLibrary || 'none'}\n` +
+    `[agent] designSkill: ${designSkill.id}${designSkill.versionLabel} (${designSkill.source})\n` +
     `[agent] resume: ${resumeSessionId || '(new)'}\n` +
-    `[agent] skill: solo-prototype@${SOLO_PROTOTYPE_VERSION} (Skill tool + .claude/skills symlink)\n` +
     `[agent] sub-agents: none (main-agent only)\n` +
-    `[agent] mcp tools: generate_image\n` +
-    `[agent] official scripts: Bash → ${SOLO_PROTOTYPE_SKILL_DIR}/script/*.mjs (allowlist)\n` +
+    `[agent] host tools: ${HOST_TOOL_NAMES.join(', ')}\n` +
+    `[agent] image tool: mcp__design_agent__generate_image\n` +
+    `[agent] skill scripts: ${designSkill.scriptDir || '(none)'}\n` +
     `[agent] sandbox: ${sdkOptions.sandbox ? 'enabled' : 'disabled'}\n` +
     `[agent] model: ${(sdkOptions as any).model || 'sonnet'}, effort: ${(sdkOptions as any).effort || 'high'}`
   )
@@ -453,6 +468,9 @@ interface SdkOptionsArgs {
   workspacePath: string
   appendPrompt: string
   additionalDirectories: string[]
+  designSkill: ResolvedDesignSkill
+  allowedSkillIds: ReadonlySet<string>
+  extraScriptDirs: readonly string[]
   onAskUserQuestion: (questions: AskUserQuestionItem[]) => Promise<string[]>
   waitingForUser: { current: boolean }
   resume?: string
@@ -460,6 +478,7 @@ interface SdkOptionsArgs {
 
 function buildSdkOptions(args: SdkOptionsArgs): Options {
   const runtime = loadAgentRuntimeConfig()
+  const skillNames = [...args.allowedSkillIds]
 
   return {
     // 工作目录
@@ -471,60 +490,47 @@ function buildSdkOptions(args: SdkOptionsArgs): Options {
       preset: 'claude_code',
       append: args.appendPrompt,
     } as any,
-    // Skill：稳定名 solo-prototype；物理目录为扫描选出的最新 solo-prototype@*
-    // SDK 会把 skills 列表转成 allowedTools 里的 Skill(solo-prototype) 作用域规则，
-    // 并做上下文过滤。切勿再写裸 'Skill'——会整工具放行，让 ~/.claude/skills 与
-    // plugin skills 绕过白名单（见 CLAUDE_SDK_CAN_USE_TOOL_SHADOWED）。
-    skills: ['solo-prototype'],
-    // 工具集：完整 Claude Code 工具 + 自定义 MCP
+    // 仅本会话设计 Skill；勿写裸 'Skill'（会 shadow canUseTool）
+    skills: skillNames,
     tools: { type: 'preset', preset: 'claude_code' },
-    // AskUserQuestion / Bash / Skill 故意不列入裸名：
-    // - AskUserQuestion：必须走 canUseTool 注入 UI 答案
-    // - Bash：必须走 canUseTool 做官方脚本白名单（列入会 CLAUDE_SDK_CAN_USE_TOOL_SHADOWED）
-    // - Skill：由上方 skills 选项注入 Skill(solo-prototype)；未列出的 skill 落到 canUseTool 拒绝
     allowedTools: [
       'Read', 'Write', 'Edit', 'Glob', 'Grep',
       'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList',
+      ...HOST_TOOL_NAMES,
       'mcp__design_agent__generate_image',
     ],
-    // 自定义 MCP 服务器（仅 generate_image；官方脚本走 Bash）
-    mcpServers: { 'design-agent': designServer },
+    mcpServers: {
+      host: hostToolsServer,
+      'design-agent': designServer,
+    },
     permissionMode: 'default',
     canUseTool: createPermissionGate({
       sessionId: args.sessionId,
       workspacePath: args.workspacePath,
+      allowedSkillIds: args.allowedSkillIds,
+      extraScriptDirs: args.extraScriptDirs,
       onAskUserQuestion: args.onAskUserQuestion,
       waitingForUser: args.waitingForUser,
     }),
-    // 沙箱配置（方案 §4.6）— 本地开发暂禁用，生产环境启用
     sandbox: {
       enabled: false,
       autoAllowBashIfSandboxed: true,
       failIfUnavailable: false,
     } as any,
-    // 模型与推理 — 从 settings.json 读取，UI 配置页可修改
     model: runtime.model as any,
     effort: runtime.effort as any,
     thinking: runtime.thinking as any,
     maxTurns: 40,
-    // 子 Agent 进度可见（方案 §4.7）
     agentProgressSummaries: true,
     forwardSubagentText: false,
-    // 流式
     includePartialMessages: true,
-    // SDK 隔离模式：读取项目级 .claude/settings.json
     settingSources: ['project'] as any,
     settings: runtime.sdkSettings,
-    // 额外目录
     additionalDirectories: args.additionalDirectories,
-    // 环境变量
     env: {
       ...process.env,
-      // CLAUDE_CONFIG_DIR 指向项目内的 .claude 目录
-      // SDK 会在该目录下查找 skills/、settings.json 等配置
       CLAUDE_CONFIG_DIR: PROJECT_CLAUDE_DIR,
     },
-    // stderr 回调
     stderr: (data: string) => {
       const trimmed = data.trim()
       if (trimmed) console.log(`[agent:stderr] ${trimmed}`)

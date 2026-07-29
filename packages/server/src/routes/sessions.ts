@@ -92,15 +92,19 @@ router.get('/sessions/:id', async (req, res) => {
   res.json(s)
 })
 
-/** 更新会话元数据（如按会话隔离的 designLibrary） */
+/** 更新会话元数据（designLibrary / designSkillId） */
 router.patch('/sessions/:id', async (req, res) => {
   const session = await requireSession(req, res)
   if (!session) return
 
-  const patch: { designLibrary?: string } = {}
+  const patch: { designLibrary?: string; designSkillId?: string } = {}
   if ('designLibrary' in (req.body ?? {})) {
     const v = req.body.designLibrary
     patch.designLibrary = typeof v === 'string' && v.trim() ? v.trim() : undefined
+  }
+  if ('designSkillId' in (req.body ?? {})) {
+    const v = req.body.designSkillId
+    patch.designSkillId = typeof v === 'string' && v.trim() ? v.trim() : undefined
   }
 
   const updated = await updateSession(session.id, patch)
@@ -144,6 +148,7 @@ router.post('/sessions/:id/messages', async (req, res) => {
   }
 
   const designLibrary = req.body?.designLibrary as string | undefined
+  const designSkillId = req.body?.designSkillId as string | undefined
   const assistantMsgId = randomUUID()
   const userMsgId = randomUUID()
 
@@ -156,12 +161,15 @@ router.post('/sessions/:id/messages', async (req, res) => {
   }
   emitSSE(sessionId, { type: 'message.upsert', data: { message: userMessage } })
 
-  const titleExtra: { title?: string; designLibrary?: string } = {}
+  const titleExtra: { title?: string; designLibrary?: string; designSkillId?: string } = {}
   if (session.title === '新建设计') {
     titleExtra.title = text.slice(0, 24) + (text.length > 24 ? '...' : '')
   }
   if (typeof designLibrary === 'string') {
     titleExtra.designLibrary = designLibrary.trim() || undefined
+  }
+  if (typeof designSkillId === 'string') {
+    titleExtra.designSkillId = designSkillId.trim() || undefined
   }
   await setBusy(sessionId, titleExtra)
 
@@ -170,6 +178,7 @@ router.post('/sessions/:id/messages', async (req, res) => {
     text,
     workspacePath: session.workspacePath || ensureSessionWorkspace(sessionId),
     designLibrary,
+    designSkillId: titleExtra.designSkillId ?? session.designSkillId,
     assistantMsgId,
     claudeSessionId: session.claudeSessionId,
   })
@@ -184,6 +193,7 @@ interface StartAgentArgs {
   text: string
   workspacePath: string
   designLibrary?: string
+  designSkillId?: string
   assistantMsgId: string
   claudeSessionId?: string
 }
@@ -216,7 +226,7 @@ function createHttpAgentHost(sessionId: string): AgentHost {
  * 不向用户报「队列已关闭」。
  */
 function startAgentForSession(args: StartAgentArgs): void {
-  const { sessionId, text, workspacePath, designLibrary, assistantMsgId, claudeSessionId } = args
+  const { sessionId, text, workspacePath, designLibrary, designSkillId, assistantMsgId, claudeSessionId } = args
 
   let finalSummary = ''
   let terminalFailure: { message: string; code?: string } | null = null
@@ -242,6 +252,7 @@ function startAgentForSession(args: StartAgentArgs): void {
     userMessage: text,
     workspacePath,
     designLibrary,
+    designSkillId,
     claudeSessionId,
     assistantMessageId: assistantMsgId,
     host,
@@ -401,6 +412,7 @@ async function wakeNextPendingSteer(sessionId: string): Promise<void> {
     text: next.text,
     workspacePath: session.workspacePath || ensureSessionWorkspace(sessionId),
     designLibrary: session.designLibrary,
+    designSkillId: session.designSkillId,
     assistantMsgId,
     claudeSessionId: session.claudeSessionId,
   })

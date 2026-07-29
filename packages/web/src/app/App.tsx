@@ -6,6 +6,7 @@ import { Toast } from './Toast'
 import { Workspace, type ComposerAttachment } from '../features/chat/Workspace'
 import { PreviewCanvas } from '../features/canvas/PreviewCanvas'
 import { SkillsMarket } from '../features/skills/SkillsMarket'
+import { CREATE_DESIGN_SKILL_DRAFT } from '../features/skills/createSkillDraft'
 import { SettingsPage } from '../features/settings/SettingsPage'
 import { useAgentEvents } from '../features/chat/useAgentEvents'
 import { deriveTasksFromParts } from '../features/chat/TaskProgress'
@@ -70,7 +71,7 @@ export default function App() {
   const [mobileCanvasOpen, setMobileCanvasOpen] = useState(false)
   const [skillsOpen, setSkillsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [installedSkillsCount, setInstalledSkillsCount] = useState(0)
+  const [pendingDraftText, setPendingDraftText] = useState<string | null>(null)
 
   // 桌面三栏：左/右栏可收起，右栏宽度可拖拽；状态持久化到 localStorage
   const [leftPanelOpen, setLeftPanelOpen] = useState(() => loadPersisted('da.leftPanelOpen', true))
@@ -136,6 +137,10 @@ export default function App() {
     libraries,
     selectedLibrary,
     setSelectedLibrary,
+    designSkills,
+    selectedDesignSkill,
+    setSelectedDesignSkill,
+    refreshDesignSkills,
     sending,
     stopping,
     draftMode,
@@ -198,15 +203,20 @@ export default function App() {
     })
   }, [showToast])
 
-  const refreshInstalledSkillsCount = useCallback(() => {
-    if (isDemo) return
-    api.listInstalledSkills()
-      .then(list => setInstalledSkillsCount(list.length))
-      .catch(err => showToast('error', errorToastMessage(err, '加载已安装技能失败')))
-  }, [isDemo, showToast])
+  const startCreateDesignSkill = useCallback(() => {
+    setSkillsOpen(false)
+    setPendingDraftText(CREATE_DESIGN_SKILL_DRAFT)
+    requestAnimationFrame(() => {
+      document.getElementById('message-input')?.focus()
+    })
+  }, [])
+
+  const refreshDesignSkillsBadge = useCallback(() => {
+    void refreshDesignSkills()
+  }, [refreshDesignSkills])
 
   useEffect(() => {
-    refreshInstalledSkillsCount()
+    refreshDesignSkillsBadge()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -372,7 +382,7 @@ export default function App() {
             onDelete={handleDeleteSession}
             onOpenSkills={() => setSkillsOpen(true)}
             onOpenSettings={() => setSettingsOpen(true)}
-            installedSkillsCount={installedSkillsCount}
+            designSkillsCount={designSkills.length}
             demoMode={isDemo}
           />
         </div>
@@ -411,6 +421,10 @@ export default function App() {
               libraries={libraries}
               selectedLibrary={selectedLibrary}
               onSelectLibrary={setSelectedLibrary}
+              designSkills={designSkills}
+              selectedDesignSkill={selectedDesignSkill}
+              onSelectDesignSkill={setSelectedDesignSkill}
+              onCreateDesignSkill={startCreateDesignSkill}
               onSend={handleSend}
               onStop={handleStopSession}
               onAnswer={handleAnswer}
@@ -418,6 +432,8 @@ export default function App() {
               stopping={stopping}
               pendingPageInsert={pendingPageInsert}
               onPendingPageInsertConsumed={() => setPendingPageInsert(null)}
+              pendingDraftText={pendingDraftText}
+              onPendingDraftConsumed={() => setPendingDraftText(null)}
             />
           )}
         </div>
@@ -482,12 +498,16 @@ export default function App() {
         </div>
       </div>
 
-      {/* 技能市场弹窗 */}
+      {/* 设计 Skill 弹窗 */}
       <SkillsMarket
         open={skillsOpen}
         onClose={() => setSkillsOpen(false)}
-        onChanged={refreshInstalledSkillsCount}
+        onChanged={refreshDesignSkillsBadge}
         showToast={showToast}
+        selectedDesignSkillId={selectedDesignSkill}
+        onSelectDesignSkill={setSelectedDesignSkill}
+        onDesignSkillsChanged={refreshDesignSkills}
+        onCreateDesignSkill={startCreateDesignSkill}
       />
 
       {/* 配置弹窗 */}

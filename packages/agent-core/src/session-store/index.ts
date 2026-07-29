@@ -68,6 +68,9 @@ export async function updateSession(
   if ('designLibrary' in patch && !patch.designLibrary) {
     delete next.designLibrary
   }
+  if ('designSkillId' in patch && !patch.designSkillId) {
+    delete next.designSkillId
+  }
   if ('endedReason' in patch && patch.endedReason == null) delete next.endedReason
   if ('endedAt' in patch && patch.endedAt == null) delete next.endedAt
   if ('endedMessage' in patch && patch.endedMessage == null) delete next.endedMessage

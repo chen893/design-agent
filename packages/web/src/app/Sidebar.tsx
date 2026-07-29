@@ -14,14 +14,14 @@ interface Props {
   onDelete: (id: string) => void
   onOpenSkills: () => void
   onOpenSettings: () => void
-  installedSkillsCount?: number
+  designSkillsCount?: number
   /** 演示模式：禁用新建并提示 */
   demoMode?: boolean
 }
 
 export function Sidebar({
   sessions, currentId, onSelect, onNew, onDelete, onOpenSkills, onOpenSettings,
-  installedSkillsCount = 0, demoMode = false,
+  designSkillsCount = 0, demoMode = false,
 }: Props) {
   const [search, setSearch] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
@@ -219,7 +219,7 @@ export function Sidebar({
           )}
         </div>
 
-        {/* 底部导航：技能市场 + 配置 */}
+        {/* 底部导航：设计 Skill + 配置 */}
         <div className="mt-2 space-y-0.5 border-t border-[var(--color-border-muted)] py-2">
           <button
             onClick={onOpenSkills}
@@ -230,11 +230,11 @@ export function Sidebar({
           >
             <span className="flex items-center gap-2">
               <Blocks size={14} aria-hidden="true" />
-              技能市场
+              设计 Skill
             </span>
-            {installedSkillsCount > 0 && (
+            {designSkillsCount > 0 && (
               <span className="tabular-nums text-[11px] text-[var(--color-text-faint)]">
-                {installedSkillsCount}
+                {designSkillsCount}
               </span>
             )}
           </button>

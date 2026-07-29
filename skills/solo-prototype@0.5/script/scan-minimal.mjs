@@ -149,15 +149,9 @@ function validateDesignFile(designDir, fileName, expectedPages, requireInteracti
       if (!isMainNonEmpty(html)) {
         addError(fileName, `Page ${node.id} has empty <main>: ${htmlSrc}`)
       }
-      // Head infrastructure (apply-theme-head contract)
-      if (!/id=["']theme-vars["']/i.test(html)) {
-        addError(htmlSrc, 'Missing <style id="theme-vars"> — run apply-theme-head.mjs')
-      }
-      if (!/@tailwindcss\/browser/i.test(html) && !/cdn\.tailwindcss\.com/i.test(html)) {
-        addError(htmlSrc, 'Missing Tailwind browser CDN — run apply-theme-head.mjs')
-      }
-      if (/<link[^>]+href=["'][^"']*colors_and_type\.css["']/i.test(html)) {
-        addError(htmlSrc, 'Forbidden <link> to colors_and_type.css — must inline via theme-vars')
+      // Host Contract: HTML/CSS/JS 由 Design Skill 决定；不再强制旧版 Tailwind / theme-vars
+      if (/id=["']theme-vars["']/i.test(html) === false && /colors_and_type\.css/i.test(html) === false) {
+        addWarning(htmlSrc, 'No theme-vars or colors_and_type.css link — ok if page is self-contained')
       }
       if (!/lucide/i.test(html)) {
         addWarning(htmlSrc, 'Lucide CDN / createIcons not detected')

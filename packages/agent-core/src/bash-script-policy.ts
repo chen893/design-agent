@@ -2,7 +2,7 @@
  * Bash 中 node 官方脚本白名单。
  *
  * 策略：非 node 命令放行；一旦调用 node 跑脚本文件，
- * 只允许 active solo-prototype@* /script/ 下的官方 .mjs。
+ * 只允许当前设计 Skill 的 script/ 下官方 .mjs（+ 可选 extraScriptDirs）。
  */
 import { basename, isAbsolute, normalize, resolve, sep } from 'node:path'
 import { ALLOWED_SCRIPT_DIRS } from './paths.js'
@@ -27,10 +27,6 @@ function isPathInsideDir(filePath: string, dir: string): boolean {
   return resolvedFile === resolvedDir || resolvedFile.startsWith(resolvedDir + sep)
 }
 
-function isPathInsideAnySkillScriptDir(filePath: string): boolean {
-  return ALLOWED_SCRIPT_DIRS.some((dir) => isPathInsideDir(filePath, dir))
-}
-
 export function extractNodeScriptArgs(command: string): string[] {
   const out: string[] = []
   NODE_SCRIPT_RE.lastIndex = 0
@@ -45,6 +41,7 @@ export function extractNodeScriptArgs(command: string): string[] {
 export function evaluateBashPermission(
   command: string,
   cwd?: string,
+  extraScriptDirs: readonly string[] = [],
 ): BashPermissionResult {
   const trimmed = (command || '').trim()
   if (!trimmed) {
@@ -65,11 +62,12 @@ export function evaluateBashPermission(
 
   const matched: string[] = []
   const base = cwd && cwd.trim() ? cwd : process.cwd()
-  const allowedDirsHint = ALLOWED_SCRIPT_DIRS.join(' | ')
+  const allowedDirs = [...ALLOWED_SCRIPT_DIRS, ...extraScriptDirs]
+  const allowedDirsHint = allowedDirs.join(' | ')
 
   for (const arg of scriptArgs) {
-    const resolved = isAbsolute(arg) ? resolve(normalize(arg)) : resolve(base, normalize(arg))
-    const name = basename(resolved) as AllowedSkillScript
+    const resolvedPath = isAbsolute(arg) ? resolve(normalize(arg)) : resolve(base, normalize(arg))
+    const name = basename(resolvedPath) as AllowedSkillScript
 
     if (!ALLOWED_SKILL_SCRIPTS.includes(name)) {
       return {
@@ -78,14 +76,16 @@ export function evaluateBashPermission(
         matchedScripts: matched,
       }
     }
-    if (!isPathInsideAnySkillScriptDir(resolved)) {
+
+    const inside = allowedDirs.some((dir) => isPathInsideDir(resolvedPath, dir))
+    if (!inside) {
       return {
         allow: false,
-        reason: `node script path outside skill script dirs: ${resolved} (expected under ${allowedDirsHint})`,
+        reason: `node script must live under skill script dirs (${allowedDirsHint}); got ${resolvedPath}`,
         matchedScripts: matched,
       }
     }
-    matched.push(resolved)
+    matched.push(name)
   }
 
   return { allow: true, matchedScripts: matched }

@@ -1,6 +1,6 @@
 import type {
   ChatSession, DesignLibrary, Message, SSEEvent,
-  MarketSkill, InstalledSkill, AppSettings, AppErrorBody,
+  AppSettings, AppErrorBody,
 } from '@design-agent/shared'
 import { fromHttpFailure } from '@design-agent/shared'
 
@@ -98,7 +98,10 @@ export const api = {
     return getJSON(`/sessions/${id}`)
   },
 
-  async updateSession(id: string, patch: { designLibrary?: string | null }): Promise<ChatSession> {
+  async updateSession(id: string, patch: {
+    designLibrary?: string | null
+    designSkillId?: string | null
+  }): Promise<ChatSession> {
     return json(await fetchWithTimeout(`${API_BASE}/sessions/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -110,8 +113,13 @@ export const api = {
     return getJSON(`/sessions/${sessionId}/messages`)
   },
 
-  async sendMessage(sessionId: string, text: string, designLibrary?: string): Promise<{ messageId: string; userMessageId: string }> {
-    return postJSON(`/sessions/${sessionId}/messages`, { text, designLibrary })
+  async sendMessage(
+    sessionId: string,
+    text: string,
+    designLibrary?: string,
+    designSkillId?: string,
+  ): Promise<{ messageId: string; userMessageId: string }> {
+    return postJSON(`/sessions/${sessionId}/messages`, { text, designLibrary, designSkillId })
   },
 
   /** Steer：向运行中的 agent 注入排队指令；成功返回权威 messageId */
@@ -127,22 +135,22 @@ export const api = {
     return getJSON('/design-libraries')
   },
 
-  // ===== Skills 技能市场 =====
+  // ===== 设计 Skill =====
 
-  async listMarketSkills(): Promise<MarketSkill[]> {
-    return getJSON('/skills/market')
+  async listDesignSkills(): Promise<import('@design-agent/shared').DesignSkillInfo[]> {
+    return getJSON('/skills/design')
   },
 
-  async listInstalledSkills(): Promise<InstalledSkill[]> {
-    return getJSON('/skills/installed')
+  async installDesignSkill(body: {
+    skillId: string
+    skillMd: string
+    resources?: Record<string, string>
+  }): Promise<{ ok: boolean; path: string }> {
+    return postJSON('/skills/design/install', body)
   },
 
-  async installSkill(skillId: string): Promise<{ ok: boolean; path: string }> {
-    return postJSON('/skills/install', { skillId })
-  },
-
-  async uninstallSkill(skillId: string): Promise<{ ok: boolean }> {
-    return postJSON('/skills/uninstall', { skillId })
+  async uninstallDesignSkill(skillId: string): Promise<{ ok: boolean }> {
+    return postJSON('/skills/design/uninstall', { skillId })
   },
 
   // ===== 配置 =====

@@ -1,0 +1,6 @@
+Adapted from design-agent/.agents/skills/huashu-design
+  SKILL.md — condensed for Design Agent Host Contract
+  references/design-styles.md, typography.md, critique-guide.md
+  assets/showcases/*.html + INDEX.md
+
+Omitted (host conflict): video/TTS/HyperFrames, ios_frame single-file React default, fetch_images scripts.

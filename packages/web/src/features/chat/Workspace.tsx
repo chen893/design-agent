@@ -1,12 +1,13 @@
 import { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo, memo, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Send, Loader2, Square, Check, ChevronDown, ChevronUp, X, Copy, ArrowDown, Monitor, Palette, Sparkles } from 'lucide-react'
-import type { ChatSession, Message, AskUserQuestionItem, DesignLibrary } from '../../types'
+import { Send, Loader2, Square, Check, ChevronDown, ChevronUp, X, Copy, ArrowDown, Monitor, Palette, Sparkles, Plus } from 'lucide-react'
+import type { ChatSession, Message, AskUserQuestionItem, DesignLibrary, DesignSkillInfo } from '../../types'
 import { messagePreviewText } from '../../types'
 import { AssistantTurn } from './message'
 import { ComposerEditor, clearComposer, parseComposerMarkup, serializeComposer } from './ComposerEditor'
 import { SessionStatusBanner } from './SessionStatusBanner'
 import { BrandMark } from '../../shared/ui/BrandMark'
+import { DEFAULT_DESIGN_SKILL_ID } from '../skills/createSkillDraft'
 
 /** AskUserQuestion「其他/自定义」选项占位（提交时替换为自由文本） */
 const CUSTOM_OPTION = '__custom__'
@@ -24,6 +25,11 @@ interface Props {
   libraries: DesignLibrary[]
   selectedLibrary?: string
   onSelectLibrary: (id: string | undefined) => void
+  designSkills?: DesignSkillInfo[]
+  selectedDesignSkill?: string
+  onSelectDesignSkill?: (id: string | undefined) => void
+  /** 预填「创建自定义 Skill」草稿 */
+  onCreateDesignSkill?: () => void
   onSend: (text: string, resourcePack?: string) => void | Promise<void>
   onStop: () => void
   onAnswer: (answers: string[]) => Promise<void> | void
@@ -32,13 +38,17 @@ interface Props {
   /** 画布「添加到对话」：插入输入框内联 chip */
   pendingPageInsert?: ComposerAttachment | null
   onPendingPageInsertConsumed?: () => void
+  pendingDraftText?: string | null
+  onPendingDraftConsumed?: () => void
 }
 
 export function Workspace({
   session, messages, pendingQuestion,
   libraries, selectedLibrary, onSelectLibrary,
+  designSkills = [], selectedDesignSkill, onSelectDesignSkill, onCreateDesignSkill,
   onSend, onStop, onAnswer, sending, stopping,
   pendingPageInsert, onPendingPageInsertConsumed,
+  pendingDraftText, onPendingDraftConsumed,
 }: Props) {
   const [composerEmpty, setComposerEmpty] = useState(true)
   const [questionAnswers, setQuestionAnswers] = useState<string[][]>([])
@@ -191,6 +201,8 @@ export function Workspace({
         editorRef={editorRef}
         pendingInsert={pendingPageInsert}
         onPendingInsertConsumed={onPendingPageInsertConsumed}
+        pendingDraftText={pendingDraftText}
+        onPendingDraftConsumed={onPendingDraftConsumed}
         disabled={sending && !isRunning}
         placeholder={
           isWelcome
@@ -212,6 +224,14 @@ export function Workspace({
             onToggle={() => setShowPacks(v => !v)}
             onSelect={(id) => { onSelectLibrary(id); setShowPacks(false) }}
           />
+          {designSkills.length > 0 && onSelectDesignSkill && (
+            <DesignSkillChip
+              skills={designSkills}
+              selectedId={selectedDesignSkill}
+              onSelect={onSelectDesignSkill}
+              onCreate={onCreateDesignSkill}
+            />
+          )}
           <div className="hidden items-center gap-1.5 text-[11px] text-[var(--color-text-faint)] sm:flex">
             <kbd data-slot="ask-kbd">↵</kbd>
             <span>{isRunning ? '排队' : '发送'}</span>
@@ -390,6 +410,213 @@ function LibraryPreviewPane({
       )}
     </div>,
     document.body,
+  )
+}
+
+function DesignSkillChip({
+  skills,
+  selectedId,
+  onSelect,
+  onCreate,
+}: {
+  skills: DesignSkillInfo[]
+  selectedId?: string
+  onSelect: (id: string | undefined) => void
+  onCreate?: () => void
+}) {
+  const activeId = selectedId || DEFAULT_DESIGN_SKILL_ID
+  const active = skills.find((s) => s.id === activeId) || skills[0]
+  const isDefault = activeId === DEFAULT_DESIGN_SKILL_ID
+  const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const [menuPos, setMenuPos] = useState<{ bottom: number; left: number } | null>(null)
+
+  const builtins = useMemo(() => skills.filter((s) => s.source === 'builtin'), [skills])
+  const users = useMemo(() => skills.filter((s) => s.source === 'user'), [skills])
+
+  const triggerLabel = isDefault
+    ? '设计 Skill'
+    : (active?.label || active?.version || active?.name || activeId)
+
+  const updateMenuPos = useCallback(() => {
+    const el = triggerRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    setMenuPos({
+      bottom: window.innerHeight - rect.top + 8,
+      left: rect.left,
+    })
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setMenuPos(null)
+      return
+    }
+    updateMenuPos()
+    window.addEventListener('resize', updateMenuPos)
+    window.addEventListener('scroll', updateMenuPos, true)
+    return () => {
+      window.removeEventListener('resize', updateMenuPos)
+      window.removeEventListener('scroll', updateMenuPos, true)
+    }
+  }, [open, updateMenuPos])
+
+  useEffect(() => {
+    if (!open) return
+    const onDoc = (e: MouseEvent) => {
+      const t = e.target as Node
+      if (triggerRef.current?.contains(t)) return
+      const menu = document.getElementById('design-skill-menu')
+      if (menu?.contains(t)) return
+      setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onDoc)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDoc)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  function pick(id: string) {
+    onSelect(id === DEFAULT_DESIGN_SKILL_ID ? undefined : id)
+    setOpen(false)
+  }
+
+  const menu = open && menuPos
+    ? createPortal(
+      <div
+        id="design-skill-menu"
+        role="listbox"
+        aria-label="设计 Skill"
+        className="fixed z-[80] max-h-72 w-[min(18rem,calc(100vw-1.5rem))] overflow-y-auto rounded-[var(--radius-md)] bg-[var(--color-bg-layer-1)] p-1 shadow-[var(--elevation-floating)]"
+        style={{ bottom: menuPos.bottom, left: menuPos.left }}
+      >
+        {builtins.length > 0 && (
+          <div className="px-2 pt-1.5 pb-1 text-[10px] font-medium tracking-wide text-[var(--color-text-faint)]">
+            内置
+          </div>
+        )}
+        {builtins.map((s) => {
+          const selected = s.id === activeId
+          return (
+            <button
+              key={s.id}
+              type="button"
+              role="option"
+              aria-selected={selected}
+              onClick={() => pick(s.id)}
+              className={`flex w-full flex-col gap-0.5 rounded-[var(--radius-sm)] px-2 py-1.5 text-left ${
+                selected
+                  ? 'bg-[var(--alpha-dark-4)] text-[var(--color-text-base)]'
+                  : 'text-[var(--color-text-muted)] hover:bg-[var(--alpha-dark-4)] hover:text-[var(--color-text-base)]'
+              }`}
+            >
+              <span className="flex items-center justify-between gap-2 text-[12px] font-medium">
+                <span className="truncate">{s.label || s.name}</span>
+                {selected && <Check size={12} className="shrink-0" aria-hidden="true" />}
+              </span>
+              {s.summary && (
+                <span className="line-clamp-2 text-[11px] leading-snug text-[var(--color-text-faint)]">
+                  {s.summary}
+                </span>
+              )}
+            </button>
+          )
+        })}
+        {users.length > 0 && (
+          <>
+            <div data-component="divider" className="my-1" />
+            <div className="px-2 pt-1 pb-1 text-[10px] font-medium tracking-wide text-[var(--color-text-faint)]">
+              自定义
+            </div>
+            {users.map((s) => {
+              const selected = s.id === activeId
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() => pick(s.id)}
+                  className={`flex w-full flex-col gap-0.5 rounded-[var(--radius-sm)] px-2 py-1.5 text-left ${
+                    selected
+                      ? 'bg-[var(--alpha-dark-4)] text-[var(--color-text-base)]'
+                      : 'text-[var(--color-text-muted)] hover:bg-[var(--alpha-dark-4)] hover:text-[var(--color-text-base)]'
+                  }`}
+                >
+                  <span className="flex items-center justify-between gap-2 text-[12px] font-medium">
+                    <span className="truncate">{s.label || s.name}</span>
+                    {selected && <Check size={12} className="shrink-0" aria-hidden="true" />}
+                  </span>
+                  {s.summary && (
+                    <span className="line-clamp-2 text-[11px] leading-snug text-[var(--color-text-faint)]">
+                      {s.summary}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </>
+        )}
+        {onCreate && (
+          <>
+            <div data-component="divider" className="my-1" />
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false)
+                onCreate()
+              }}
+              className="flex w-full items-center gap-1.5 rounded-[var(--radius-sm)] px-2 py-1.5 text-left text-[12px] text-[var(--color-text-base)] hover:bg-[var(--alpha-dark-4)]"
+            >
+              <Plus size={12} aria-hidden="true" />
+              创建自定义 Skill…
+            </button>
+          </>
+        )}
+      </div>,
+      document.body,
+    )
+    : null
+
+  return (
+    <div className="relative flex items-center gap-0.5">
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors ${
+          isDefault
+            ? 'text-[var(--color-text-faint)] hover:bg-[var(--color-bg-layer-2)] hover:text-[var(--color-text-base)]'
+            : 'bg-[var(--color-bg-layer-2)] text-[var(--color-text-base)]'
+        }`}
+        title="选择设计 Skill"
+        aria-label="选择设计 Skill"
+      >
+        <Sparkles size={12} aria-hidden="true" />
+        <span className="hide-on-mobile max-w-[9rem] truncate">{triggerLabel}</span>
+        <ChevronDown size={10} aria-hidden="true" />
+      </button>
+      {!isDefault && (
+        <button
+          type="button"
+          onClick={() => onSelect(undefined)}
+          className="flex h-5 w-5 items-center justify-center rounded text-[var(--color-text-faint)] hover:bg-[var(--alpha-dark-4)] hover:text-[var(--color-text-base)]"
+          aria-label="清除设计 Skill（恢复默认）"
+          title="清除，恢复默认"
+        >
+          <X size={10} aria-hidden="true" />
+        </button>
+      )}
+      {menu}
+    </div>
   )
 }
 

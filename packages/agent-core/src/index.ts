@@ -16,7 +16,36 @@ export {
   PromptQueue,
   type PromptQueueMessage,
 } from './prompt-queue.js'
-export { designServer } from './mcp-tools.js'
+export { designServer, imageToolsServer, generateImageTool } from './mcp-tools.js'
+export {
+  DEFAULT_DESIGN_SKILL_ID,
+  BUILTIN_DESIGN_SKILLS,
+  BUILTIN_DESIGN_SKILL_IDS,
+  SELECTABLE_SOLO_PROTOTYPE_VERSIONS,
+  listDesignSkills,
+  installUserDesignSkill,
+  uninstallUserDesignSkill,
+  sanitizeDesignSkillId,
+  resolveDesignSkill,
+  prepareDesignSkillForRun,
+  skillDeclaresHostContract,
+  isBuiltinDesignSkillId,
+  builtinSkillIdForVersion,
+  writeActiveSkillPointer,
+  BUILTIN_VERSION_COPY,
+  getBuiltinDesignSkillDef,
+} from './design-skills.js'
+export { parseSkillMd } from './skill-md.js'
+export { getUserDesignSkillsRoot } from './paths.js'
+export {
+  hostToolsServer,
+  HOST_TOOL_NAMES,
+  createDesignProjectTool,
+  validateHostContractTool,
+  installDesignSkillTool,
+} from './host-tools.js'
+export { createDesignProject } from './host-contract-scaffold.js'
+export { validateHostContract, resolveProjectDir } from './host-contract-validate.js'
 export {
   evaluateBashPermission,
   logBashPermissionDenied,
@@ -55,9 +84,3 @@ export {
   foldSubagentMessages,
   loadTranscriptMessages,
 } from './transcript.js'
-export {
-  SKILLS_CATALOG,
-  findCatalogSkill,
-  listInstalledSkillsSync,
-  type CatalogSkill,
-} from './skills-catalog.js'

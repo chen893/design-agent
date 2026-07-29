@@ -168,6 +168,11 @@ export function getDesignLibrariesRoot(): string {
   return BUNDLED_DESIGN_LIBRARIES_DIR
 }
 
+/** 用户自定义设计 Skill 根目录：`$DATA_ROOT/design-skills/<id>/` */
+export function getUserDesignSkillsRoot(): string {
+  return join(getDataRoot(), 'design-skills')
+}
+
 /** @deprecated prefer getDataRoot() — value snapshot at first access for compat */
 export const DATA_ROOT = getDataRoot()
 /** @deprecated prefer getSessionsRoot() */
@@ -202,7 +207,6 @@ export function ensureSoloPrototypeSkillLink(): void {
       const current = readlinkSync(linkPath)
       const currentAbs = resolve(PROJECT_SKILLS_DIR, current)
       if (currentAbs === targetAbs) {
-        console.log(`[paths] active design skill solo-prototype@${active.version} → ${desiredRel}`)
         return
       }
       unlinkSync(linkPath)
@@ -224,7 +228,7 @@ export function ensureSoloPrototypeSkillLink(): void {
 export function ensureDataRoot(): void {
   // 注意：getDesignLibrariesRoot() 可能指向仓库 bundled assets（git 共享），
   // 这里不自动 mkdir，避免意外在仓库里创建空目录。bundled 缺失即视为环境问题。
-  for (const dir of [getDataRoot(), getSessionsRoot()]) {
+  for (const dir of [getDataRoot(), getSessionsRoot(), getUserDesignSkillsRoot()]) {
     if (!existsSync(dir)) {
       mkdirSync(dir, { recursive: true })
       console.log(`[paths] created ${dir}`)
@@ -233,7 +237,8 @@ export function ensureDataRoot(): void {
   if (!existsSync(getDesignLibrariesRoot())) {
     console.warn(`[paths] design libraries root missing: ${getDesignLibrariesRoot()}`)
   }
-  ensureSoloPrototypeSkillLink()
+  // 不在此处刷新 skill symlink：listSessions 等热路径会频繁调用 ensureDataRoot。
+  // symlink 由启动 / prepareDesignSkillForRun / listDesignSkills 负责。
 }
 
 export function sessionDir(sessionId: string): string {

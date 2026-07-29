@@ -153,18 +153,20 @@ function emitPartDelta(
   })
 }
 
-/** New SDK assistant uuid → drop prior stream block→part map (indices restart per message). */
+/**
+ * Bind assistant stream uuid (once).
+ *
+ * 部分网关会在同一 content block 内更换 uuid。若因此 clear streamPartIds，
+ * 每个 text/thinking delta 会 ensureStreamPart 出新 part，前端再拼成「一词一行」。
+ *
+ * 真正的下一条 assistant（工具后重启 index）靠 content_block_start 覆盖同 index 的 part id，
+ * 不必在 uuid 变化时清空映射。
+ */
 function bindStreamAssistantUuid(ctx: SdkMessageContext, uuid: string | undefined): void {
   if (!uuid) return
-  if (ctx.streamAssistantUuid.current === uuid) return
-  // null → 首次绑定：保留已按 index 建好的 part 映射（部分网关的 stream_event
-  // 可能晚于首个 delta 才带上 uuid，或 assistant 帧才首次出现 uuid）。
-  // 只有「换了一条 assistant 消息」时才清空。
-  if (ctx.streamAssistantUuid.current != null) {
-    ctx.streamPartIds.clear()
-    ctx.reasoningStartedAt.clear()
+  if (ctx.streamAssistantUuid.current == null) {
+    ctx.streamAssistantUuid.current = uuid
   }
-  ctx.streamAssistantUuid.current = uuid
 }
 
 function ensureStreamPart(
