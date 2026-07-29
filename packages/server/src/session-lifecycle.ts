@@ -9,7 +9,6 @@
 import {
   updateSession,
   getSession,
-  replaceSession,
   readWorkspaceProjectName,
 } from '@design-agent/agent-core'
 import type {
@@ -89,20 +88,13 @@ async function writeEnd(
   void opts?.assistantMsgId
   void opts?.outcome
   occupancyBySession.delete(sessionId)
-  const current = await getSession(sessionId)
-  if (!current) return undefined
-
-  const next: ChatSession = {
-    ...current,
+  const updated = await updateSession(sessionId, {
     status: statusForEndedReason(reason),
     endedReason: reason,
     endedAt: Date.now(),
-    updatedAt: Date.now(),
-  }
-  if (message) next.endedMessage = message.slice(0, 500)
-  else delete next.endedMessage
-
-  const updated = await replaceSession(next)
+    endedMessage: message ? message.slice(0, 500) : undefined,
+  })
+  if (!updated) return undefined
   return publish(sessionId, updated)
 }
 
@@ -119,8 +111,8 @@ export async function syncSessionTitleFromWorkspace(sessionId: string): Promise<
     if (!name || name === session.title) return
     const updated = await updateSession(sessionId, { title: name })
     if (updated) await publish(sessionId, updated)
-  } catch {
-    // 标题同步失败不影响主流程
+  } catch (err) {
+    console.warn(`[session-lifecycle] title sync failed for ${sessionId}:`, (err as Error).message)
   }
 }
 
@@ -237,13 +229,12 @@ export async function markStartFailed(
 export function classifyAgentFailure(
   err: Error,
   opts?: { interruptReason?: string | null; wasStopped?: boolean },
-): 'user_stop' | 'shutdown' | 'watchdog' | 'api_error' | 'agent_error' | 'abort_noise' {
+): 'user_stop' | 'shutdown' | 'watchdog' | 'api_error' | 'agent_error' {
   if (opts?.wasStopped || opts?.interruptReason === 'user') return 'user_stop'
   if (opts?.interruptReason === 'shutdown') return 'shutdown'
   if (opts?.interruptReason === 'watchdog') return 'watchdog'
 
   const msg = err.message || ''
-  if (/signal is aborted|AbortError|aborted without reason/i.test(msg)) return 'abort_noise'
   if (/看门狗|watchdog/i.test(msg)) return 'watchdog'
   if (/API Error|overloaded|rate_limit|529|429|Connection closed|stream closed/i.test(msg)) {
     return 'api_error'

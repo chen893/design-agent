@@ -413,3 +413,26 @@ describe('assistant stop_reason=error', () => {
     expect(events.filter((e) => e.type === 'error')).toHaveLength(0)
   })
 })
+
+describe('provider terminal abort', () => {
+  it.each(['aborted_streaming', 'aborted_tools'])('%s emits a terminal AGENT_FAILED event', async (terminalReason) => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((e) => events.push(e))
+
+    await handleSDKMessage(
+      {
+        type: 'result',
+        subtype: 'error_during_execution',
+        terminal_reason: terminalReason,
+        result: 'provider stopped before completing the turn',
+        errors: [],
+        session_id: 'c1',
+      } as any,
+      ctx,
+    )
+
+    const errors = events.filter((e): e is Extract<SSEEvent, { type: 'error' }> => e.type === 'error')
+    expect(errors).toHaveLength(1)
+    expect(errors[0]?.data.error).toMatchObject({ code: 'AGENT_FAILED' })
+  })
+})

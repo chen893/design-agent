@@ -1,7 +1,7 @@
 /**
  * Host Contract — 平台拥有的画布 / 落盘最小契约。
  *
- * Skill（solo-prototype 或用户自定义）可自由改美学与流程，但产物必须满足本契约，
+ * Skill（内置或用户自定义）可自由改美学与流程，但产物必须满足本契约，
  * 否则画布预览与 session 恢复不可靠。详见 docs/host-contract.md。
  */
 import { z } from 'zod'

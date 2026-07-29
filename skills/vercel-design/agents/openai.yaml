@@ -1,0 +1,4 @@
+interface:
+  display_name: "Vercel Design"
+  short_description: "Use official Vercel guidelines for polished report websites"
+  default_prompt: "Use $vercel-design to create a Vercel-authored responsive report page."

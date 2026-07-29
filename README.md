@@ -1,6 +1,6 @@
 # Design Agent (local)
 
-基于 Claude Agent SDK 的本地 Design Agent：编排 `solo-design` skill，产出 `.design` / HTML，并在 Web 画布预览。
+基于 Claude Agent SDK 的本地 Design Agent：编排可插拔 Design Skill，产出 `.design` / HTML，并在 Web 画布预览。
 
 架构说明见 [docs/architecture.md](./docs/architecture.md)。
 
@@ -72,7 +72,8 @@ pnpm dev
 | `packages/server` | Express HTTP / SSE 适配层 |
 | `packages/agent-core` | Agent / MCP / scanner / 文件 SessionStore（无 Express） |
 | `packages/shared` | 前后端共享类型与 `AppErrorBody` |
-| `skills/solo-design` | Vendor 进仓的设计 skill |
+| `skills/<id>` | 会话可选的内置 Design Skill |
+| `skills/_archive` | 不再被运行时加载的历史 Skill |
 
 ## 数据目录
 
@@ -86,7 +87,9 @@ workspace/    # .design / pages
 
 开发数据可随时删除 `.data` 重置；**不保证**迁移旧的 `packages/.workspaces`。
 
-## 同步 skill
+## 同步归档 Skill
+
+仅用于维护历史 `solo-design` 快照；同步目标在 `skills/_archive/solo-design`，不会进入运行时。
 
 ```bash
 ./scripts/sync-skill.sh

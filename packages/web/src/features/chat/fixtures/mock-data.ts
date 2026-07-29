@@ -50,7 +50,7 @@ export function getMockData(): {
       parentToolUseId: null,
       state: {
         status: 'completed',
-        input: { file_path: 'skills/solo-design/SKILL.md' },
+        input: { file_path: 'skills/claude-design/SKILL.md' },
         output: '…skill content…',
       },
     },

@@ -5,111 +5,19 @@ import {
   existsSync,
   readFileSync,
   writeFileSync,
-  lstatSync,
-  readlinkSync,
-  realpathSync,
+  symlinkSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 describe('paths', () => {
-  it('resolves SOLO_PROTOTYPE_SKILL_DIR as the latest solo-prototype@*', async () => {
-    const {
-      SOLO_PROTOTYPE_SKILL_DIR,
-      SOLO_PROTOTYPE_VERSION,
-      REPO_ROOT,
-      SKILLS_DIR,
-      PROTOTYPE_SCRIPT_DIR,
-      ALLOWED_SCRIPT_DIRS,
-      SKILL_ROOT,
-      resolveActiveSoloPrototype,
-    } = await import('../src/paths.js')
-    const active = resolveActiveSoloPrototype(SKILLS_DIR)
-    expect(SOLO_PROTOTYPE_VERSION).toBe(active.version)
-    expect(SOLO_PROTOTYPE_SKILL_DIR).toBe(active.dir)
-    expect(SOLO_PROTOTYPE_SKILL_DIR).toBe(join(REPO_ROOT, 'skills', `solo-prototype@${active.version}`))
-    expect(existsSync(join(SOLO_PROTOTYPE_SKILL_DIR, 'SKILL.md'))).toBe(true)
-    expect(PROTOTYPE_SCRIPT_DIR).toBe(join(SOLO_PROTOTYPE_SKILL_DIR, 'script'))
-    expect(existsSync(join(PROTOTYPE_SCRIPT_DIR, 'scan-minimal.mjs'))).toBe(true)
-    expect(existsSync(join(PROTOTYPE_SCRIPT_DIR, 'apply-theme-head.mjs'))).toBe(true)
-    expect(ALLOWED_SCRIPT_DIRS).toEqual([PROTOTYPE_SCRIPT_DIR])
-    expect(SKILL_ROOT).toBe(SOLO_PROTOTYPE_SKILL_DIR)
-  })
-
-  it('compareSemver / listSoloPrototypeVersions pick highest version', async () => {
-    const {
-      compareSemver,
-      listSoloPrototypeVersions,
-      resolveActiveSoloPrototype,
-      parseSoloPrototypeDirName,
-    } = await import('../src/paths.js')
-
-    expect(compareSemver('0.11', '0.2')).toBe(1)
-    expect(compareSemver('0.2', '0.11')).toBe(-1)
-    expect(compareSemver('0.2.1', '0.2')).toBe(1)
-    expect(compareSemver('0.1', '0.1')).toBe(0)
-    expect(parseSoloPrototypeDirName('solo-prototype@0.1')).toBe('0.1')
-    expect(parseSoloPrototypeDirName('solo-prototype')).toBeNull()
-    expect(parseSoloPrototypeDirName('solo-design')).toBeNull()
-
-    const tmp = mkdtempSync(join(tmpdir(), 'solo-proto-versions-'))
-    try {
-      mkdirSync(join(tmp, 'solo-prototype@0.1'))
-      mkdirSync(join(tmp, 'solo-prototype@0.2'))
-      mkdirSync(join(tmp, 'solo-prototype@0.11'))
-      mkdirSync(join(tmp, 'solo-prototype')) // bare — ignored
-      mkdirSync(join(tmp, 'solo-design'))
-      writeFileSync(join(tmp, 'solo-prototype@0.2', 'SKILL.md'), '# 0.2\n')
-
-      const listed = listSoloPrototypeVersions(tmp)
-      expect(listed.map((v) => v.version)).toEqual(['0.1', '0.2', '0.11'])
-      expect(resolveActiveSoloPrototype(tmp).version).toBe('0.11')
-      expect(resolveActiveSoloPrototype(tmp).dirName).toBe('solo-prototype@0.11')
-    } finally {
-      rmSync(tmp, { recursive: true, force: true })
-    }
-  })
-
-  it('ensureSoloPrototypeSkillLink points at active version and replaces non-symlink copies', async () => {
-    const paths = await import('../src/paths.js')
-    const { ensureSoloPrototypeSkillLink, SOLO_PROTOTYPE_SKILL_LINK, PROJECT_SKILLS_DIR } = paths
-
-    mkdirSync(PROJECT_SKILLS_DIR, { recursive: true })
-    rmSync(SOLO_PROTOTYPE_SKILL_LINK, { recursive: true, force: true })
-    mkdirSync(SOLO_PROTOTYPE_SKILL_LINK, { recursive: true })
-    writeFileSync(join(SOLO_PROTOTYPE_SKILL_LINK, 'SKILL.md'), '# stale copy\n')
-    expect(lstatSync(SOLO_PROTOTYPE_SKILL_LINK).isSymbolicLink()).toBe(false)
-
-    ensureSoloPrototypeSkillLink()
-
-    expect(existsSync(join(SOLO_PROTOTYPE_SKILL_LINK, 'SKILL.md'))).toBe(true)
-    expect(lstatSync(SOLO_PROTOTYPE_SKILL_LINK).isSymbolicLink()).toBe(true)
-    expect(realpathSync(SOLO_PROTOTYPE_SKILL_LINK)).toBe(realpathSync(paths.SOLO_PROTOTYPE_SKILL_DIR))
-    expect(readlinkSync(SOLO_PROTOTYPE_SKILL_LINK)).toContain(`solo-prototype@${paths.SOLO_PROTOTYPE_VERSION}`)
-    expect(paths.SOLO_PROTOTYPE_VERSION).toBe(paths.resolveActiveSoloPrototype().version)
-  })
-
-  it('refreshActiveSoloPrototype re-binds after a newer version appears', async () => {
-    const paths = await import('../src/paths.js')
-    const tmp = mkdtempSync(join(tmpdir(), 'solo-proto-refresh-'))
-    try {
-      mkdirSync(join(tmp, 'solo-prototype@0.1'))
-      writeFileSync(join(tmp, 'solo-prototype@0.1', 'SKILL.md'), '# 0.1\n')
-      paths.refreshActiveSoloPrototype(tmp)
-      expect(paths.SOLO_PROTOTYPE_VERSION).toBe('0.1')
-
-      mkdirSync(join(tmp, 'solo-prototype@0.2'))
-      writeFileSync(join(tmp, 'solo-prototype@0.2', 'SKILL.md'), '# 0.2\n')
-      paths.refreshActiveSoloPrototype(tmp)
-      expect(paths.SOLO_PROTOTYPE_VERSION).toBe('0.2')
-      expect(paths.SOLO_PROTOTYPE_SKILL_DIR).toBe(join(tmp, 'solo-prototype@0.2'))
-      expect(paths.PROTOTYPE_SCRIPT_DIR).toBe(join(tmp, 'solo-prototype@0.2', 'script'))
-      expect(paths.ALLOWED_SCRIPT_DIRS).toEqual([paths.PROTOTYPE_SCRIPT_DIR])
-    } finally {
-      rmSync(tmp, { recursive: true, force: true })
-      paths.refreshActiveSoloPrototype()
-    }
+  it('resolves active and archived skill roots without loading legacy skills', async () => {
+    const { REPO_ROOT, SKILLS_DIR } = await import('../src/paths.js')
+    expect(SKILLS_DIR).toBe(join(REPO_ROOT, 'skills'))
+    expect(existsSync(join(SKILLS_DIR, 'claude-design', 'SKILL.md'))).toBe(true)
+    expect(existsSync(join(SKILLS_DIR, 'vercel-design', 'SKILL.md'))).toBe(true)
+    expect(existsSync(join(SKILLS_DIR, '_archive', 'solo-prototype@0.6', 'SKILL.md'))).toBe(true)
   })
 })
 
@@ -149,6 +57,24 @@ describe('session-store', () => {
 
     await store.deleteSession(session.id)
     expect(await store.getSession(session.id)).toBeUndefined()
+  })
+
+  it('serializes concurrent patches without losing unrelated fields', async () => {
+    const store = await import('../src/session-store/index.js')
+    const session = await store.createSession('并发写入')
+
+    const writes = await Promise.allSettled([
+      store.updateSession(session.id, { claudeSessionId: 'claude-1' }),
+      store.updateSession(session.id, { designLibrary: 'library-1' }),
+      store.updateSession(session.id, { designSkillId: 'skill-1' }),
+    ])
+
+    expect(writes.every(result => result.status === 'fulfilled')).toBe(true)
+    expect(await store.getSession(session.id)).toMatchObject({
+      claudeSessionId: 'claude-1',
+      designLibrary: 'library-1',
+      designSkillId: 'skill-1',
+    })
   })
 })
 
@@ -250,31 +176,78 @@ describe('empty main gate + resume hint', () => {
 })
 
 describe('bash-script-policy', () => {
-  it('allows non-node bash and solo-prototype official scripts', async () => {
+  it('allows non-node bash and current design Skill scripts', async () => {
     const { evaluateBashPermission, ALLOWED_SKILL_SCRIPTS } = await import('../src/bash-script-policy.js')
-    const { PROTOTYPE_SCRIPT_DIR } = await import('../src/paths.js')
+    const { resolveDesignSkill } = await import('../src/design-skills.js')
+    const scriptDir = resolveDesignSkill('claude-design').scriptDir!
 
     expect(evaluateBashPermission('mkdir -p pages').allow).toBe(true)
-    expect(evaluateBashPermission(`node ${PROTOTYPE_SCRIPT_DIR}/apply-theme-head.mjs a.css b.html --replace-head`).allow).toBe(true)
-    expect(evaluateBashPermission(`node ${PROTOTYPE_SCRIPT_DIR}/scan-minimal.mjs /tmp/proj --expected-pages=4`).allow).toBe(true)
+    expect(evaluateBashPermission(`node ${scriptDir}/apply-theme-head.mjs a.css b.html --replace-head`, undefined, [scriptDir]).allow).toBe(true)
+    expect(evaluateBashPermission(`node ${scriptDir}/scan-minimal.mjs /tmp/proj --expected-pages=4`, undefined, [scriptDir]).allow).toBe(true)
     expect(ALLOWED_SKILL_SCRIPTS).toContain('apply-theme-head.mjs')
     expect(ALLOWED_SKILL_SCRIPTS).toContain('scan-minimal.mjs')
   })
 
-  it('denies inline node, solo-design scripts, and non-allowlisted scripts', async () => {
+  it('denies inline node, archived scripts, and non-allowlisted scripts', async () => {
     const { evaluateBashPermission } = await import('../src/bash-script-policy.js')
-    const { SCRIPT_DIR } = await import('../src/paths.js')
+    const { REPO_ROOT } = await import('../src/paths.js')
 
     const inline = evaluateBashPermission(`node -e "console.log(1)"`)
     expect(inline.allow).toBe(false)
     if (!inline.allow) expect(inline.reason).toMatch(/inline node/)
 
-    const legacy = evaluateBashPermission(`node ${SCRIPT_DIR}/fill-html-head.mjs a.css b.html`)
+    const archivedScript = join(REPO_ROOT, 'skills', '_archive', 'solo-design', 'script', 'fill-html-head.mjs')
+    const legacy = evaluateBashPermission(`node ${archivedScript} a.css b.html`)
     expect(legacy.allow).toBe(false)
 
     const other = evaluateBashPermission('node /tmp/evil.mjs')
     expect(other.allow).toBe(false)
     if (!other.allow) expect(other.reason).toMatch(/not in allowlist|outside skill script dirs/)
+  })
+
+  it('denies node preload and loader flags before an allowlisted script', async () => {
+    const { evaluateBashPermission } = await import('../src/bash-script-policy.js')
+    const { resolveDesignSkill } = await import('../src/design-skills.js')
+    const scriptDir = resolveDesignSkill('claude-design').scriptDir!
+    const script = `${scriptDir}/scan-minimal.mjs`
+
+    for (const command of [
+      `node --require /tmp/evil.js ${script}`,
+      `node -r /tmp/evil.js ${script}`,
+      `node --import=/tmp/evil.js ${script}`,
+      `node --loader /tmp/evil.mjs ${script}`,
+    ]) {
+      const result = evaluateBashPermission(command)
+      expect(result.allow, command).toBe(false)
+      if (!result.allow) expect(result.reason).toMatch(/preload|loader|import/)
+    }
+  })
+})
+
+describe('workspace path safety', () => {
+  it('accepts workspace aliases and rejects traversal, prefix collisions, and symlinks', async () => {
+    const { resolveWorkspacePath } = await import('../src/path-safety.js')
+    const root = mkdtempSync(join(tmpdir(), 'path-safety-'))
+    const workspace = join(root, 'workspace')
+    const outside = join(root, 'workspace-evil')
+    mkdirSync(workspace)
+    mkdirSync(outside)
+    writeFileSync(join(outside, 'secret.txt'), 'secret')
+    symlinkSync(join(outside, 'secret.txt'), join(workspace, 'file-link'))
+    symlinkSync(outside, join(workspace, 'dir-link'))
+
+    try {
+      expect(resolveWorkspacePath(workspace, '/workspace/pages/new.html')).toMatchObject({
+        ok: true,
+        path: join(workspace, 'pages', 'new.html'),
+      })
+      expect(resolveWorkspacePath(workspace, '../workspace-evil/secret.txt').ok).toBe(false)
+      expect(resolveWorkspacePath(workspace, join(outside, 'secret.txt')).ok).toBe(false)
+      expect(resolveWorkspacePath(workspace, join(workspace, 'file-link'), { mustExist: true }).ok).toBe(false)
+      expect(resolveWorkspacePath(workspace, join(workspace, 'dir-link', 'new.txt')).ok).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

@@ -3,12 +3,12 @@
  *
  * 架构分层（方案 §1.1）：
  *   接入层 → 编排层（Main Agent） → 执行层
- *         → 资源层（最新 solo-prototype@* + design_libraries） → 沙箱与会话层
+ *         → 资源层（当前 Design Skill + design_libraries） → 沙箱与会话层
  *
  * 本文件只关心 query 的启停与生命周期，消息解析在 sdk-message-handler.ts，
  * 工具：host-tools.ts（Host Contract）+ mcp-tools.ts（生图）；prompt 在 agent-definitions.ts，扫描在 workspace-scanner.ts。
  *
- * 主 Agent：Skill 工具加载 solo-prototype（扫描 skills/solo-prototype@* 取最新），
+ * 主 Agent：Skill 工具仅加载当前会话选中的 Design Skill，
  * 直写 .design / CSS / HTML；官方脚本仅 active 版本 script/*.mjs。
  */
 import {
@@ -26,8 +26,8 @@ import {
   PROJECT_ROOT,
   getDesignLibrariesRoot,
 } from './paths.js'
-import { designServer } from './mcp-tools.js'
-import { hostToolsServer, HOST_TOOL_NAMES } from './host-tools.js'
+import { createImageToolsServer } from './mcp-tools.js'
+import { createHostToolsServer, HOST_TOOL_NAMES } from './host-tools.js'
 import {
   prepareDesignSkillForRun,
   writeActiveSkillPointer,
@@ -38,6 +38,7 @@ import {
   evaluateBashPermission,
   logBashPermissionDenied,
 } from './bash-script-policy.js'
+import { resolveWorkspacePath } from './path-safety.js'
 import {
   buildAppendPrompt, buildAdditionalDirectories,
 } from './agent-definitions.js'
@@ -146,7 +147,7 @@ function loadAgentRuntimeConfig(): {
 // 因此 Bash / AskUserQuestion / 裸 Skill 故意不列入 allowedTools：
 // - Bash：在 canUseTool 里做官方脚本白名单
 // - AskUserQuestion：必须走 UI 答案注入
-// - Skill：由 options.skills 注入 Skill(solo-prototype)；未列出的落到 canUseTool 拒绝
+// - Skill：由 options.skills 注入当前 Design Skill；未列出的落到 canUseTool 拒绝
 
 /**
  * 权限审批闸门。
@@ -221,6 +222,25 @@ function createPermissionGate(args: {
       return { behavior: 'allow' as const, updatedInput: input, toolUseID }
     }
 
+    if (toolName === 'Write' || toolName === 'Edit') {
+      const requestedPath = typeof input.file_path === 'string' ? input.file_path : ''
+      const resolved = resolveWorkspacePath(workspacePath, requestedPath, {
+        mustExist: toolName === 'Edit',
+      })
+      if (!resolved.ok) {
+        return {
+          behavior: 'deny' as const,
+          message: `${toolName} denied: ${resolved.error}`,
+          toolUseID,
+        }
+      }
+      return {
+        behavior: 'allow' as const,
+        updatedInput: { ...input, file_path: resolved.path },
+        toolUseID,
+      }
+    }
+
     // Skill 白名单兜底：skills 选项负责 listing + Skill(name) 自动批准；
     // 未批准的 Skill 调用落到此处时一律拒绝（含辅助市场 skill、plugin skills）。
     if (toolName === 'Skill') {
@@ -255,7 +275,7 @@ export interface AgentRunOptions {
   userMessage: string
   workspacePath: string
   designLibrary?: string
-  /** 会话选用的设计 Skill；缺省为 solo-prototype */
+  /** 会话选用的设计 Skill；缺省为 claude-design */
   designSkillId?: string
   /** Claude SDK session to resume; omit for a fresh session */
   claudeSessionId?: string
@@ -446,7 +466,9 @@ export async function runDesignAgent(opts: AgentRunOptions): Promise<AgentRunHan
       abort: () => { void interrupt('user') },
       streamInput: async (msg: any) => {
         // 保留兼容：通过 enqueue 注入而非 streamInput（避免关闭 stdin）
-        promptQueue.enqueue(msg)
+        if (!promptQueue.enqueue(msg)) {
+          throw new Error('PromptQueue is closed; streamInput message was not accepted')
+        }
       },
       get status() { return status },
       settled,
@@ -494,14 +516,14 @@ function buildSdkOptions(args: SdkOptionsArgs): Options {
     skills: skillNames,
     tools: { type: 'preset', preset: 'claude_code' },
     allowedTools: [
-      'Read', 'Write', 'Edit', 'Glob', 'Grep',
+      'Read', 'Glob', 'Grep',
       'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList',
       ...HOST_TOOL_NAMES,
       'mcp__design_agent__generate_image',
     ],
     mcpServers: {
-      host: hostToolsServer,
-      'design-agent': designServer,
+      host: createHostToolsServer(args.workspacePath),
+      'design-agent': createImageToolsServer(args.workspacePath),
     },
     permissionMode: 'default',
     canUseTool: createPermissionGate({
@@ -695,8 +717,8 @@ function consumeMessageStream(args: ConsumeStreamArgs): Promise<void> {
           onDone(donePayload())
         }
       } else if (e.name === 'AbortError' || abortController.signal.aborted) {
-        console.log(`[agent] SDK query aborted for session ${sessionId}`)
-        onDone(donePayload())
+        console.error(`[agent] SDK query aborted without host interrupt for session ${sessionId}`)
+        onError(e)
       } else {
         // Resume miss: clear stored id so next turn starts fresh
         if (/not found|unknown session|no such session|resume/i.test(e.message) && claudeSessionIdRef.current) {

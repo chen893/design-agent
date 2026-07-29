@@ -5,7 +5,6 @@
  * 只允许当前设计 Skill 的 script/ 下官方 .mjs（+ 可选 extraScriptDirs）。
  */
 import { basename, isAbsolute, normalize, resolve, sep } from 'node:path'
-import { ALLOWED_SCRIPT_DIRS } from './paths.js'
 
 export const ALLOWED_SKILL_SCRIPTS = [
   'apply-theme-head.mjs',
@@ -20,6 +19,7 @@ export type BashPermissionResult =
 
 const NODE_SCRIPT_RE = /\b(?:node|nodejs)\s+((?!-)[^\s;&|]+)/gi
 const NODE_INLINE_RE = /\b(?:node|nodejs)\s+(?:-[ep]|--eval|--print)\b/i
+const NODE_PRELOAD_RE = /\b(?:node|nodejs)\b[^;&|]*(?:^|\s)(?:-r|--require|--import|--loader|--experimental-loader)(?:\s|=|$)/i
 
 function isPathInsideDir(filePath: string, dir: string): boolean {
   const resolvedFile = resolve(filePath)
@@ -55,6 +55,13 @@ export function evaluateBashPermission(
     }
   }
 
+  if (NODE_PRELOAD_RE.test(trimmed)) {
+    return {
+      allow: false,
+      reason: 'node preload/import/loader flags are not allowed; use official skill scripts only',
+    }
+  }
+
   const scriptArgs = extractNodeScriptArgs(trimmed)
   if (scriptArgs.length === 0) {
     return { allow: true }
@@ -62,7 +69,7 @@ export function evaluateBashPermission(
 
   const matched: string[] = []
   const base = cwd && cwd.trim() ? cwd : process.cwd()
-  const allowedDirs = [...ALLOWED_SCRIPT_DIRS, ...extraScriptDirs]
+  const allowedDirs = [...extraScriptDirs]
   const allowedDirsHint = allowedDirs.join(' | ')
 
   for (const arg of scriptArgs) {

@@ -37,5 +37,23 @@ export function mergeAssistantTextChunks(chunks: string[]): string {
     }
     merged.push(chunk)
   }
-  return merged.join('').trim()
+  let result = merged[0]!
+  for (let i = 1; i < merged.length; i++) {
+    const next = merged[i]!
+    result += textChunkSeparator(result, next) + next
+  }
+  return result.trim()
+}
+
+function textChunkSeparator(previous: string, next: string): '' | '\n\n' {
+  if (/\s$/.test(previous) || /^\s/.test(next)) return ''
+
+  // CJK streaming deltas commonly contain one or two characters without a leading space.
+  // Longer blocks are treated as independent content so Markdown paragraphs keep boundaries.
+  const hasCjk = /[\u3400-\u9fff]/
+  if ((hasCjk.test(previous) || hasCjk.test(next)) && Math.min(previous.length, next.length) <= 2) {
+    return ''
+  }
+  if (/^[\p{P}\p{S}]+$/u.test(next)) return ''
+  return '\n\n'
 }

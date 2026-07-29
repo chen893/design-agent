@@ -20,7 +20,7 @@ import {
   withToolProgress,
 } from './part-builders.js'
 import { scanAndEmitPageGenerated, emitHtmlWriteCanvasEvents } from './workspace-scanner.js'
-import { normalizeDesignDeviceType } from './project-device.js'
+import { normalizeDesignDeviceType, readProjectDeviceType } from './project-device.js'
 import {
   extractAgentIdFromToolResult,
   recordAgentDispatchId,
@@ -511,10 +511,27 @@ function handleUserMessage(msg: SDKMessage, ctx: SdkMessageContext): void {
       handleSubAgentToolResult(updated, toolUseId, ctx)
     } else if (toolName === 'TaskOutput') {
       handleTaskOutputToolResult(updated, toolUseId, ctx)
+    } else if (
+      toolName === 'mcp__host__create_design_project'
+      && updated.state.status === 'completed'
+    ) {
+      handleCreateDesignProjectResult(ctx)
     } else if (updated.state.status === 'error') {
       handleToolResultError(updated, toolName, ctx)
     }
   }
+}
+
+function handleCreateDesignProjectResult(ctx: SdkMessageContext): void {
+  // Host MCP writes files directly, so it bypasses the SDK Write side-channel.
+  // Re-read the authoritative .design before emitting the complete page inventory.
+  ctx.projectDeviceType.current = readProjectDeviceType(ctx.workspacePath)
+  scanAndEmitPageGenerated(
+    ctx.workspacePath,
+    ctx.generatedFiles,
+    ctx.onEvent,
+    ctx.projectDeviceType.current,
+  )
 }
 
 function handleSubAgentToolResult(part: ToolPart, toolUseId: string, ctx: SdkMessageContext): void {
@@ -702,7 +719,14 @@ function handleMainAgentError(
   console.error(`[agent] result error [${subtype}] terminal=${terminalReason || 'n/a'}:`, detail.slice(0, 1000))
 
   if (terminalReason === 'aborted_streaming' || terminalReason === 'aborted_tools') {
-    console.log(`[agent] terminal_reason=${terminalReason}, skipping SSE error event`)
+    const message = '模型生成被服务端中断，请重试'
+    ctx.turnSummary.current = message
+    ctx.onEvent({
+      type: 'error',
+      data: {
+        error: appError('AGENT_FAILED', message, detail || terminalReason),
+      },
+    })
     return
   }
 

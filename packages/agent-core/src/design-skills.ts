@@ -1,6 +1,6 @@
 /**
  * 可插拔设计 Skill：
- * - 内置：skills/{claude-design|design-prompts|huashu-design|od-craft}
+ * - 内置：skills/{claude-design|design-prompts|huashu-design|od-craft|vercel-design}
  * - 用户：`$DATA_ROOT/design-skills/<id>/`（由 Agent 经 host tool 安装，非 UI 粘贴）
  */
 import {
@@ -21,9 +21,7 @@ import {
   PROJECT_SKILLS_DIR,
   SKILLS_DIR,
   ensureDataRoot,
-  ensureSoloPrototypeSkillLink,
   getUserDesignSkillsRoot,
-  parseSoloPrototypeDirName,
 } from './paths.js'
 import { parseSkillMd } from './skill-md.js'
 
@@ -32,6 +30,7 @@ export type BuiltinDesignSkillId =
   | 'design-prompts'
   | 'huashu-design'
   | 'od-craft'
+  | 'vercel-design'
 
 export type BuiltinDesignSkillDef = {
   id: BuiltinDesignSkillId
@@ -42,7 +41,7 @@ export type BuiltinDesignSkillDef = {
   examplePrompt: string
 }
 
-/** 面向用户的四个内置设计 Skill（替换旧 solo-prototype@0.4/0.5/0.6） */
+/** 面向用户的内置设计 Skill（替换旧 solo-prototype@*） */
 export const BUILTIN_DESIGN_SKILLS: readonly BuiltinDesignSkillDef[] = [
   {
     id: 'claude-design',
@@ -71,6 +70,13 @@ export const BUILTIN_DESIGN_SKILLS: readonly BuiltinDesignSkillDef[] = [
     label: 'OD 品位',
     summary: '抗 AI-slop 的落地页/产品 UI 品位与自审，偏生产级前端感',
     examplePrompt: '做一版抗模板感的精品落地页，面向设计意识强的受众',
+  },
+  {
+    id: 'vercel-design',
+    dirName: 'vercel-design',
+    label: 'Vercel Design',
+    summary: '官方 Vercel 品牌与报告设计规范；Geist、黑白主题、数据叙事与决策页',
+    examplePrompt: '按 Vercel 官方设计系统做一份响应式性能分析报告页',
   },
 ] as const
 
@@ -107,6 +113,12 @@ function truncateSummary(text: string, max = 72): string {
 /** 用户 skillId：字母数字/下划线/连字符；不可占用内置 id */
 const USER_SKILL_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i
 const LEGACY_SOLO_PROTOTYPE_RE = /^solo-prototype@(\d+\.\d+(?:\.\d+)?)$/i
+
+/** @deprecated 仅供旧调用方解析历史目录名。 */
+export function parseSoloPrototypeDirName(dirName: string): string | null {
+  const match = LEGACY_SOLO_PROTOTYPE_RE.exec(dirName)
+  return match?.[1] ?? null
+}
 
 /** Host Contract 声明：SKILL.md 须提及（frontmatter 或正文） */
 const HOST_CONTRACT_MARK =
@@ -223,12 +235,6 @@ function readSkillMeta(skillDir: string, fallbackId: string): { name: string; de
 
 export function listDesignSkills(): DesignSkillInfo[] {
   ensureDataRoot()
-  // 刷新遗留 solo-prototype 扫描绑定（bash 策略等仍可能引用）
-  try {
-    ensureSoloPrototypeSkillLink()
-  } catch {
-    // 无 solo-prototype@* 时忽略；命名内置不依赖它
-  }
   const out: DesignSkillInfo[] = []
 
   for (const def of listPresentBuiltins()) {
@@ -402,5 +408,3 @@ export function writeActiveSkillPointer(workspacePath: string, skill: ResolvedDe
 export function resolveLatestSelectableBuiltinId(): string {
   return DEFAULT_DESIGN_SKILL_ID
 }
-
-export { parseSoloPrototypeDirName }

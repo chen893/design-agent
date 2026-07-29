@@ -21,6 +21,7 @@ import {
 } from '../../device'
 import { highlightHtml } from './highlight'
 import { injectPreviewBase } from './preview-base'
+import { errorToastMessage } from '../../shared/lib/errors'
 
 interface Props {
   html: string
@@ -30,6 +31,7 @@ interface Props {
   onPreviewChange?: (html: string) => void
   onCloseMobile?: () => void
   onAddToConversation?: (page: CanvasPage) => void
+  showToast?: (type: 'error' | 'success' | 'info', message: string, detail?: string) => void
 }
 
 function isEmptyHtml(html: string | undefined): boolean {
@@ -51,7 +53,7 @@ function syntheticPage(html: string): CanvasPage {
 // 画布根：画廊画布（所有页面铺开 + 平移缩放）+ 全屏预览
 // ============================================================================
 
-export function PreviewCanvas({ html, canvasPages, isRunning, session, onPreviewChange, onCloseMobile, onAddToConversation }: Props) {
+export function PreviewCanvas({ html, canvasPages, isRunning, session, onPreviewChange, onCloseMobile, onAddToConversation, showToast }: Props) {
   const [reloadKey, setReloadKey] = useState(0)
   const [fullscreenPageId, setFullscreenPageId] = useState<string | null>(null)
   const [adHocPage, setAdHocPage] = useState<CanvasPage | null>(null)
@@ -149,7 +151,7 @@ export function PreviewCanvas({ html, canvasPages, isRunning, session, onPreview
               <RefreshCw size={13} aria-hidden="true" />
             </button>
           )}
-          {session && <FilesButton session={session} onOpenFile={handleOpenFile} />}
+          {session && <FilesButton session={session} onOpenFile={handleOpenFile} showToast={showToast} />}
           {onCloseMobile && (
             <button
               onClick={onCloseMobile}
@@ -557,9 +559,10 @@ function ErrorCard({ error }: { error?: string }) {
 // 文件浏览（顶栏按钮 + 弹出列表）
 // ============================================================================
 
-function FilesButton({ session, onOpenFile }: {
+function FilesButton({ session, onOpenFile, showToast }: {
   session: ChatSession
   onOpenFile: (path: string, content: string) => void
+  showToast?: Props['showToast']
 }) {
   const [showFiles, setShowFiles] = useState(false)
   const [files, setFiles] = useState<string[]>([])
@@ -568,7 +571,9 @@ function FilesButton({ session, onOpenFile }: {
     try {
       const list = await api.getWorkspaceFiles(session.id, '/workspace')
       setFiles(list)
-    } catch { /* ignore */ }
+    } catch (error) {
+      showToast?.('error', errorToastMessage(error, '加载文件列表失败'))
+    }
   }
 
   async function handleFileClick(path: string) {
@@ -576,7 +581,9 @@ function FilesButton({ session, onOpenFile }: {
       const content = await api.readFile(session.id, path)
       onOpenFile(path, content)
       setShowFiles(false)
-    } catch { /* ignore */ }
+    } catch (error) {
+      showToast?.('error', errorToastMessage(error, '读取文件失败'))
+    }
   }
 
   return (

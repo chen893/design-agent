@@ -9,7 +9,7 @@
     "dev:web": "pnpm --filter @design-agent/web dev",
     "dev:server": "pnpm --filter @design-agent/server dev",
     "typecheck": "pnpm -r --filter './packages/*' run typecheck",
-    "test": "pnpm --filter @design-agent/agent-core test",
+    "test": "pnpm -r --filter @design-agent/agent-core --filter @design-agent/server --filter @design-agent/web run test",
     "sync-skill": "bash scripts/sync-skill.sh"
   },
   "devDependencies": {

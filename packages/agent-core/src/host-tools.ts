@@ -14,6 +14,8 @@ import { DesignDeviceTypeSchema } from '@design-agent/shared'
 import { createDesignProject } from './host-contract-scaffold.js'
 import { resolveProjectDir, validateHostContract } from './host-contract-validate.js'
 import { installUserDesignSkill } from './design-skills.js'
+import { resolveWorkspacePath } from './path-safety.js'
+import { resolve } from 'node:path'
 
 function asStructured(result: Record<string, unknown>, isError = false) {
   return {
@@ -28,7 +30,8 @@ function asStructured(result: Record<string, unknown>, isError = false) {
  * 新建设计项目骨架。
  * Agent 可见名：mcp__host__create_design_project
  */
-export const createDesignProjectTool = tool(
+function makeCreateDesignProjectTool(boundWorkspacePath?: string) {
+  return tool(
   'create_design_project',
   'Create a Host Contract–compliant design project skeleton under the session workspace: ' +
     '{project}/{project}.design + pages/{slug}.html (empty <main>). ' +
@@ -48,8 +51,17 @@ export const createDesignProjectTool = tool(
     overwrite: z.boolean().optional().describe('Overwrite existing project (default false)'),
   },
   async (args) => {
+    const workspacePath = boundWorkspacePath
+      ? resolveWorkspacePath(boundWorkspacePath, args.workspace_path, { mustExist: true })
+      : { ok: true as const, path: args.workspace_path }
+    if (!workspacePath.ok || (boundWorkspacePath && workspacePath.path !== resolve(boundWorkspacePath))) {
+      const error = workspacePath.ok
+        ? 'workspace_path must equal the active session workspace'
+        : workspacePath.error
+      return asStructured({ ok: false, error }, true)
+    }
     const result = createDesignProject({
-      workspacePath: args.workspace_path,
+      workspacePath: workspacePath.path,
       projectName: args.project_name,
       deviceType: args.device_type,
       projectDisplayName: args.project_display_name,
@@ -62,13 +74,17 @@ export const createDesignProjectTool = tool(
     annotations: { readOnlyHint: false, openWorldHint: false },
     alwaysLoad: true,
   },
-)
+  )
+}
+
+export const createDesignProjectTool = makeCreateDesignProjectTool()
 
 /**
  * Host Contract 自检。
  * Agent 可见名：mcp__host__validate_host_contract
  */
-export const validateHostContractTool = tool(
+function makeValidateHostContractTool(boundWorkspacePath?: string) {
+  return tool(
   'validate_host_contract',
   'Validate a design project against the Host Contract (layout, .design, pageId/htmlSrc, HTML ready). ' +
     'Call before finishing. Structural failures set isError; empty <main> is warning-only.',
@@ -77,15 +93,31 @@ export const validateHostContractTool = tool(
     project: z.string().describe('Project name relative to workspace, or absolute project path'),
   },
   async ({ workspace_path, project }) => {
-    const projectDir = resolveProjectDir(workspace_path, project)
-    const report = validateHostContract(projectDir)
+    const workspace = boundWorkspacePath
+      ? resolveWorkspacePath(boundWorkspacePath, workspace_path, { mustExist: true })
+      : { ok: true as const, path: workspace_path }
+    if (!workspace.ok || (boundWorkspacePath && workspace.path !== resolve(boundWorkspacePath))) {
+      const error = workspace.ok
+        ? 'workspace_path must equal the active session workspace'
+        : workspace.error
+      return asStructured({ ok: false, error }, true)
+    }
+    const candidate = resolveProjectDir(workspace.path, project)
+    const projectDir = boundWorkspacePath
+      ? resolveWorkspacePath(boundWorkspacePath, candidate, { mustExist: true })
+      : { ok: true as const, path: candidate }
+    if (!projectDir.ok) return asStructured({ ok: false, error: projectDir.error }, true)
+    const report = validateHostContract(projectDir.path)
     return asStructured(report as unknown as Record<string, unknown>, !report.ok)
   },
   {
     annotations: { readOnlyHint: true, openWorldHint: false },
     alwaysLoad: true,
   },
-)
+  )
+}
+
+export const validateHostContractTool = makeValidateHostContractTool()
 
 /**
  * 安装用户设计 Skill（skill-creator 流程的落盘步骤）。
@@ -134,6 +166,20 @@ export const hostToolsServer = createSdkMcpServer({
   alwaysLoad: true,
   tools: [createDesignProjectTool, validateHostContractTool, installDesignSkillTool],
 })
+
+/** Per-run server that binds path-bearing Host tools to the authoritative workspace. */
+export function createHostToolsServer(workspacePath: string) {
+  return createSdkMcpServer({
+    name: 'host',
+    version: '1.1.0',
+    alwaysLoad: true,
+    tools: [
+      makeCreateDesignProjectTool(workspacePath),
+      makeValidateHostContractTool(workspacePath),
+      installDesignSkillTool,
+    ],
+  })
+}
 
 /** allowedTools 里要用的全名 */
 export const HOST_TOOL_NAMES = [

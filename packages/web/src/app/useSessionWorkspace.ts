@@ -76,6 +76,7 @@ export function useSessionWorkspace(opts: {
   const [currentSession, setCurrentSession] = useState<ChatSession | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
   const [messagesLoading, setMessagesLoading] = useState(false)
+  const currentSessionIdRef = useRef<string | null>(null)
   const [libraries, setLibraries] = useState<DesignLibrary[]>([])
   const [selectedLibrary, setSelectedLibrary] = useState<string | undefined>()
   const [designSkills, setDesignSkills] = useState<import('../types').DesignSkillInfo[]>([])
@@ -88,6 +89,9 @@ export function useSessionWorkspace(opts: {
   const [confirming, setConfirming] = useState(false)
   /** 递增以作废过期的 getMessages，修复「停止并新建」后旧消息回灌 */
   const sessionLoadGenRef = useRef(0)
+  /** 防止旧会话的 send/stop finally 覆盖新会话正在进行的操作状态。 */
+  const sendOperationRef = useRef(0)
+  const stopOperationRef = useRef(0)
   /** 发送「创建自定义 Skill」草稿后，turn.finish 时 diff 并自动选用新 skill */
   const expectNewDesignSkillRef = useRef(false)
   const knownDesignSkillIdsRef = useRef<Set<string>>(new Set())
@@ -102,8 +106,25 @@ export function useSessionWorkspace(opts: {
     return sessionLoadGenRef.current
   }, [])
 
-  const applySessionSnapshot = useCallback((session: ChatSession) => {
+  const selectCurrentSession = useCallback((session: ChatSession | null) => {
+    const nextId = session?.id ?? null
+    if (currentSessionIdRef.current !== nextId) {
+      currentSessionIdRef.current = nextId
+      bumpSessionLoadGen()
+      sendOperationRef.current += 1
+      stopOperationRef.current += 1
+      setSending(false)
+      setStopping(false)
+      setMessagesLoading(false)
+      setMessages([])
+      agentRef.current.setPendingQuestion(null)
+      clearWorkspaceView()
+    }
     setCurrentSession(session)
+  }, [bumpSessionLoadGen, clearWorkspaceView])
+
+  const applySessionSnapshot = useCallback((session: ChatSession) => {
+    setCurrentSession(prev => prev?.id === session.id ? session : prev)
     setSessions(prev => prev.map(s => s.id === session.id ? session : s))
   }, [])
 
@@ -126,19 +147,29 @@ export function useSessionWorkspace(opts: {
           if (gen !== sessionLoadGenRef.current) return
           setMessages(msgs)
         })
-        .catch(err => showToast('error', errorToastMessage(err, '加载消息失败')))
+        .catch(err => {
+          if (gen === sessionLoadGenRef.current) {
+            showToast('error', errorToastMessage(err, '加载消息失败'))
+          }
+        })
     }
     api.getSession(sessionId).then(session => {
       if (gen !== sessionLoadGenRef.current) return
       applySessionSnapshot(session)
-    }).catch(err => showToast('error', errorToastMessage(err, '刷新会话失败')))
+    }).catch(err => {
+      if (gen === sessionLoadGenRef.current) {
+        showToast('error', errorToastMessage(err, '刷新会话失败'))
+      }
+    })
   }, [currentSession, isDemo, showToast, applySessionSnapshot])
 
   const handleAgentFinish = useCallback((outcome?: 'ok' | 'aborted' | 'error') => {
+    const finishGeneration = sessionLoadGenRef.current
+    const finishSessionId = currentSession?.id ?? null
     refreshSessions()
     if (currentSession) {
       setCurrentSession(prev => {
-        if (!prev) return prev
+        if (!prev || prev.id !== finishSessionId) return prev
         if (outcome === 'aborted') {
           return { ...prev, status: 'idle', endedReason: 'user_stop', endedAt: Date.now() }
         }
@@ -163,19 +194,30 @@ export function useSessionWorkspace(opts: {
         knownDesignSkillIdsRef.current = new Set(list.map(s => s.id))
         if (added.length === 0 || outcome !== 'ok') return
         const pick = added[added.length - 1]!
+        if (
+          sessionLoadGenRef.current !== finishGeneration
+          || currentSessionIdRef.current !== finishSessionId
+        ) return
         setSelectedDesignSkill(pick.id)
         if (currentSession && !isDemo) {
           try {
             const updated = await api.updateSession(currentSession.id, { designSkillId: pick.id })
-            setCurrentSession(updated)
+            setCurrentSession(prev => prev?.id === updated.id ? updated : prev)
             setSessions(prev => prev.map(s => s.id === updated.id ? updated : s))
-          } catch {
-            /* 选用失败不挡主流程 */
+          } catch (err) {
+            if (currentSessionIdRef.current === finishSessionId) {
+              showToast('error', errorToastMessage(err, '自动选用 Design Skill 失败'))
+            }
           }
         }
-        showToast('success', `已安装「${pick.label || pick.name}」，已为你选用`)
-      } catch {
+        if (currentSessionIdRef.current === finishSessionId) {
+          showToast('success', `已安装「${pick.label || pick.name}」，已为你选用`)
+        }
+      } catch (err) {
         expectNewDesignSkillRef.current = false
+        if (currentSessionIdRef.current === finishSessionId) {
+          showToast('error', errorToastMessage(err, '刷新 Design Skill 失败'))
+        }
       }
     })()
   }, [currentSession, isDemo, refreshSessions, showToast])
@@ -188,7 +230,7 @@ export function useSessionWorkspace(opts: {
       setLibraries(mock.libraries)
       setSessionsLoading(false)
       if (!isEmptyMode) {
-        setCurrentSession(mock.sessions[0])
+        selectCurrentSession(mock.sessions[0])
         setMessages(mock.messages)
         // 延后一帧：等 App 把 agentRef 接到 useAgentEvents 后再注入画布
         queueMicrotask(() => {
@@ -222,13 +264,14 @@ export function useSessionWorkspace(opts: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // 切换会话时：恢复该会话的设计系统 / 设计 Skill 选择 + 加载消息 + 画布
+  // 切换会话时：恢复该会话的设计系统 / 设计 Skill 选择 + 加载消息。
+  // 画布由 useAgentEvents 在清理会话状态后自行恢复，避免跨 Hook effect 竞态。
   useEffect(() => {
     setSelectedLibrary(currentSession?.designLibrary)
     setSelectedDesignSkill(currentSession?.designSkillId)
     if (!currentSession || isDemo) return
     const sessionId = currentSession.id
-    const gen = bumpSessionLoadGen()
+    const gen = sessionLoadGenRef.current
     setMessagesLoading(true)
     // 同会话乐观消息（首条发送刚创建会话）不要清空；切到其他会话则先清空
     setMessages(prev =>
@@ -257,7 +300,6 @@ export function useSessionWorkspace(opts: {
       .finally(() => {
         if (gen === sessionLoadGenRef.current) setMessagesLoading(false)
       })
-    void agentRef.current.restoreCanvasFromWorkspace(sessionId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentSession?.id])
 
@@ -284,65 +326,114 @@ export function useSessionWorkspace(opts: {
     if (!currentSession || currentSession.status !== 'running' || isDemo) return
     let cancelled = false
     let unsubscribe: (() => void) | undefined
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined
+    let reconnectAttempt = 0
+    let disconnectToastShown = false
     let receivedFinish = false
     const sessionId = currentSession.id
     const genAtSubscribe = sessionLoadGenRef.current
 
-    void api.getSession(sessionId).then(fresh => {
-      if (cancelled || genAtSubscribe !== sessionLoadGenRef.current) return
-      applySessionSnapshot(fresh)
-      if (fresh.status !== 'running') {
-        agentRef.current.setPendingQuestion(null)
-        return
+    const isCurrent = () => !cancelled && genAtSubscribe === sessionLoadGenRef.current
+
+    const syncTranscript = async () => {
+      try {
+        const msgs = await api.getMessages(sessionId)
+        if (!isCurrent() || msgs.length === 0) return
+        setMessages(prev => mergeMessages(prev, msgs))
+      } catch (err) {
+        if (isCurrent()) showToast('error', errorToastMessage(err, '同步消息失败'))
       }
+    }
+
+    const scheduleReconnect = () => {
+      if (!isCurrent() || reconnectTimer) return
+      const delay = Math.min(1_000 * (2 ** reconnectAttempt), 10_000)
+      reconnectAttempt += 1
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = undefined
+        connect()
+      }, delay)
+    }
+
+    const reconcileAfterDisconnect = async () => {
+      try {
+        const fresh = await api.getSession(sessionId)
+        if (!isCurrent()) return
+        applySessionSnapshot(fresh)
+        await syncTranscript()
+        if (!isCurrent()) return
+        if (fresh.status === 'running') {
+          scheduleReconnect()
+        } else {
+          agentRef.current.setPendingQuestion(null)
+          void agentRef.current.restoreCanvasFromWorkspace(fresh.id)
+        }
+      } catch {
+        scheduleReconnect()
+      }
+    }
+
+    const handleDisconnect = (err?: Error) => {
+      if (!isCurrent()) return
+      if (err) console.error('SSE error:', err)
+      unsubscribe = undefined
+      if (!disconnectToastShown) {
+        disconnectToastShown = true
+        showToast(
+          'info',
+          codeToastMessage('SSE_DISCONNECTED'),
+          '后台可能仍在执行，正在同步状态…',
+        )
+      }
+      void reconcileAfterDisconnect()
+    }
+
+    function connect() {
+      if (!isCurrent()) return
+      receivedFinish = false
+      unsubscribe?.()
       unsubscribe = api.subscribeEvents(
-        fresh.id,
+        sessionId,
         event => {
+          if (!isCurrent()) return
           if (event.type === 'turn.finish') receivedFinish = true
           if (event.type === 'session_status') {
             const data = event.data as { session?: ChatSession }
-            if (data.session && data.session.id === fresh.id) {
+            if (data.session && data.session.id === sessionId) {
               applySessionSnapshot(data.session)
             }
           }
           agentRef.current.handleSSEEvent(event)
         },
-        err => {
-          console.error('SSE error:', err)
-          // 断线 ≠ agent 已停；温和提示并拉权威快照
-          showToast(
-            'info',
-            codeToastMessage('SSE_DISCONNECTED'),
-            '后台可能仍在执行，正在同步状态…',
-          )
-          agentRef.current.setPendingQuestion(null)
-          void api.getSession(fresh.id).then(s => {
-            if (cancelled || genAtSubscribe !== sessionLoadGenRef.current) return
-            applySessionSnapshot(s)
-          }).catch(() => { /* ignore */ })
+        handleDisconnect,
+        () => {
+          if (!receivedFinish) handleDisconnect()
         },
         () => {
-          if (receivedFinish) return
-          api.getSession(fresh.id).then(s => {
-            if (cancelled || genAtSubscribe !== sessionLoadGenRef.current) return
-            applySessionSnapshot(s)
-            if (s.status !== 'running') {
-              agentRef.current.setPendingQuestion(null)
-              void agentRef.current.restoreCanvasFromWorkspace(s.id)
-            }
-          }).catch(err => showToast('error', errorToastMessage(err, '同步会话状态失败')))
+          if (!isCurrent()) return
+          if (reconnectAttempt > 0) {
+            showToast('info', codeToastMessage('SSE_RECONNECT'))
+          }
+          reconnectAttempt = 0
+          void syncTranscript()
         },
       )
-      // SSE 无 replay：订阅后立刻用 transcript 追平已错过的 message/part
-      void api.getMessages(fresh.id).then(msgs => {
-        if (cancelled || genAtSubscribe !== sessionLoadGenRef.current) return
-        if (msgs.length === 0) return
-        setMessages(prev => mergeMessages(prev, msgs))
-      }).catch(() => { /* ignore — live stream 仍可继续 */ })
-    }).catch(err => showToast('error', errorToastMessage(err, '同步会话状态失败')))
+    }
+
+    void api.getSession(sessionId).then(fresh => {
+      if (!isCurrent()) return
+      applySessionSnapshot(fresh)
+      if (fresh.status === 'running') connect()
+      else agentRef.current.setPendingQuestion(null)
+    }).catch((err) => {
+      if (!isCurrent()) return
+      showToast('error', errorToastMessage(err, '同步会话状态失败'))
+      scheduleReconnect()
+    })
 
     return () => {
       cancelled = true
+      if (reconnectTimer) clearTimeout(reconnectTimer)
       unsubscribe?.()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -352,24 +443,30 @@ export function useSessionWorkspace(opts: {
   async function handleSelectLibrary(id: string | undefined) {
     setSelectedLibrary(id)
     if (!currentSession || isDemo) return
+    const sessionId = currentSession.id
     try {
-      const updated = await api.updateSession(currentSession.id, { designLibrary: id ?? null })
-      setCurrentSession(updated)
+      const updated = await api.updateSession(sessionId, { designLibrary: id ?? null })
+      setCurrentSession(prev => prev?.id === updated.id ? updated : prev)
       setSessions(prev => prev.map(s => s.id === updated.id ? updated : s))
     } catch (err) {
-      showToast('error', errorToastMessage(err, '保存设计系统失败'))
+      if (currentSessionIdRef.current === sessionId) {
+        showToast('error', errorToastMessage(err, '保存设计系统失败'))
+      }
     }
   }
 
   async function handleSelectDesignSkill(id: string | undefined) {
     setSelectedDesignSkill(id)
     if (!currentSession || isDemo) return
+    const sessionId = currentSession.id
     try {
-      const updated = await api.updateSession(currentSession.id, { designSkillId: id ?? null })
-      setCurrentSession(updated)
+      const updated = await api.updateSession(sessionId, { designSkillId: id ?? null })
+      setCurrentSession(prev => prev?.id === updated.id ? updated : prev)
       setSessions(prev => prev.map(s => s.id === updated.id ? updated : s))
     } catch (err) {
-      showToast('error', errorToastMessage(err, '保存设计 Skill 失败'))
+      if (currentSessionIdRef.current === sessionId) {
+        showToast('error', errorToastMessage(err, '保存设计 Skill 失败'))
+      }
     }
   }
 
@@ -396,7 +493,7 @@ export function useSessionWorkspace(opts: {
         session = await api.updateSession(session.id, patch)
       }
       setSessions(prev => [session, ...prev])
-      setCurrentSession(session)
+      selectCurrentSession(session)
       setDraftMode(false)
       pushSessionRouteRef.current(session.id)
       return session
@@ -410,7 +507,7 @@ export function useSessionWorkspace(opts: {
   function enterDraftSession() {
     bumpSessionLoadGen()
     setDraftMode(true)
-    setCurrentSession(null)
+    selectCurrentSession(null)
     setSelectedLibrary(undefined)
     setSelectedDesignSkill(undefined)
     setMessages([])
@@ -492,8 +589,8 @@ export function useSessionWorkspace(opts: {
     try {
       await api.deleteSession(id)
       setSessions(prev => prev.filter(s => s.id !== id))
-      if (currentSession?.id === id) {
-        setCurrentSession(null)
+      if (currentSessionIdRef.current === id) {
+        selectCurrentSession(null)
         setSelectedLibrary(undefined)
         setMessages([])
         clearWorkspaceView()
@@ -507,24 +604,29 @@ export function useSessionWorkspace(opts: {
 
   async function handleStopSession() {
     if (!currentSession || stopping) return
+    const stoppingSession = currentSession
+    const operation = ++stopOperationRef.current
     setStopping(true)
     try {
-      await api.stopSession(currentSession.id)
+      await api.stopSession(stoppingSession.id)
       applySessionSnapshot({
-        ...currentSession,
+        ...stoppingSession,
         status: 'idle',
         endedReason: 'user_stop',
         endedAt: Date.now(),
         endedMessage: '已停止执行',
       })
-      agentRef.current.setPendingQuestion(null)
-      void agentRef.current.restoreCanvasFromWorkspace(currentSession.id)
+      if (currentSessionIdRef.current === stoppingSession.id) {
+        agentRef.current.setPendingQuestion(null)
+        void agentRef.current.restoreCanvasFromWorkspace(stoppingSession.id)
+      }
       // 状态由 SessionStatusBanner 表达，避免与 toast 重复
     } catch (err) {
-      showToast('error', errorToastMessage(err, '停止失败'))
+      if (currentSessionIdRef.current === stoppingSession.id) {
+        showToast('error', errorToastMessage(err, '停止失败'))
+      }
     } finally {
-      setStopping(false)
-      setSending(false)
+      if (stopOperationRef.current === operation) setStopping(false)
     }
   }
 
@@ -556,14 +658,18 @@ export function useSessionWorkspace(opts: {
       }])
       try {
         const { messageId } = await api.steerSession(session.id, text)
-        setMessages((prev) => prev.map((m) => (
-          m.id === tempId
-            ? { ...m, id: messageId, delivery: 'queued' as const }
-            : m
-        )))
+        if (currentSessionIdRef.current === session.id) {
+          setMessages((prev) => prev.map((m) => (
+            m.id === tempId
+              ? { ...m, id: messageId, delivery: 'queued' as const }
+              : m
+          )))
+        }
       } catch (err) {
-        setMessages((prev) => prev.filter((m) => m.id !== tempId))
-        showToast('error', errorToastMessage(err, '追加指令未能加入排队'))
+        if (currentSessionIdRef.current === session.id) {
+          setMessages((prev) => prev.filter((m) => m.id !== tempId))
+          showToast('error', errorToastMessage(err, '追加指令未能加入排队'))
+        }
         throw err
       }
       return
@@ -571,8 +677,9 @@ export function useSessionWorkspace(opts: {
 
     if (sending) return
 
+    const operation = ++sendOperationRef.current
     setSending(true)
-    setCurrentSession({ ...session, status: 'running' })
+    setCurrentSession(prev => prev?.id === session.id ? { ...prev, status: 'running' } : prev)
     setSessions(prev => prev.map(s => s.id === session.id ? { ...s, status: 'running' } : s))
 
     const lib = resourcePack || selectedLibrary
@@ -589,17 +696,20 @@ export function useSessionWorkspace(opts: {
     try {
       const { userMessageId } = await api.sendMessage(session.id, text, lib, skillId)
       // 若 SSE 尚未到达，把乐观气泡换成权威 id；若已到达则只清掉残留 temp
-      setMessages((prev) => {
-        const withoutTemp = prev.filter((m) => !(m.role === 'user' && m.id.startsWith('temp-')))
-        if (withoutTemp.some((m) => m.id === userMessageId)) return withoutTemp
-        const temp = prev.find((m) => m.role === 'user' && m.id.startsWith('temp-'))
-        if (temp && temp.role === 'user') {
-          return [...withoutTemp, { ...temp, id: userMessageId }]
-        }
-        return withoutTemp
-      })
+      if (currentSessionIdRef.current === session.id) {
+        setMessages((prev) => {
+          const withoutTemp = prev.filter((m) => !(m.role === 'user' && m.id.startsWith('temp-')))
+          if (withoutTemp.some((m) => m.id === userMessageId)) return withoutTemp
+          const temp = prev.find((m) => m.role === 'user' && m.id.startsWith('temp-'))
+          if (temp && temp.role === 'user') {
+            return [...withoutTemp, { ...temp, id: userMessageId }]
+          }
+          return withoutTemp
+        })
+      }
       if (lib !== session.designLibrary || skillId !== session.designSkillId) {
         setCurrentSession(prev => prev
+          && prev.id === session.id
           ? { ...prev, designLibrary: lib, designSkillId: skillId, status: 'running' }
           : prev)
         setSessions(prev => prev.map(s => s.id === session.id
@@ -607,33 +717,40 @@ export function useSessionWorkspace(opts: {
           : s))
       }
     } catch (err) {
-      setCurrentSession({ ...session, status: 'idle' })
+      setCurrentSession(prev => prev?.id === session.id ? { ...prev, status: 'idle' } : prev)
       setSessions(prev => prev.map(s => s.id === session.id ? { ...s, status: 'idle' } : s))
-      setMessages(prev => prev.filter(m => !m.id.startsWith('temp-')))
-      if (err instanceof ApiError) {
-        showToast('error', err.body?.message ?? err.message)
-      } else {
-        showToast('error', errorToastMessage(err, '发送失败，请检查网络后重试'))
+      if (currentSessionIdRef.current === session.id) {
+        setMessages(prev => prev.filter(m => !m.id.startsWith('temp-')))
+        if (err instanceof ApiError) {
+          showToast('error', err.body?.message ?? err.message)
+        } else {
+          showToast('error', errorToastMessage(err, '发送失败，请检查网络后重试'))
+        }
       }
       throw err
     } finally {
-      setSending(false)
+      if (sendOperationRef.current === operation) setSending(false)
     }
   }
 
   async function handleAnswer(answers: string[]) {
     if (!agentRef.current.getPendingQuestion() || !currentSession) return
+    const sessionId = currentSession.id
     try {
-      await api.answerQuestion(currentSession.id, answers)
-      agentRef.current.setPendingQuestion(null)
+      await api.answerQuestion(sessionId, answers)
+      if (currentSessionIdRef.current === sessionId) {
+        agentRef.current.setPendingQuestion(null)
+      }
     } catch (err) {
-      showToast('error', errorToastMessage(err, '提交答案失败'))
+      if (currentSessionIdRef.current === sessionId) {
+        showToast('error', errorToastMessage(err, '提交答案失败'))
+      }
     }
   }
 
   function handleSelectSession(s: ChatSession) {
     setDraftMode(false)
-    setCurrentSession(s)
+    selectCurrentSession(s)
     setMobileSidebarOpenRef.current?.(false)
     pushSessionRouteRef.current(s.id)
     if (isDemo) {
@@ -656,18 +773,13 @@ export function useSessionWorkspace(opts: {
       }
       return
     }
-    // 用服务端权威状态覆盖列表缓存，避免僵尸 running 徽章
-    void api.getSession(s.id).then(fresh => {
-      setCurrentSession(fresh)
-      setSessions(prev => prev.map(x => x.id === fresh.id ? fresh : x))
-    }).catch(err => showToast('error', errorToastMessage(err, '刷新会话失败')))
   }
 
   return {
     sessions,
     sessionsLoading,
     currentSession,
-    setCurrentSession,
+    setCurrentSession: selectCurrentSession,
     messages,
     setMessages,
     messagesLoading,

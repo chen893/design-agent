@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 这是什么
 
-基于 `@anthropic-ai/claude-agent-sdk` 构建的本地 Design Agent：编排 vendored 进仓的 `solo-design` skill，产出 `.design` / HTML 项目，在 Web 画布预览。pnpm monorepo；快速上手见 `README.md`，设计动机与里程碑见 `docs/architecture.md`，会话状态模型见 `docs/session-lifecycle.md`。
+基于 `@anthropic-ai/claude-agent-sdk` 构建的本地 Design Agent：编排会话选中的可插拔 Design Skill，产出 `.design` / HTML 项目，在 Web 画布预览。pnpm monorepo；快速上手见 `README.md`，设计动机与里程碑见 `docs/architecture.md`，会话状态模型见 `docs/session-lifecycle.md`。
 
 ## 常用命令
 
@@ -29,7 +29,7 @@ pnpm --filter @design-agent/agent-core test:watch
 # 全量构建（server tsc，web tsc + vite）
 pnpm build
 
-# 从相邻 checkout 同步 vendored 的 solo-design skill
+# 从相邻 checkout 同步已归档的 solo-design 快照
 ./scripts/sync-skill.sh
 SOLO_DESIGN_SRC=/path/to/base-skill-local ./scripts/sync-skill.sh
 
@@ -87,7 +87,7 @@ interface AgentHost {
 - **消息权威源**为 Claude SDK transcript（`.claude/projects/…`）；多轮 `resume` 同一 `claudeSessionId`；`GET /messages` 投影为 Message/Part。无 `messages.jsonl`。
 - `createSession` / `updateSession` 在 `packages/agent-core/src/session-store/index.ts`。
 - 路径工具在 `packages/agent-core/src/paths.ts`，按文件自身的 `import.meta.url` 解析 —— **任何地方都不允许 `process.cwd()` 或绝对路径 `/Users/...`**。
-- Skill 位置：`<repo>/skills/solo-design`（`skills-cn/solo-design` 是中文镜像）；见 `sync-skill.sh`。
+- 活跃 Skill 位置：`<repo>/skills/<id>`；历史 Skill 归档在 `<repo>/skills/_archive`。
 
 ### 会话状态 —— 双层模型（见 `docs/session-lifecycle.md`）
 
@@ -111,14 +111,14 @@ Agent SDK 的 auth（`ANTHROPIC_*`）按 `docs/architecture.md` §1 的约定写
 | `IMAGE_PROVIDER` | 行为 |
 |---|---|
 | 未设置（`auto`） | 有 `MINIMAX_API_KEY` 则 `minimax`，否则 `placeholder` |
-| `placeholder` | 写一张 ≥1 KB 的 JPEG/PNG，扩展名与 magic bytes 匹配 —— 满足 solo-design `create-project.md` Step 2.5c-1 Asset Integrity，零配置下 `create-project` 也能跑通。 |
+| `placeholder` | 写一张 ≥1 KB 的 JPEG/PNG，扩展名与 magic bytes 匹配，零配置下 `create-project` 也能跑通。 |
 | `minimax` | 调 MiniMax `image-01`（同官方 MCP `text_to_image`）；需要 `MINIMAX_API_KEY`。失败时降级到 placeholder 并附 `note`。 |
 
 实现：`packages/agent-core/src/image-provider.ts`（facade）→ `minimax-image.ts`。placeholder 资源在 `packages/agent-core/assets/`。
 
-### Skill vendoring
+### Skill 布局
 
-`skills/solo-design/` 入仓，`skills-cn/solo-design/` 是中文镜像。`scripts/sync-skill.sh` 从 `../trae-design-research/base-skill-local` rsync（用 `SOLO_DESIGN_SRC` 覆盖）。Agent 通过 `paths.ts` 解析出的 `SOLO_DESIGN_SKILL_DIR` 读 skill —— 绝不硬编码绝对路径。
+`skills/<id>/` 是可选内置 Skill，由 `design-skills.ts` 显式注册。`skills/_archive/` 只保留历史快照，运行时不扫描。`scripts/sync-skill.sh` 仅会同步到 `_archive/solo-design`。
 
 ### SSE 事件面
 

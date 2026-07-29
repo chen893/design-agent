@@ -10,9 +10,11 @@ import {
   type AgentRunDoneResult,
 } from '@design-agent/agent-core'
 import {
-  runningAgents, pendingQuestions, answerQueues, sseQueues, emitSSE,
-  awaitInterruptRunningAgent, cleanupSessionState,
-  admitPendingSteer, peekPendingSteers, takeNextPendingSteer, clearPendingSteers,
+  runningAgents, sseQueues, emitSSE,
+  awaitInterruptRunningAgent, cleanupSessionStateAsync,
+  admitPendingSteer, prependPendingSteer, peekPendingSteers, takeNextPendingSteer, clearPendingSteers,
+  claimRunSlot, attachRunHandle, beginRunFinalization, releaseRunSlot,
+  createPendingQuestion, answerPendingQuestion, getPendingQuestion,
 } from '../agent-state.js'
 import {
   listSessionsHealthy,
@@ -117,9 +119,13 @@ router.delete('/sessions/:id', async (req, res) => {
   const session = await requireSession(req, res)
   if (!session) return
 
-  cleanupSessionState(sessionId)
-  await deleteSession(sessionId)
-  res.json({ ok: true })
+  try {
+    await cleanupSessionStateAsync(sessionId, INTERRUPT_TIMEOUT_MS)
+    await deleteSession(sessionId)
+    res.json({ ok: true })
+  } catch (err) {
+    res.status(500).json({ error: appError('AGENT_FAILED', '停止运行后才能删除会话', (err as Error).message) })
+  }
 })
 
 // ===== Messages =====
@@ -137,14 +143,10 @@ router.post('/sessions/:id/messages', async (req, res) => {
   const text = (req.body?.text as string || '').trim()
   if (!text) return res.status(400).json({ error: appError('VALIDATION', 'text is required') })
 
-  const live = await reconcileSession(session)
-  if (live.status === 'running' && runningAgents.has(sessionId)) {
+  await reconcileSession(session)
+  const slot = claimRunSlot(sessionId)
+  if (!slot) {
     return res.status(409).json({ error: appError('SESSION_BUSY') })
-  }
-
-  if (runningAgents.has(sessionId)) {
-    setEndIntent(sessionId, 'user_stop')
-    await awaitInterruptRunningAgent(sessionId, 'user', INTERRUPT_TIMEOUT_MS)
   }
 
   const designLibrary = req.body?.designLibrary as string | undefined
@@ -171,17 +173,23 @@ router.post('/sessions/:id/messages', async (req, res) => {
   if (typeof designSkillId === 'string') {
     titleExtra.designSkillId = designSkillId.trim() || undefined
   }
-  await setBusy(sessionId, titleExtra)
-
-  startAgentForSession({
-    sessionId,
-    text,
-    workspacePath: session.workspacePath || ensureSessionWorkspace(sessionId),
-    designLibrary,
-    designSkillId: titleExtra.designSkillId ?? session.designSkillId,
-    assistantMsgId,
-    claudeSessionId: session.claudeSessionId,
-  })
+  try {
+    const busySession = await setBusy(sessionId, titleExtra)
+    if (!busySession) throw new Error(`Session disappeared before agent start: ${sessionId}`)
+    startAgentForSession({
+      sessionId,
+      runId: slot.runId,
+      text,
+      workspacePath: session.workspacePath || ensureSessionWorkspace(sessionId),
+      designLibrary,
+      designSkillId: titleExtra.designSkillId ?? session.designSkillId,
+      assistantMsgId,
+      claudeSessionId: session.claudeSessionId,
+    })
+  } catch (err) {
+    releaseRunSlot(sessionId, slot.runId)
+    throw err
+  }
 
   res.json({ messageId: assistantMsgId, userMessageId: userMsgId })
 })
@@ -190,6 +198,7 @@ router.post('/sessions/:id/messages', async (req, res) => {
 
 interface StartAgentArgs {
   sessionId: string
+  runId: string
   text: string
   workspacePath: string
   designLibrary?: string
@@ -204,17 +213,15 @@ function createHttpAgentHost(sessionId: string): AgentHost {
       emitSSE(sessionId, event)
     },
     waitForUserAnswers(questions: AskUserQuestionItem[]) {
+      const pending = createPendingQuestion(sessionId, ASK_USER_TIMEOUT_MS, (error) => {
+        console.log(`[agent] AskUserQuestion timeout after ${ASK_USER_TIMEOUT_MS}ms`)
+        emitSSE(sessionId, {
+          type: 'error',
+          data: { error: error.body },
+        })
+      }, questions)
       emitSSE(sessionId, { type: 'ask_user_question', data: { questions } })
-      return new Promise<string[]>((resolve, reject) => {
-        pendingQuestions.set(sessionId, { resolve, reject })
-        setTimeout(() => {
-          const pending = pendingQuestions.get(sessionId)
-          if (!pending || pending.resolve !== resolve) return
-          pendingQuestions.delete(sessionId)
-          console.log(`[agent] AskUserQuestion timeout after ${ASK_USER_TIMEOUT_MS}ms`)
-          reject(new Error('AskUserQuestion timed out waiting for user answers'))
-        }, ASK_USER_TIMEOUT_MS)
-      })
+      return pending
     },
   }
 }
@@ -226,7 +233,7 @@ function createHttpAgentHost(sessionId: string): AgentHost {
  * 不向用户报「队列已关闭」。
  */
 function startAgentForSession(args: StartAgentArgs): void {
-  const { sessionId, text, workspacePath, designLibrary, designSkillId, assistantMsgId, claudeSessionId } = args
+  const { sessionId, runId, text, workspacePath, designLibrary, designSkillId, assistantMsgId, claudeSessionId } = args
 
   let finalSummary = ''
   let terminalFailure: { message: string; code?: string } | null = null
@@ -257,11 +264,11 @@ function startAgentForSession(args: StartAgentArgs): void {
     assistantMessageId: assistantMsgId,
     host,
     onDone: (result?: AgentRunDoneResult) => {
+      const slot = runningAgents.get(sessionId)
+      if (!slot || slot.runId !== runId || !beginRunFinalization(sessionId, runId)) return
       if (result?.summary) finalSummary = result.summary
-      const wasStopped = runningAgents.get(sessionId)?.stopped
-      runningAgents.delete(sessionId)
-      const intent = takeEndIntent(sessionId)
-        ?? (wasStopped ? 'user_stop' : undefined)
+      const wasStopped = slot.stopped
+      const intent = takeEndIntent(sessionId) ?? (wasStopped ? 'user_stop' : undefined)
       const stopped = intent === 'user_stop' || intent === 'shutdown' || wasStopped
       const failed = Boolean(terminalFailure) && !stopped
       const finishOutcome: 'ok' | 'aborted' | 'error' = stopped
@@ -269,54 +276,51 @@ function startAgentForSession(args: StartAgentArgs): void {
         : failed
           ? 'error'
           : 'ok'
-
-      const hasPending = peekPendingSteers(sessionId).length > 0
-      const shouldContinue = finishOutcome === 'ok' && hasPending
+      const shouldContinue = finishOutcome === 'ok' && peekPendingSteers(sessionId).length > 0
 
       void (async () => {
-        if (intent === 'user_stop') {
-          clearPendingSteers(sessionId)
-          await markUserStop(sessionId, { assistantMsgId })
-        } else if (intent === 'shutdown') {
-          clearPendingSteers(sessionId)
-          await markShutdown(sessionId, { assistantMsgId })
-        } else if (failed && terminalFailure) {
-          clearPendingSteers(sessionId)
-          const msg = terminalFailure.message
-          if (terminalFailure.code === 'api_error') {
-            await markApiError(sessionId, msg, { assistantMsgId })
-          } else {
-            await markAgentError(sessionId, msg, { assistantMsgId })
+        try {
+          if (intent === 'user_stop') {
+            clearPendingSteers(sessionId)
+            await markUserStop(sessionId, { assistantMsgId })
+          } else if (intent === 'shutdown') {
+            clearPendingSteers(sessionId)
+            await markShutdown(sessionId, { assistantMsgId })
+          } else if (failed && terminalFailure) {
+            clearPendingSteers(sessionId)
+            const msg = terminalFailure.message
+            if (terminalFailure.code === 'api_error') {
+              await markApiError(sessionId, msg, { assistantMsgId })
+            } else {
+              await markAgentError(sessionId, msg, { assistantMsgId })
+            }
+          } else if (!shouldContinue) {
+            await markSuccess(sessionId, { assistantMsgId })
           }
-        } else if (shouldContinue) {
-          await setBusy(sessionId)
-        } else {
-          await markSuccess(sessionId, { assistantMsgId })
+
+          void syncSessionTitleFromWorkspace(sessionId)
+          emitSSE(sessionId, {
+            type: 'turn.finish',
+            data: {
+              messageId: assistantMsgId,
+              summary: finalSummary || (failed ? terminalFailure?.message : undefined),
+              outcome: finishOutcome,
+              ...(shouldContinue ? { continued: true as const } : {}),
+            },
+          })
+        } finally {
+          releaseRunSlot(sessionId, runId)
         }
 
-        // 回合结束：用 .design 的 projectName 回填会话标题（任何结局都可能已产出）
-        void syncSessionTitleFromWorkspace(sessionId)
-
-        console.log(`[agent] done for session ${sessionId}${shouldContinue ? ' (continued)' : ''}`)
-
-        emitSSE(sessionId, {
-          type: 'turn.finish',
-          data: {
-            messageId: assistantMsgId,
-            summary: finalSummary || (failed ? terminalFailure?.message : undefined),
-            outcome: finishOutcome,
-            ...(shouldContinue ? { continued: true as const } : {}),
-          },
-        })
-
-        if (shouldContinue) {
-          await wakeNextPendingSteer(sessionId)
-        }
-      })()
+        if (shouldContinue) await wakeNextPendingSteer(sessionId)
+      })().catch((finalizeError) => {
+        console.error(`[agent] failed to finalize run ${runId}:`, finalizeError)
+      })
     },
     onError: (err: Error, skipSSE = false) => {
-      const wasStopped = runningAgents.get(sessionId)?.stopped
-      runningAgents.delete(sessionId)
+      const slot = runningAgents.get(sessionId)
+      if (!slot || slot.runId !== runId || !beginRunFinalization(sessionId, runId)) return
+      const wasStopped = slot.stopped
       console.error(`[agent] error for session ${sessionId}:`, err.message)
       const intent = takeEndIntent(sessionId)
       const kind = classifyAgentFailure(err, {
@@ -327,51 +331,68 @@ function startAgentForSession(args: StartAgentArgs): void {
             ? 'user'
             : null,
       })
-
-      // 失败/停止时丢弃排队，避免脏状态自动续跑
+      const aborted = kind === 'user_stop' || kind === 'shutdown'
       clearPendingSteers(sessionId)
 
       void (async () => {
-        if (kind === 'user_stop' || kind === 'abort_noise') {
-          await markUserStop(sessionId, {
-            assistantMsgId,
-            message: '已停止执行',
-          })
-          return
-        }
-        if (kind === 'shutdown') {
-          await markShutdown(sessionId, { assistantMsgId })
-          return
-        }
-        if (kind === 'watchdog') {
-          await markWatchdog(sessionId, err.message, { assistantMsgId })
-        } else if (kind === 'api_error') {
-          await markApiError(sessionId, err.message, { assistantMsgId })
-        } else {
-          await markAgentError(sessionId, err.message, { assistantMsgId })
-        }
-      })()
+        try {
+          if (kind === 'user_stop') {
+            await markUserStop(sessionId, { assistantMsgId, message: '已停止执行' })
+          } else if (kind === 'shutdown') {
+            await markShutdown(sessionId, { assistantMsgId })
+          } else if (kind === 'watchdog') {
+            await markWatchdog(sessionId, err.message, { assistantMsgId })
+          } else if (kind === 'api_error') {
+            await markApiError(sessionId, err.message, { assistantMsgId })
+          } else {
+            await markAgentError(sessionId, err.message, { assistantMsgId })
+          }
 
-      if (skipSSE || kind === 'user_stop' || kind === 'abort_noise' || kind === 'shutdown') return
-      const code = kind === 'watchdog' ? 'AGENT_WATCHDOG' : 'AGENT_FAILED'
-      emitSSE(sessionId, {
-        type: 'error',
-        data: { error: appError(code, undefined, err.message) },
+          if (!skipSSE && !aborted) {
+            const code = kind === 'watchdog' ? 'AGENT_WATCHDOG' : 'AGENT_FAILED'
+            emitSSE(sessionId, {
+              type: 'error',
+              data: { error: appError(code, undefined, err.message) },
+            })
+          }
+          emitSSE(sessionId, {
+            type: 'turn.finish',
+            data: {
+              messageId: assistantMsgId,
+              summary: err.message,
+              outcome: aborted ? 'aborted' : 'error',
+            },
+          })
+        } finally {
+          releaseRunSlot(sessionId, runId)
+        }
+      })().catch((finalizeError) => {
+        console.error(`[agent] failed to finalize error run ${runId}:`, finalizeError)
       })
     },
   }).then((handle) => {
-    runningAgents.set(sessionId, {
-      abort: handle.abort,
-      interrupt: handle.interrupt,
-      settled: handle.settled,
-      enqueue: handle.enqueue,
-      status: handle.status,
-      startedAt: Date.now(),
-    })
+    attachRunHandle(sessionId, runId, handle)
   }).catch((err) => {
+    if (!beginRunFinalization(sessionId, runId)) return
     console.error(`[agent] failed to start for session ${sessionId}:`, err.message)
     clearPendingSteers(sessionId)
-    void markStartFailed(sessionId, err.message)
+    void (async () => {
+      try {
+        await markStartFailed(sessionId, err.message)
+        emitSSE(sessionId, {
+          type: 'error',
+          data: { error: appError('AGENT_FAILED', 'Agent 启动失败', err.message) },
+        })
+        emitSSE(sessionId, {
+          type: 'turn.finish',
+          data: { messageId: assistantMsgId, summary: err.message, outcome: 'error' },
+        })
+      } finally {
+        releaseRunSlot(sessionId, runId)
+      }
+    })().catch((finalizeError) => {
+      console.error(`[agent] failed to finalize start error for session ${sessionId}:`, finalizeError)
+    })
   })
 }
 
@@ -379,13 +400,18 @@ function startAgentForSession(args: StartAgentArgs): void {
  * 从 pendingSteers FIFO 取出下一条，晋升为正式 turn（resume 同一 claudeSessionId）。
  */
 async function wakeNextPendingSteer(sessionId: string): Promise<void> {
-  if (runningAgents.has(sessionId)) return
+  const slot = claimRunSlot(sessionId)
+  if (!slot) return
   const next = takeNextPendingSteer(sessionId)
-  if (!next) return
+  if (!next) {
+    releaseRunSlot(sessionId, slot.runId)
+    return
+  }
 
   const session = await getSession(sessionId)
   if (!session) {
     clearPendingSteers(sessionId)
+    releaseRunSlot(sessionId, slot.runId)
     return
   }
 
@@ -405,17 +431,34 @@ async function wakeNextPendingSteer(sessionId: string): Promise<void> {
   })
 
   const assistantMsgId = randomUUID()
-  await setBusy(sessionId)
-  console.log(`[agent] waking pending steer for session ${sessionId}: ${next.text.slice(0, 50)}...`)
-  startAgentForSession({
-    sessionId,
-    text: next.text,
-    workspacePath: session.workspacePath || ensureSessionWorkspace(sessionId),
-    designLibrary: session.designLibrary,
-    designSkillId: session.designSkillId,
-    assistantMsgId,
-    claudeSessionId: session.claudeSessionId,
-  })
+  try {
+    const busySession = await setBusy(sessionId)
+    if (!busySession) throw new Error(`Session disappeared before queued turn start: ${sessionId}`)
+    console.log(`[agent] waking pending steer for session ${sessionId}: ${next.text.slice(0, 50)}...`)
+    startAgentForSession({
+      sessionId,
+      runId: slot.runId,
+      text: next.text,
+      workspacePath: session.workspacePath || ensureSessionWorkspace(sessionId),
+      designLibrary: session.designLibrary,
+      designSkillId: session.designSkillId,
+      assistantMsgId,
+      claudeSessionId: session.claudeSessionId,
+    })
+  } catch (err) {
+    prependPendingSteer(sessionId, next)
+    releaseRunSlot(sessionId, slot.runId)
+    await markStartFailed(sessionId, (err as Error).message)
+    console.error(`[agent] failed to wake pending steer for session ${sessionId}:`, err)
+    emitSSE(sessionId, {
+      type: 'error',
+      data: { error: appError('AGENT_FAILED', '排队指令启动失败', (err as Error).message) },
+    })
+    emitSSE(sessionId, {
+      type: 'turn.finish',
+      data: { messageId: assistantMsgId, summary: (err as Error).message, outcome: 'error' },
+    })
+  }
 }
 
 // ===== Steer（运行中注入 / 排队接纳）=====
@@ -451,8 +494,8 @@ router.post('/sessions/:id/steer', async (req, res) => {
   }
 
   let injected = false
-  if (running && running.status === 'running') {
-    injected = running.enqueue(createSteerUserMessage(text))
+  if (running?.status === 'running' && running.handle) {
+    injected = running.handle.enqueue(createSteerUserMessage(text))
   }
 
   if (!injected) {
@@ -490,19 +533,14 @@ router.post('/sessions/:id/stop', async (req, res) => {
     return res.status(404).json({ error: appError('NOT_FOUND', 'No running agent') })
   }
   // 标记为用户主动停止（onDone 据此设置 user_stop，不当 error）
-  running.stopped = true
   setEndIntent(sessionId, 'user_stop')
   clearPendingSteers(sessionId)
   try {
     // 等待 SDK 真正停止与资源清理完成（参考 opencode RunCoordinator.interrupt）
     await awaitInterruptRunningAgent(sessionId, 'user', INTERRUPT_TIMEOUT_MS)
-    // 权威落盘（onDone 可能已写过，幂等）
-    await markUserStop(sessionId)
     res.json({ ok: true })
   } catch (e) {
-    // 即使等待失败，agent 也已被标记 stopping，前端可正常处理
     console.error(`[agent] stop await failed for session ${sessionId}:`, (e as Error).message)
-    await markUserStop(sessionId)
     res.status(500).json({ error: appError('AGENT_FAILED', '停止超时，请稍后重试') })
   }
 })
@@ -515,12 +553,9 @@ router.post('/sessions/:id/answer', (req, res) => {
   if (!Array.isArray(answers)) {
     return res.status(400).json({ error: appError('VALIDATION', 'answers 必须是数组') })
   }
-  const pending = pendingQuestions.get(sessionId)
-  if (!pending) {
+  if (!answerPendingQuestion(sessionId, answers)) {
     return res.status(404).json({ error: appError('NOT_FOUND', '没有待回答的问题') })
   }
-  pendingQuestions.delete(sessionId)
-  pending.resolve(answers)
   res.json({ ok: true })
 })
 
@@ -528,10 +563,10 @@ router.post('/sessions/:id/answer', (req, res) => {
 
 router.post('/sessions/:id/messages/:msgId/answer', (req, res) => {
   const answers = req.body?.answers as string[]
-  if (!answers) return res.status(400).json({ error: appError('VALIDATION', 'answers required') })
-  // 当前 agent 使用 sessionId 级队列（pendingQuestions），此处仅为兼容旧客户端
-  answerQueues.get(req.params.msgId)?.(answers)
-  answerQueues.delete(req.params.msgId)
+  if (!Array.isArray(answers)) return res.status(400).json({ error: appError('VALIDATION', 'answers required') })
+  if (!answerPendingQuestion(req.params.id, answers)) {
+    return res.status(404).json({ error: appError('NOT_FOUND', '没有待回答的问题') })
+  }
   res.json({ ok: true })
 })
 
@@ -556,6 +591,8 @@ router.get('/sessions/:id/events', async (req, res) => {
       occupancy: occupancyFromRuntime(sessionId),
       session,
     })
+    const questions = getPendingQuestion(sessionId)
+    if (questions) writeSSE(res, 'ask_user_question', { questions })
   })
 
   // 注册回调

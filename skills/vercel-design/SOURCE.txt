@@ -1,0 +1,16 @@
+Official sources fetched 2026-07-29:
+  https://vercel.com/design.md
+  https://vercel.com/design.dark.md
+
+Both endpoints returned identical content:
+  sha256 261a4538065a6baf25d4eb7d8334b1500135bebbd04b3227df3421404e387b09
+  references/vercel-brand-guidelines.md (single deduplicated copy)
+
+Published foundation:
+  https://vercel.com/geist/vercel-brand.css
+  assets/vercel-brand.css (byte-identical local copy)
+  sha256 8ad94ba0750ecea6c9464ff9267c972c22dab68d2aa934ac88f13aa2e8c797b7
+
+Host bridge:
+  SKILL.md Host Contract and theme selection
+  file-specs/design-minimal.md

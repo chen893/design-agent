@@ -11,6 +11,7 @@ import type {
 } from '../../types'
 import { isHtmlContentReady } from '@design-agent/shared'
 import { parseDesignDeviceType } from '../../device'
+import { errorToastMessage } from '../../shared/lib/errors'
 
 function isTempMessageId(id: string): boolean {
   return id.startsWith('temp-')
@@ -387,6 +388,7 @@ export function useAgentEvents(opts: {
 
   const deltaBufferRef = useRef<ReturnType<typeof createPartDeltaBuffer> | null>(null)
   const sessionIdRef = useRef(currentSessionId)
+  const restoreGenerationRef = useRef(0)
   sessionIdRef.current = currentSessionId
 
   if (!deltaBufferRef.current) {
@@ -404,27 +406,13 @@ export function useAgentEvents(opts: {
     }
   }, [])
 
-  useEffect(() => {
-    if (!currentSessionId) return
-    if (isDemo) return
-    setPendingQuestion(null)
-    setPreviewHtml('')
-    setCanvasPages([])
-    deltaBufferRef.current?.flushNow()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentSessionId])
-
   const readWorkspaceDeviceType = useCallback(async (sessionId: string): Promise<DesignDeviceType | undefined> => {
-    try {
-      const files = await api.getWorkspaceFiles(sessionId, '/workspace')
-      const designPath = files.find(f => f.endsWith('.design'))
-      if (!designPath) return undefined
-      const raw = await api.readFile(sessionId, designPath)
-      const json = JSON.parse(raw) as { config?: { deviceType?: string } }
-      return parseDesignDeviceType(json.config?.deviceType)
-    } catch {
-      return undefined
-    }
+    const files = await api.getWorkspaceFiles(sessionId, '/workspace')
+    const designPath = files.find(f => f.endsWith('.design'))
+    if (!designPath) return undefined
+    const raw = await api.readFile(sessionId, designPath)
+    const json = JSON.parse(raw) as { config?: { deviceType?: string } }
+    return parseDesignDeviceType(json.config?.deviceType)
   }, [])
 
   const restoreCanvasFromWorkspace = useCallback(async (
@@ -433,36 +421,61 @@ export function useAgentEvents(opts: {
   ) => {
     const incompleteStatus = opts?.incompleteStatus ?? 'generating'
     const errorMessage = opts?.errorMessage ?? '页面内容为空（生成可能未完成）'
+    const generation = ++restoreGenerationRef.current
+    const isCurrent = () => (
+      sessionIdRef.current === sessionId && restoreGenerationRef.current === generation
+    )
     setRestoringCanvas(true)
     try {
       const files = await api.getWorkspaceFiles(sessionId, '/workspace')
+      if (!isCurrent()) return
       const htmlFiles = files.filter(f => f.endsWith('.html')).sort()
       const deviceType = await readWorkspaceDeviceType(sessionId)
+      if (!isCurrent()) return
       const results = await Promise.all(
         htmlFiles.map(async f => {
           try {
             const content = await api.readFile(sessionId, f)
             return { file: f, content }
-          } catch {
-            return null
+          } catch (error) {
+            return { file: f, error }
           }
         }),
       )
+      if (!isCurrent()) return
       const fromWorkspace: CanvasPage[] = []
       let firstHtml = ''
+      const failedFiles: string[] = []
       for (const r of results) {
-        if (!r) continue
+        if ('error' in r) {
+          failedFiles.push(r.file)
+          continue
+        }
         fromWorkspace.push(toCanvasPage(r.file, r.content, deviceType, incompleteStatus, errorMessage))
         if (!firstHtml && isHtmlContentReady(r.content)) firstHtml = r.content
       }
+      if (failedFiles.length > 0) {
+        showToast('error', `有 ${failedFiles.length} 个页面文件读取失败`, failedFiles.join('\n'))
+      }
       setCanvasPages(prev => mergeWorkspacePages(prev, fromWorkspace, incompleteStatus, errorMessage))
       if (firstHtml) setPreviewHtml(prev => prev || firstHtml)
-    } catch {
-      // ignore
+    } catch (error) {
+      if (isCurrent()) showToast('error', errorToastMessage(error, '恢复画布失败'))
     } finally {
-      setRestoringCanvas(false)
+      if (isCurrent()) setRestoringCanvas(false)
     }
   }, [readWorkspaceDeviceType])
+
+  useEffect(() => {
+    if (isDemo) return
+    restoreGenerationRef.current += 1
+    setPendingQuestion(null)
+    setPreviewHtml('')
+    setCanvasPages([])
+    setRestoringCanvas(false)
+    deltaBufferRef.current?.flushNow()
+    if (currentSessionId) void restoreCanvasFromWorkspace(currentSessionId)
+  }, [currentSessionId, isDemo, restoreCanvasFromWorkspace])
 
   const markGeneratingPagesAsError = useCallback((error?: string) => {
     setCanvasPages(prev => prev.map(p => (
@@ -538,13 +551,13 @@ export function useAgentEvents(opts: {
         setPendingQuestion(null)
         const terminalError =
           outcome === 'aborted' ? '已停止' : (finishData.summary || '生成未完成')
-        if (outcome !== 'ok') {
+        if (outcome === 'error') {
           markGeneratingPagesAsError(terminalError)
         }
         if (currentSessionId) {
           void restoreCanvasFromWorkspace(currentSessionId, {
-            incompleteStatus: outcome === 'ok' ? 'generating' : 'error',
-            ...(outcome !== 'ok' ? { errorMessage: terminalError } : {}),
+            incompleteStatus: outcome === 'error' ? 'error' : 'generating',
+            ...(outcome === 'error' ? { errorMessage: terminalError } : {}),
           })
         }
         // successor turn 进行中：不算整段对话结束
@@ -596,7 +609,7 @@ export function useAgentEvents(opts: {
     console.error('Agent error:', JSON.stringify(errData))
     if (
       errData?.error?.code === 'AGENT_STOPPED'
-      || /signal is aborted|AbortError|aborted without reason|已停止/i.test(errMsg)
+      || errData?.error?.code === 'ASK_USER_CANCELLED'
     ) {
       onSessionRefresh()
       setPendingQuestion(null)

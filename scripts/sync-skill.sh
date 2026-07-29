@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sync solo-design skill from the research repo into this monorepo.
+# Sync the archived solo-design snapshot from the research repo.
 # Usage:
 #   ./scripts/sync-skill.sh
 #   SOLO_DESIGN_SRC=/path/to/base-skill-local ./scripts/sync-skill.sh
@@ -7,7 +7,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="${SOLO_DESIGN_SRC:-$ROOT/../trae-design-research/base-skill-local}"
-DEST="$ROOT/skills/solo-design"
+DEST="$ROOT/skills/_archive/solo-design"
 
 if [[ ! -d "$SRC" ]]; then
   echo "Source skill not found: $SRC" >&2
@@ -22,4 +22,4 @@ rsync -a --delete \
   --exclude '.DS_Store' \
   "$SRC/" "$DEST/"
 
-echo "Synced solo-design → $DEST"
+echo "Synced archived solo-design → $DEST"

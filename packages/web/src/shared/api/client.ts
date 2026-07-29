@@ -2,7 +2,7 @@ import type {
   ChatSession, DesignLibrary, Message, SSEEvent,
   AppSettings, AppErrorBody,
 } from '@design-agent/shared'
-import { fromHttpFailure } from '@design-agent/shared'
+import { appError, fromHttpFailure } from '@design-agent/shared'
 
 const API_BASE = '/api'
 const JSON_HEADERS = { 'Content-Type': 'application/json' } as const
@@ -35,6 +35,12 @@ async function fetchWithTimeout(
   const timer = setTimeout(() => controller.abort(), timeout)
   try {
     return await fetch(url, { ...options, signal: controller.signal })
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      const body = appError('NETWORK', '请求超时，请检查服务后重试', `timeout=${timeout}ms`)
+      throw new ApiError(0, body.message, body)
+    }
+    throw err
   } finally {
     clearTimeout(timer)
   }
@@ -168,7 +174,9 @@ export const api = {
   },
 
   async readFile(sessionId: string, path: string): Promise<string> {
-    const res = await fetch(`${API_BASE}/sessions/${sessionId}/files/read?path=${encodeURIComponent(path)}`)
+    const res = await fetchWithTimeout(
+      `${API_BASE}/sessions/${sessionId}/files/read?path=${encodeURIComponent(path)}`,
+    )
     if (!res.ok) {
       const text = await res.text()
       const body = fromHttpFailure(res.status, text)
@@ -187,6 +195,7 @@ export const api = {
     onEvent: (event: SSEEvent) => void,
     onError?: (err: Error) => void,
     onEnd?: () => void,
+    onOpen?: () => void,
   ): () => void {
     const controller = new AbortController()
     const decoder = new TextDecoder()
@@ -204,6 +213,7 @@ export const api = {
           throw new ApiError(res.status, body.message, body)
         }
         if (!res.body) throw new Error('No SSE body')
+        onOpen?.()
 
         const reader = res.body.getReader()
         while (true) {

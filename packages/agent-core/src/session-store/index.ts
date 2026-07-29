@@ -12,10 +12,29 @@ import {
 } from '../paths.js'
 import { loadTranscriptMessages } from '../transcript.js'
 
+const sessionMutationQueues = new Map<string, Promise<void>>()
+
+async function withSessionMutation<T>(sessionId: string, mutate: () => Promise<T>): Promise<T> {
+  const previous = sessionMutationQueues.get(sessionId) ?? Promise.resolve()
+  let release!: () => void
+  const current = new Promise<void>((resolve) => { release = resolve })
+  sessionMutationQueues.set(sessionId, current)
+
+  await previous
+  try {
+    return await mutate()
+  } finally {
+    release()
+    if (sessionMutationQueues.get(sessionId) === current) {
+      sessionMutationQueues.delete(sessionId)
+    }
+  }
+}
+
 async function atomicWriteJson(path: string, data: unknown): Promise<void> {
   const parent = join(path, '..')
   await mkdir(parent, { recursive: true })
-  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`
+  const tmp = `${path}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
   await writeFile(tmp, JSON.stringify(data, null, 2), 'utf-8')
   await rename(tmp, path)
 }
@@ -57,43 +76,47 @@ export async function updateSession(
   id: string,
   patch: Partial<ChatSession>,
 ): Promise<ChatSession | undefined> {
-  const current = await getSession(id)
-  if (!current) return undefined
-  const next: ChatSession = {
-    ...current,
-    ...patch,
-    id: current.id,
-    updatedAt: Date.now(),
-  }
-  if ('designLibrary' in patch && !patch.designLibrary) {
-    delete next.designLibrary
-  }
-  if ('designSkillId' in patch && !patch.designSkillId) {
-    delete next.designSkillId
-  }
-  if ('endedReason' in patch && patch.endedReason == null) delete next.endedReason
-  if ('endedAt' in patch && patch.endedAt == null) delete next.endedAt
-  if ('endedMessage' in patch && patch.endedMessage == null) delete next.endedMessage
-  if ('claudeSessionId' in patch && !patch.claudeSessionId) {
-    delete next.claudeSessionId
-  }
-  if (!next.workspacePath) {
-    next.workspacePath = sessionWorkspacePath(id)
-  }
-  await atomicWriteJson(metaPath(id), next)
-  return next
+  return withSessionMutation(id, async () => {
+    const current = await getSession(id)
+    if (!current) return undefined
+    const next: ChatSession = {
+      ...current,
+      ...patch,
+      id: current.id,
+      updatedAt: Date.now(),
+    }
+    if ('designLibrary' in patch && !patch.designLibrary) {
+      delete next.designLibrary
+    }
+    if ('designSkillId' in patch && !patch.designSkillId) {
+      delete next.designSkillId
+    }
+    if ('endedReason' in patch && patch.endedReason == null) delete next.endedReason
+    if ('endedAt' in patch && patch.endedAt == null) delete next.endedAt
+    if ('endedMessage' in patch && patch.endedMessage == null) delete next.endedMessage
+    if ('claudeSessionId' in patch && !patch.claudeSessionId) {
+      delete next.claudeSessionId
+    }
+    if (!next.workspacePath) {
+      next.workspacePath = sessionWorkspacePath(id)
+    }
+    await atomicWriteJson(metaPath(id), next)
+    return next
+  })
 }
 
 export async function replaceSession(session: ChatSession): Promise<ChatSession> {
-  const next: ChatSession = {
-    ...session,
-    updatedAt: Date.now(),
-  }
-  if (!next.workspacePath) {
-    next.workspacePath = sessionWorkspacePath(session.id)
-  }
-  await atomicWriteJson(metaPath(session.id), next)
-  return next
+  return withSessionMutation(session.id, async () => {
+    const next: ChatSession = {
+      ...session,
+      updatedAt: Date.now(),
+    }
+    if (!next.workspacePath) {
+      next.workspacePath = sessionWorkspacePath(session.id)
+    }
+    await atomicWriteJson(metaPath(session.id), next)
+    return next
+  })
 }
 
 export async function listSessions(): Promise<ChatSession[]> {
@@ -110,10 +133,12 @@ export async function listSessions(): Promise<ChatSession[]> {
 }
 
 export async function deleteSession(id: string): Promise<boolean> {
-  const dir = sessionDir(id)
-  if (!existsSync(dir)) return false
-  await rm(dir, { recursive: true, force: true })
-  return true
+  return withSessionMutation(id, async () => {
+    const dir = sessionDir(id)
+    if (!existsSync(dir)) return false
+    await rm(dir, { recursive: true, force: true })
+    return true
+  })
 }
 
 /**

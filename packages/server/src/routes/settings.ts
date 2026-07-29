@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import {
   PROJECT_SETTINGS_PATH, PROJECT_CLAUDE_DIR,
 } from '@design-agent/agent-core'
-import type { AppSettings } from '@design-agent/shared'
+import { appError, type AppSettings } from '@design-agent/shared'
 
 export const router = Router()
 
@@ -36,21 +36,23 @@ router.get('/settings', (_req, res) => {
     res.json(settings)
   } catch (e) {
     console.error('[settings] 读取失败:', (e as Error).message)
-    res.status(500).json({ error: `读取配置失败: ${(e as Error).message}` })
+    res.status(500).json({ error: appError('INTERNAL', '读取配置失败', (e as Error).message) })
   }
 })
 
 router.post('/settings', (req, res) => {
   const body = req.body as Partial<AppSettings>
-  if (!body) return res.status(400).json({ error: '请求体为空' })
+  if (!body) return res.status(400).json({ error: appError('VALIDATION', '请求体为空') })
 
   // 先读取现有文件（保留未由 UI 暴露的字段，如 permissions、其他 env）
   let existing: Record<string, unknown> = {}
   if (existsSync(PROJECT_SETTINGS_PATH)) {
     try {
       existing = JSON.parse(readFileSync(PROJECT_SETTINGS_PATH, 'utf-8')) as Record<string, unknown>
-    } catch {
-      // 解析失败时按空对象处理
+    } catch (e) {
+      return res.status(500).json({
+        error: appError('INTERNAL', '现有配置无法解析，未执行覆盖', (e as Error).message),
+      })
     }
   }
 
@@ -70,20 +72,12 @@ router.post('/settings', (req, res) => {
     },
   }
 
-  // 确保 .claude 目录存在
-  if (!existsSync(PROJECT_CLAUDE_DIR)) {
-    try {
-      mkdirSync(PROJECT_CLAUDE_DIR, { recursive: true })
-    } catch {
-      // 目录创建失败不阻塞
-    }
-  }
-
   try {
+    mkdirSync(PROJECT_CLAUDE_DIR, { recursive: true })
     writeFileSync(PROJECT_SETTINGS_PATH, JSON.stringify(merged, null, 2), 'utf-8')
     console.log(`[settings] 已保存到 ${PROJECT_SETTINGS_PATH}`)
     res.json({ ok: true })
   } catch (e) {
-    res.status(500).json({ error: `保存配置失败: ${(e as Error).message}` })
+    res.status(500).json({ error: appError('INTERNAL', '保存配置失败', (e as Error).message) })
   }
 })

@@ -1,6 +1,7 @@
-import { useCallback, useEffect } from 'react'
-import { api } from '../api/client'
+import { useCallback, useEffect, useRef } from 'react'
+import { api, ApiError } from '../api/client'
 import type { ChatSession } from '../../types'
+import { errorToastMessage } from '../lib/errors'
 
 /**
  * 基于 hash 的会话路由：#\/session\/:id
@@ -12,7 +13,8 @@ export function useSessionRoute(opts: {
   setCurrentSession: (s: ChatSession | null) => void
   showToast: (type: 'error' | 'success' | 'info', message: string, detail?: string) => void
 }) {
-  const { isDemo, setCurrentSession } = opts
+  const { isDemo, setCurrentSession, showToast } = opts
+  const routeLoadRef = useRef(0)
 
   const pushSessionRoute = useCallback((sessionId: string) => {
     if (isDemo) return
@@ -23,6 +25,7 @@ export function useSessionRoute(opts: {
     if (isDemo) return
 
     const loadSessionFromHash = () => {
+      const generation = ++routeLoadRef.current
       const match = window.location.hash.match(/^#\/session\/(.+)$/)
       if (!match) {
         setCurrentSession(null)
@@ -30,11 +33,17 @@ export function useSessionRoute(opts: {
       }
       const sid = match[1]
       api.getSession(sid)
-        .then(s => setCurrentSession(s))
-        .catch(() => {
-          // hash 指向不存在的会话，静默清理
+        .then(s => {
+          if (generation !== routeLoadRef.current) return
+          setCurrentSession(s)
+        })
+        .catch((err) => {
+          if (generation !== routeLoadRef.current) return
           window.history.replaceState(null, '', window.location.pathname)
           setCurrentSession(null)
+          if (!(err instanceof ApiError && err.status === 404)) {
+            showToast('error', errorToastMessage(err, '加载会话失败'))
+          }
         })
     }
 

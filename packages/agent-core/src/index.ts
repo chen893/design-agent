@@ -1,5 +1,6 @@
 export * from './paths.js'
 export * from './workspace.js'
+export * from './path-safety.js'
 export * from './host.js'
 export * from './session-store/index.js'
 export {
@@ -16,7 +17,7 @@ export {
   PromptQueue,
   type PromptQueueMessage,
 } from './prompt-queue.js'
-export { designServer, imageToolsServer, generateImageTool } from './mcp-tools.js'
+export { designServer, imageToolsServer, generateImageTool, createImageToolsServer } from './mcp-tools.js'
 export {
   DEFAULT_DESIGN_SKILL_ID,
   BUILTIN_DESIGN_SKILLS,
@@ -39,6 +40,7 @@ export { parseSkillMd } from './skill-md.js'
 export { getUserDesignSkillsRoot } from './paths.js'
 export {
   hostToolsServer,
+  createHostToolsServer,
   HOST_TOOL_NAMES,
   createDesignProjectTool,
   validateHostContractTool,

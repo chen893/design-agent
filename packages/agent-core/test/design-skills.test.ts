@@ -53,6 +53,13 @@ describe('design-skills', () => {
     expect(sanitizeDesignSkillId('solo-prototype@0.5')).toBe(DEFAULT_DESIGN_SKILL_ID)
     expect(sanitizeDesignSkillId('solo-prototype@0.6')).toBe(DEFAULT_DESIGN_SKILL_ID)
     expect(sanitizeDesignSkillId('huashu-design')).toBe('huashu-design')
+    expect(sanitizeDesignSkillId('vercel-design')).toBe('vercel-design')
+
+    const vercel = prepareDesignSkillForRun('vercel-design')
+    expect(vercel.id).toBe('vercel-design')
+    expect(vercel.scriptDir).toBeNull()
+    expect(existsSync(join(vercel.dir, 'references', 'vercel-brand-guidelines.md'))).toBe(true)
+    expect(existsSync(join(vercel.dir, 'assets', 'vercel-brand.css'))).toBe(true)
 
     const bad = installUserDesignSkill({
       skillId: 'brand-x',

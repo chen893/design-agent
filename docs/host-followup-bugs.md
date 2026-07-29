@@ -1,296 +1,327 @@
-# Host 分支后续 Bug 清单
+# Host 分支后续问题核验报告
 
-> 目标基线：`1121b15`（`main` / `feat/host-contract-harness`）  
-> 来源：`refactor/chat-message-display` 在 `b39267b` 上的未提交工作区  
-> 用途：旧工作区将被丢弃；本文只保留问题、验收标准和原始影响范围，不应直接搬运旧文件。
+> 核验分支：`feat/host-contract-harness`
+>
+> 核验基线：`76a81dd`（源码与 `1121b15` 相同，额外提交仅新增初版问题清单）
+>
+> 核验日期：2026-07-29
+>
+> 范围：逐项核验原 `refactor/chat-message-display` 未提交工作区留下的 24 个候选问题。本文只记录事实与修复建议，不包含源码修复。
 
-## 结论
+## 总结
 
-`feat/host-contract-harness` 是 `refactor/chat-message-display` 已提交历史的后继提交，因此不需要合并旧分支。旧工作区共有 31 个 tracked 修改和 1 个 untracked 文件，其中一部分消息显示修复已经进入 host；其余内容需要在 host 架构上选择性重做。
+旧工作区不需要恢复或合并。host 分支已经包含旧分支的已提交历史，并增加了 Design Skill、Host Contract、Host tools 与 `designSkillId`；旧文件不能整文件覆盖回来。
 
-禁止把旧版 `agent.ts`、`mcp-tools.ts`、`routes/sessions.ts`、`routes/skills.ts`、`App.tsx`、`Workspace.tsx` 或 `useSessionWorkspace.ts` 整文件覆盖到 host。host 已加入 Design Skill、Host Contract、Host tools 和 `designSkillId`，整文件覆盖会造成能力回退。
+本轮核验结果：
 
-## 优先级清单
+| 结论 | 数量 | Issue |
+|---|---:|---|
+| 已确认 | 17 | CHAT-001、AGENT-001、RUN-001、RUN-002、RUN-003、SESSION-001、ASK-001、SSE-001、ROUTE-002、CANVAS-001、CANVAS-002、ERROR-001、ERROR-002、ERROR-003、PATH-001、PATH-002、PATH-003 |
+| 部分确认 | 4 | RUN-004、ROUTE-001、UI-001、PREVIEW-001 |
+| 不构成当前 bug | 2 | CONFIG-001、HYGIENE-001 |
+| 需要浏览器集成验证 | 1 | DEMO-001 |
 
-### P0：修复 host 已有的文本拼接回归
+优先处理顺序建议：
 
-#### CHAT-001 连续正文块被无分隔粘连
+1. RUN-001 至 RUN-003、SESSION-001：先解决运行身份和持久化竞态。
+2. AGENT-001、ASK-001：统一终态与 AskUserQuestion 错误语义。
+3. PATH-001 至 PATH-003：统一路径包含关系与 symlink 策略。
+4. ROUTE-001、ROUTE-002、CANVAS-001、CANVAS-002、SSE-001：修复前端异步状态归属。
+5. CHAT-001、ERROR-001 至 ERROR-003、UI-001：修复展示与错误可见性。
+6. PREVIEW-001、CONFIG-001、HYGIENE-001 先明确产品契约，再决定是否实现。
 
-- 现象：`mergeAssistantTextChunks(["Hello", "world"])` 返回 `Helloworld`；两个独立 Markdown 段落也会失去段落边界。
-- 原因：当前实现用 `join('')` 兼容流式 token 碎片，但无法区分 token 碎片、累积快照和真正独立的 content block。
-- host 状态：问题已随 `mergeAssistantTextChunks` 一起进入 host，不能通过再次迁移旧代码解决。
-- 修复要求：保留前导空白 token 的直接拼接；对累积快照保留最长版本；对无空白边界的独立 block 使用合理分隔符，通常为 `\n\n`。
-- 验收：覆盖英文 token、中文 token、累积快照、两个段落、reasoning block、think 标签清理。
-- 相关文件：
-  - `packages/web/src/features/chat/message/scrub.ts`
-  - `packages/web/src/features/chat/message/buildBlocks.ts`
+## 核验方法与限制
 
-### P1：Agent 结果与会话生命周期
+- 静态检查当前分支控制流、状态所有权、错误契约和路径解析。
+- 对纯函数与竞态运行最小探针，不修改产品源码。
+- SessionStore 探针使用临时 `DESIGN_AGENT_DATA_ROOT`，40 轮并发写入三个互不冲突字段。
+- Agent stop 探针用两个假的 run handle 重现超时与新旧 handle 交错。
+- 未调用真实 Claude provider，也未进行浏览器断网、back/forward 和 `?demo` 交互测试；这些集成验证在对应条目中明确标记。
 
-#### AGENT-001 Provider 中断被错误标记为成功
+## 逐项核验
 
-- 现象：SDK 返回 `terminal_reason=aborted_streaming` 或 `aborted_tools`，且并非用户 stop/shutdown 时，消息流可能走 `onDone`，会话最终显示成功。
-- 修复要求：记录 provider abort；只有用户 stop/shutdown 才是 `aborted`，provider 自发中断必须进入 `onError` 并落为 `agent_error` 或更具体错误。
-- 验收：provider abort -> `turn.finish.outcome=error`；用户 stop -> `aborted`；二者都只发一次终态。
-- host 适配：保留 Host Contract 和动态 Design Skill 参数，不要恢复旧的单一 `designServer` 结构。
-- 相关文件：
-  - `packages/agent-core/src/agent.ts`
-  - `packages/agent-core/src/sdk-message-handler.ts`
-  - `packages/agent-core/test/sdk-stream-dedupe.test.ts`
-  - `packages/agent-core/test/sdk-tool-input.test.ts`
+### CHAT-001 连续正文块无分隔粘连
 
-#### RUN-001 启动窗口允许重复运行或被 hygiene 误判
+**结论：已确认。**
 
-- 现象：`runDesignAgent()` Promise 尚未返回 handle 时，`runningAgents` 中可能没有可靠占位；并发发送、stop 或 hygiene 可能把会话当成空闲/僵尸。
-- 修复要求：启动前同步 claim slot；slot 必须保存 `starting/running/stopping/done` 实时状态；attach handle 时校验 run 身份。
-- 验收：同一会话两个并发 POST 只能启动一个 Agent，另一个稳定返回 `SESSION_BUSY`；启动窗口 stop 不丢失中断请求。
-- 相关文件：
-  - `packages/server/src/agent-state.ts`
-  - `packages/server/src/routes/sessions.ts`
-  - `packages/server/src/session-hygiene.ts`
+`packages/web/src/features/chat/message/scrub.ts:19` 使用 `merged.join('')`。最小探针结果：
 
-#### RUN-002 旧 run finalizer 覆盖新 run
+```text
+["Hello", "world"]                 -> "Helloworld"
+["First paragraph", "Second paragraph"] -> "First paragraphSecond paragraph"
+["Host", " Contract", "清楚", "了"]   -> "Host Contract清楚了"
+["Hello", "Hello world"]          -> "Hello world"
+```
 
-- 现象：stop 后立即续跑时，旧 run 的异步 `onDone/onError` 可能覆盖新 run 的持久状态、释放新 handle 或发送错误的 `turn.finish`。
-- 修复要求：每轮使用权威 `runId`，所有 finalizer、状态落盘和 `turn.finish` 都校验 active run。
-- 重要：旧工作区的实现先 `beginRun()` 再 `claimRunSlot()`，两个并发请求会先覆盖旧 active run，即使 claim 失败也会使旧 run 失效。必须把“创建 runId + claim slot + 设为 active”设计成原子操作。
-- 验收：构造 A/B 并发启动、A stop 后 B 立即启动、A finalizer 延迟到达三种时序；B 不得被 A 修改。
-- host 适配：`StartAgentArgs`、pending steer 和 successor run 必须继续携带 `designSkillId`。
+前导空格 token 与累积快照可以正确合并，真正独立的正文/Markdown block 会丢失边界。修复时必须同时保留 token、快照、段落和 reasoning/think 清理行为。
 
-#### RUN-003 stop 响应早于资源真正释放
+### AGENT-001 Provider 中断被标记为成功
 
-- 现象：用户点击停止后立即发送，可能遇到 `SESSION_BUSY`；若 interrupt 超时并直接删除 handle，可能留下无法再次中断的孤儿进程。
-- 修复要求：interrupt 成功后等待 SDK settled 和对应 finalizer 释放 slot；超时不能假装空闲；必要时补发且只补发一次 `turn.finish(aborted)`。
-- 验收：stop API 成功返回后可以立刻发送；停止不出现错误 toast；没有重复 finish。
+**结论：已确认（静态控制流）；仍需 SDK 回放测试。**
 
-#### RUN-004 PromptQueue 关闭时 steer 静默丢失
+`packages/agent-core/src/sdk-message-handler.ts:704` 对 `aborted_streaming` / `aborted_tools` 只记录日志后返回；`packages/agent-core/src/agent.ts:674` 在没有 user/watchdog interrupt reason 时仍调用 `onDone()`。服务端 `onDone` 没收到 terminal error 就计算为 `outcome=ok`。
 
-- 现象：队列已关闭时 `enqueue()` 返回 false，兼容 `streamInput` 路径可能仍表现为成功。
-- 修复要求：调用方能识别 closed queue；steer 要么注入当前 run，要么进入 pending FIFO，不得静默丢弃。
-- 验收：在 result 与流关闭之间追加多条 steer，所有消息最终按 FIFO 接纳或得到明确错误。
+修复后应以真实或伪造 SDK terminal message 验证：provider abort 为 `error`，用户 stop/shutdown 为 `aborted`，且每轮只发一次终态。
 
-#### SESSION-001 并发更新 `meta.json` 丢字段
+### RUN-001 启动窗口没有原子占位
 
-- 现象：生命周期状态、`claudeSessionId`、`designLibrary`、`designSkillId` 和标题并发更新时，多个 read-modify-write 可能互相覆盖。
-- 修复要求：按 session 串行化更新；仍使用 tmp + rename 原子写；delete 与写队列的竞态也要定义清楚。
-- 注意：旧实现对 `next.finally(...)` 派生 Promise 未处理 rejection，磁盘写失败时可能触发 `unhandledRejection`，不得照搬。
-- 验收：并发 patch 后所有互不冲突字段都保留；写失败由调用方捕获且没有未处理 rejection；`designSkillId` 不丢失。
-- 相关文件：
-  - `packages/agent-core/src/session-store/index.ts`
-  - `packages/server/src/session-lifecycle.ts`
+**结论：已确认。**
 
-#### ASK-001 AskUserQuestion 超时与取消缺少稳定错误语义
+`POST /messages` 在 `packages/server/src/routes/sessions.ts:140` 仅当持久状态为 running 且 `runningAgents` 已有 handle 时返回 busy；但 handle 要等 `runDesignAgent()` resolve 后才在 `:362` 写入。此窗口内：
 
-- 现象：超时、用户停止、shutdown 和新问题替换旧问题都可能只产生普通 Error，UI 难以按稳定 code 分支。
-- 修复要求：分别映射 `ASK_USER_TIMEOUT` 与 `ASK_USER_CANCELLED`；stop 时清理 resolver；旧消息级 answer 路由若保留，需正确转发或返回 404。
-- 验收：每个 pending question 只 resolve/reject 一次；timeout、stop、answer race 不悬挂。
+- 第二个 POST 可以通过 busy 检查并再次启动。
+- `setBusy()` 已落盘，但 hygiene 看不到 handle，会把会话愈合为 zombie。
+- stop 看不到 handle，只能按“无运行实例”处理。
 
-### P1：前端异步状态与 SSE
+需要同步 claim `starting` slot，并把 run 身份与 handle attach 绑定。
 
-#### SSE-001 运行中 SSE 断线后不可靠重连
+### RUN-002 旧 run finalizer 可以覆盖新 run
 
-- 现象：连接断开但 session 仍为 running 时，effect 的依赖没有变化，不一定重新订阅；SSE 又没有 replay，期间事件可能丢失。
-- 修复要求：带退避重连；每次连接前后用 `GET /sessions/:id` 和 transcript 对账；断线期间保留 AskUserQuestion；避免重复 toast 和重复订阅。
-- 验收：模拟网络断开再恢复，消息最终与 transcript 一致；session 已结束时停止重连并恢复画布。
-- 相关文件：
-  - `packages/web/src/app/useSessionWorkspace.ts`
-  - `packages/web/src/features/chat/useAgentEvents.ts`
-  - `packages/web/src/shared/api/client.ts`
+**结论：已确认。**
 
-#### ROUTE-001 快速切换会话时旧响应回灌
+`onDone` / `onError` 在 `packages/server/src/routes/sessions.ts:259` 和 `:317` 按 sessionId 无条件删 handle、落盘和发 finish，没有 runId 校验。`awaitInterruptRunningAgent()` 也按 sessionId 在 finally 删除。
 
-- 现象：A 的 `getSession/getMessages/restoreCanvas` 在切到 B 后返回，可能覆盖 B 的消息、画布或 loading 状态。
-- 修复要求：每次会话切换递增 generation 或使用 AbortController；每个异步写状态前校验当前 session。
-- 注意：旧实现同时在 `handleSelectSession` 和 session-id effect 中递增 generation，使主动发起的 `getSession` 通常被自己判定过期。只保留一个 generation 所有者。
-- 验收：连续快速点击 A/B/A，最终 UI 只展示最后一次选择；无旧 toast、旧画布或旧 loading 回灌。
-- 相关文件：
-  - `packages/web/src/app/useSessionWorkspace.ts`
-  - `packages/web/src/shared/hooks/useSessionRoute.ts`
-  - `packages/web/src/features/chat/useAgentEvents.ts`
-
-#### ROUTE-002 无 hash、无 session 时工作区残留
-
-- 现象：浏览器返回空路由或 hash 指向不存在的会话时，`currentSession` 清空但 messages、canvas 或 pending question 可能仍显示上一会话内容。
-- 修复要求：路由清空必须同步清理整个 workspace view；非 404 加载失败需要用户可见错误。
-- 验收：back/forward、手改 hash、删除当前会话后均无残留。
+最小探针把 A 放入 map、开始等待 A interrupt、再用 B 替换；A 超时后 B 也被删掉：
 
-#### UI-001 加载历史消息时闪欢迎页或锁住整个工作区
+```json
+{"handleAfterTimeout": null}
+```
 
-- 现象：切换到有历史的会话时，空 messages 会短暂展示欢迎页；原有整页 loading 又会让输入区不可用。
-- 修复要求：时间线内显示轻量“加载消息”，保留 composer；loading 时不显示欢迎态；草稿和 `?empty` 仍可用。
-- host 适配：`Workspace` 已有 Design Skill picker 和创建草稿能力，必须在当前 host 组件上小范围修改。
-- 相关文件：
-  - `packages/web/src/app/App.tsx`
-  - `packages/web/src/app/useSessionWorkspace.ts`
-  - `packages/web/src/features/chat/Workspace.tsx`
+修复必须把“创建 runId、claim slot、设为 active”作为同一原子步骤；所有 finalizer、状态写入和 `turn.finish` 都校验 active run。
 
-#### CANVAS-001 旧会话画布恢复覆盖新会话
+### RUN-003 stop 超时被当作已释放
 
-- 现象：恢复文件列表、设备类型或 HTML 内容的请求跨越会话切换后仍写入状态。
-- 修复要求：每个 await 后校验 session id；错误必须可见；finally 只能结束对应会话的 restoring 状态。
-- 验收：慢速恢复 A 时切到 B，A 的任何页面都不能出现在 B。
+**结论：已确认。**
 
-#### CANVAS-002 用户停止被显示成页面生成失败
+`packages/server/src/agent-state.ts:127` 捕获 interrupt 失败/超时，`:139` 仍删除 handle 并正常 resolve。于是 `/stop` 的外层 catch 实际接不到该失败，会继续 `markUserStop` 并返回 200。原进程可能仍运行，且之后无法再通过 map 中断。
 
-- 现象：`turn.finish.outcome=aborted` 会把所有 generating page 标红为 error。
-- 修复要求：只有 `outcome=error` 标失败；aborted 从 workspace 实况恢复，保持“停止不等于失败”。
-- 验收：生成中 stop 后 banner 为“已停止”，不发错误 toast，已有 HTML 仍可预览。
+修复后，stop 成功必须代表对应 SDK run 已 settled；超时需保留 stopping slot 并返回稳定错误，不能宣告空闲。
 
-#### ERROR-001 前端通过英文错误文本猜测停止原因
+### RUN-004 PromptQueue 关闭后的 steer
 
-- 现象：UI 用 `AbortError|aborted without reason|已停止` 等正则判断停止，provider/network 错误可能被误吞。
-- 修复要求：Agent 终态按稳定 `AppErrorBody.code` 分支；fetch 自身的 AbortError 可在网络边界映射 `NETWORK`。
-- 相关文件：
-  - `packages/web/src/features/chat/useAgentEvents.ts`
-  - `packages/web/src/shared/lib/errors.ts`
+**结论：部分确认，原问题范围过宽。**
 
-### P1：预览与路径安全
+正常 HTTP `/steer` 路径已检查 `enqueue()` 返回值，失败时会写入 pending FIFO；`packages/agent-core/test/prompt-queue.test.ts:22` 也覆盖了 close 后返回 false。因此主路径不会静默丢 steer。
 
-#### PREVIEW-001 `/assets/...` 与 `../assets/...` 必须同时正确解析
+剩余问题仅在 `packages/agent-core/src/agent.ts:447` 的兼容 `streamInput()`：它忽略 `promptQueue.enqueue(msg)` 的 boolean，调用方可能误认为成功。应降低优先级，先确认是否仍有生产调用方。
 
-- 现象：srcdoc 中根绝对 `/assets/x` 没有可用应用 origin；另一方面，skill 明确允许 pages 下使用 `../assets/x`。
-- 修复要求：两种写法都解析到当前项目根，保留 query/hash；不能逃逸到其他 session 或 workspace 根。
-- 重要：旧工作区的新 normalize 实现把前导 `..` 判为非法并保留原值。在 `<base>` 已指向项目根时，浏览器会把它解析到 workspace 根，导致现有 `../assets` 图片和 CSS 404。不得照搬。
-- 验收：覆盖 `assets/a.png`、`./assets/a.png`、`../assets/a.png`、`/assets/a.png`、query/hash、外链、data URL、hash anchor。
-- 相关文件：
-  - `packages/web/src/features/canvas/preview-base.ts`
-  - `skills/solo-prototype@0.6/file-specs/design-minimal.md`
+### SESSION-001 并发更新 `meta.json` 丢字段
 
-#### PATH-001 Write/Edit 和 generate_image 可写到 workspace 外
+**结论：已确认，已运行重现。**
 
-- 现象：绝对 output path、`..` 或 symlink 可能逃逸；不同 session 之间也不应互写。
-- 修复要求：所有输出都绑定本轮 workspace；支持明确的 `/workspace/...` 别名；对现存路径和待创建路径都检查最近存在祖先的 realpath。
-- host 适配：host 同时有 `hostToolsServer`、`imageToolsServer` 和动态 Design Skill script dir，不能恢复旧 `designServer` 导出。
-- 安全边界说明：当前 Bash 策略仍放行所有非 Node 命令，因此仅限制 Write/Edit/MCP 不能宣称形成完整沙箱。若产品需要真正隔离，Bash 也必须纳入同一策略。
-- 相关文件：
-  - `packages/agent-core/src/agent.ts`
-  - `packages/agent-core/src/mcp-tools.ts`
-  - `packages/agent-core/src/path-safety.ts`（旧 untracked，仅作思路参考）
-  - `packages/agent-core/src/index.ts`
-
-#### PATH-002 Node preload flags 可绕过脚本白名单
-
-- 现象：`node --require/-r/--import/--loader` 可以在运行允许脚本前加载任意代码。
-- 修复要求：拒绝 inline/eval/preload/loader；允许当前动态 Design Skill 的官方脚本目录；不能退回 `process.cwd()`。
-- host 适配：保留 `extraScriptDirs` 和 host 的 Design Skill allowlist。
-- 验收：覆盖长短参数、`--flag=value`、无脚本 node 调用、相对/绝对允许脚本、目录前缀碰撞。
-- 相关文件：
-  - `packages/agent-core/src/bash-script-policy.ts`
-  - `packages/agent-core/test/core.test.ts`
-
-#### PATH-003 workspace 文件 API 的 traversal/symlink 风险
-
-- 现象：简单 `startsWith(basePath)` 存在前缀碰撞；realpath 只检查入口时，递归 walk 仍可能跟随目录 symlink 到 workspace 外。
-- 修复要求：统一 contained-path helper；文件读取检查 realpath；walk 使用 `lstat` 或明确跳过 symlink；不得读取 session 同级 `meta.json`。
-- 验收：`../`、相似前缀目录、文件 symlink、目录 symlink、循环 symlink 均安全失败。
-- 相关文件：`packages/server/src/routes/files.ts`
-
-### P2：错误可见性与独立整理
-
-#### ERROR-002 文件列表、文件读取和画布恢复静默失败
-
-- 修复要求：用户操作失败应显示中文错误；陈旧会话请求可以静默丢弃，但真实当前请求不能空 catch。
-- 相关文件：
-  - `packages/web/src/features/canvas/PreviewCanvas.tsx`
-  - `packages/web/src/features/chat/useAgentEvents.ts`
-
-#### ERROR-003 settings/skills 路由未统一 `AppErrorBody`
-
-- 修复要求：服务端统一返回 `{ error: AppErrorBody }`。
-- host 适配：host 的 `routes/skills.ts` 已重写为 Design Skill API，旧 marketplace 路由补丁完全不可用，只能在新路由上审计。
-- 相关文件：
-  - `packages/server/src/routes/settings.ts`
-  - `packages/server/src/routes/skills.ts`
-
-#### CONFIG-001 server/web 端口不可配置
-
-- 旧改动：server 支持 `PORT`，web 支持 `WEB_PORT` 和 `API_PROXY_TARGET`。
-- 判断：独立开发体验改进，不是上述 bug 修复的依赖。只有多 worktree/并行开发确有需求时单独提交。
-- 相关文件：
-  - `packages/server/src/index.ts`
-  - `packages/web/vite.config.ts`
-
-#### HYGIENE-001 空草稿 GC 从 1 分钟改为 24 小时
-
-- 判断：缺少明确产品需求和测试，不应随 bug 修复带入。先确认“空 session 何时创建”和期望保留时长。
-- 相关文件：`packages/server/src/session-hygiene.ts`
-
-#### DEMO-001 `?demo` / `?empty` 回归保护
-
-- 修复要求：所有 App/Workspace 改动后验证 demo fixture、强制空态以及点击“新建”进入草稿仍可用。
-- 相关文件：`packages/web/src/app/App.tsx`
-
-## 已经在 host 中，不要重复迁移
-
-以下旧工作区内容已由 `1121b15` 实现：
-
-- SDK stream UUID 每个 delta 变化时仍复用同一 part。
-- `content_block_start` 为下一条 assistant 替换 index -> part 映射。
-- 两条 UUID thrash 回归测试。
-- `mergeAssistantTextChunks` 与 `buildBlocks` 的流式碎片合并框架。
-- `assistantContentScore` 和同分时优先较少 part 的 transcript/live 合并策略。
-
-注意：其中 `mergeAssistantTextChunks` 自身包含 CHAT-001，应修正而不是删除整套机制。
-
-## 原始变更文件清单
-
-### Agent core
-
-- `packages/agent-core/src/agent.ts`
-- `packages/agent-core/src/bash-script-policy.ts`
-- `packages/agent-core/src/index.ts`
-- `packages/agent-core/src/mcp-tools.ts`
-- `packages/agent-core/src/path-safety.ts`（untracked）
-- `packages/agent-core/src/sdk-message-handler.ts`
-- `packages/agent-core/src/session-store/index.ts`
-- `packages/agent-core/test/core.test.ts`
-- `packages/agent-core/test/sdk-stream-dedupe.test.ts`
-- `packages/agent-core/test/sdk-tool-input.test.ts`
-
-### Server
-
-- `packages/server/src/agent-state.ts`
-- `packages/server/src/index.ts`
-- `packages/server/src/routes/files.ts`
-- `packages/server/src/routes/sessions.ts`
-- `packages/server/src/routes/settings.ts`
-- `packages/server/src/routes/skills.ts`
-- `packages/server/src/session-hygiene.ts`
-- `packages/server/src/session-lifecycle.ts`
-
-### Web
-
-- `packages/web/src/app/App.tsx`
-- `packages/web/src/app/useSessionWorkspace.ts`
-- `packages/web/src/features/canvas/PreviewCanvas.tsx`
-- `packages/web/src/features/canvas/preview-base.ts`
-- `packages/web/src/features/chat/MarkdownBody.tsx`
-- `packages/web/src/features/chat/Workspace.tsx`
-- `packages/web/src/features/chat/chat-messages.css`
-- `packages/web/src/features/chat/message/buildBlocks.ts`
-- `packages/web/src/features/chat/message/scrub.ts`
-- `packages/web/src/features/chat/useAgentEvents.ts`
-- `packages/web/src/shared/hooks/useSessionRoute.ts`
-- `packages/web/src/shared/lib/errors.ts`
-- `packages/web/vite.config.ts`
-
-### 文档
-
-- `AGENTS.md`（旧内容包含错误的 SDK 名称、`.Codex` 路径、过期导出和 `messages.jsonl` 描述，不要迁移）
-
-## 推荐实施顺序
-
-1. 在 host 修复 CHAT-001，并保留现有 UUID thrash 测试。
-2. 实现 AGENT-001，补 provider abort 与 user stop 对照测试。
-3. 原子化 run slot，完成 RUN-001 至 RUN-004，再处理 stop/steer UI。
-4. 实现 SESSION-001，确保 `designSkillId` 与 `claudeSessionId` 并发更新不丢失。
-5. 实现 ROUTE-001、CANVAS-001、CANVAS-002，再实现 SSE-001。
-6. 一次性设计 PATH-001 至 PATH-003，避免多个不一致的路径 helper。
-7. 最后处理 UI loading、错误可见性和可选配置项。
-
-每一步单独提交，禁止再次形成跨 agent-core/server/web 的千行混合提交。
-
-## 验证要求
+`packages/agent-core/src/session-store/index.ts:56` 的 `updateSession()` 是无锁 read-modify-write，`replaceSession()` 同样无锁；tmp 名只含 PID 与毫秒时间戳。
+
+40 轮并发写 `claudeSessionId`、`designLibrary`、`designSkillId` 的结果：
+
+```json
+{"iterations":40,"lost":40,"errors":78}
+```
+
+即 40/40 最终缺字段，并且同毫秒 tmp 文件名碰撞产生 78 个 rejected write。需要按 session 串行化 create/update/replace/delete，并给每次原子写唯一 tmp 名；写失败必须由调用方观察，不能产生未处理 rejection。
+
+### ASK-001 AskUserQuestion 缺少稳定错误和替换语义
+
+**结论：已确认。**
+
+- `packages/server/src/routes/sessions.ts:215` timeout reject 普通 `Error`，没有 `ASK_USER_TIMEOUT`。
+- `packages/server/src/agent-state.ts:149` stop/shutdown reject 普通 `Error`，没有 `ASK_USER_CANCELLED`。
+- 新问题直接 `pendingQuestions.set(sessionId, ...)` 覆盖旧 resolver；旧 timer 因 identity 不匹配直接返回，旧 Promise 永不 settle。
+- 旧消息级 answer 路由读取从未在当前流程登记的 `answerQueues`，即使没有 resolver 也返回 200。
+
+需要为每个问题建立 identity，并定义 answer、timeout、stop、新问题替换四者的单次 settle 规则。旧路由应正确转发，或明确返回 404/410。
+
+### SSE-001 断线后不会可靠重连
+
+**结论：已确认。**
+
+`packages/web/src/shared/api/client.ts:185` 的订阅是一次性 fetch stream，没有 retry。`packages/web/src/app/useSessionWorkspace.ts:310` 断线后只拉一次 session 快照；若状态仍是 running，effect 依赖的 id/status 不变，不会重新订阅。断线时还会立即清空 pending question。
+
+已有的“订阅后 transcript 对账”只能覆盖首次连接前错过的 message/part，不能恢复后续连接、AskUserQuestion 或纯 canvas 事件。需要带退避重连，并在每次连接前后对账 session + transcript；浏览器断网恢复仍需集成测试。
+
+### ROUTE-001 快速切换会话时旧响应回灌
+
+**结论：部分确认。**
+
+消息加载已有 `sessionLoadGenRef` 检查，原文关于 `getMessages` 普遍回灌的描述不成立。但以下路径仍未绑定 generation/session identity：
+
+- `packages/web/src/app/useSessionWorkspace.ts:660` 的 `handleSelectSession -> getSession` 可用 A 的晚响应覆盖 B。
+- `packages/web/src/shared/hooks/useSessionRoute.ts:25` 的 hash load 没有 abort/generation，A/B hash 请求会乱序落地。
+- 画布恢复没有 session 校验，见 CANVAS-001。
+
+修复时只保留一个 session selection generation 所有者，所有异步结果在写状态前核对；不要再次在 click handler 和 effect 各自递增。
+
+### ROUTE-002 空路由或无效 hash 保留旧工作区
+
+**结论：已确认。**
+
+`useSessionRoute` 在无 hash 或加载失败时只 `setCurrentSession(null)`。`useAgentEvents` 的切换 effect 在 `!currentSessionId` 时提前 return，不清 pending question、canvas 或 preview；`useSessionWorkspace` 也没有因 route 清空而清 messages。
+
+此外 hash 加载的 catch 把 404 与真实网络/服务错误都静默处理。路由清空应调用统一 `clearWorkspaceView`，非 404 应显示稳定错误。
+
+### UI-001 历史消息 loading 体验
+
+**结论：部分确认。**
+
+当前 `packages/web/src/app/App.tsx:412` 在 `messagesLoading && messages.length===0` 时显示整栏“加载中”，因此不会闪欢迎页；原文的欢迎页闪烁已不存在。但该分支确实卸载整个 `Workspace`，composer 和状态 banner 一并不可用。
+
+如需改善，应在时间线内显示轻量 loading 并保留 composer，同时继续保证 loading 不进入 welcome state。此项属于 UX 缺陷，不影响数据正确性。
+
+### CANVAS-001 旧会话画布恢复覆盖新会话
+
+**结论：已确认。**
+
+`packages/web/src/features/chat/useAgentEvents.ts:430` 的 `restoreCanvasFromWorkspace(sessionId)` 在多个 await 后直接写共享 `canvasPages`、`previewHtml`、`restoringCanvas`，没有核对 `sessionIdRef.current`。A 恢复期间切到 B，A 的结果与 finally 都可以落到 B。
+
+需要将 restore 绑定 session/generation；每个 await 后验证归属，finally 只能结束对应 restore。
+
+### CANVAS-002 用户停止被显示成页面失败
+
+**结论：已确认。**
+
+`packages/web/src/features/chat/useAgentEvents.ts:541` 对所有非 ok outcome 调 `markGeneratingPagesAsError`，并用 `incompleteStatus=error` 恢复 workspace。`aborted` 因此显示“生成失败/已停止”，违反“停止不等于失败”。
+
+只有 `outcome=error` 应标红；aborted 应从 workspace 实况恢复，保留已经写出的 HTML。
+
+### ERROR-001 用英文消息正则猜停止原因
+
+**结论：已确认。**
+
+`packages/web/src/features/chat/useAgentEvents.ts:597` 虽先检查 `AGENT_STOPPED`，仍用 `signal is aborted|AbortError|aborted without reason|已停止` 正则吞掉错误。provider/network 错误可能误判为用户 stop。
+
+Agent 终态必须只按稳定 `AppErrorBody.code` 分支；fetch 的 AbortError 应在 API 边界映射为 `NETWORK` 或明确的客户端取消原因。
+
+### ERROR-002 文件与画布恢复静默失败
+
+**结论：已确认。**
+
+- `useAgentEvents.ts:425` 静默吞 device type 读取失败。
+- `useAgentEvents.ts:446` 静默跳过单个 HTML 读取失败。
+- `useAgentEvents.ts:460` 静默吞整个 workspace 恢复失败。
+- `PreviewCanvas.tsx:571` 与 `:579` 静默吞文件列表/文件读取失败。
+
+陈旧请求可在 identity 检查后静默丢弃；当前会话的真实失败需要中文可见错误。clipboard、pointer capture 等非关键 catch 不属于本项。
+
+### ERROR-003 settings/skills 未统一错误契约
+
+**结论：已确认。**
+
+`packages/server/src/routes/settings.ts:87` 和 `packages/server/src/routes/skills.ts:19`、`:21`、`:28`、`:32` 返回 `{ error: string }`，而约定是 `{ error: AppErrorBody }`。客户端虽会用 HTTP status fallback，但稳定 code/detail 已丢失。
+
+应在当前 Design Skill API 上修复，不迁移旧 marketplace 路由补丁。
+
+### PREVIEW-001 资源路径解析
+
+**结论：部分确认，原文需收窄。**
+
+`packages/web/src/features/canvas/preview-base.ts:30` 的最小探针：
+
+```text
+assets/a.png            -> /api/sessions/s1/workspace/project/assets/a.png
+./assets/a.png          -> /api/sessions/s1/workspace/project/assets/a.png
+../assets/a.png         -> /api/sessions/s1/workspace/project/assets/a.png
+/assets/a.png           -> /assets/a.png
+../assets/a.png?v=1#x   -> /api/sessions/s1/workspace/project/assets/a.png?v=1#x
+https://cdn/x.png       -> unchanged
+#hero                   -> unchanged
+```
+
+`../assets`、query/hash 已正确；当前 `solo-design` 也强制 pages 使用 `../assets/...`。只有根绝对 `/assets/...` 未重写，而它不属于当前 skill 的合法输出，因此这是兼容性/防御性增强，不是正常主路径 bug。不得采用会拒绝前导 `..` 的旧 normalize 实现，否则会破坏当前真实项目。
+
+### PATH-001 写工具没有绑定本轮 workspace
+
+**结论：已确认，但当前产品并非完整 OS 沙箱。**
+
+- `packages/agent-core/src/agent.ts:496` 把 bare `Write` / `Edit` 放入 `allowedTools`，SDK 会绕过 `canUseTool`；permission gate 没有对应路径检查。
+- `packages/agent-core/src/mcp-tools.ts:29` 把任意 `output_path` 直接交给 image provider。
+- Host create tool 只检查 project 是否位于调用方传入的 `workspace_path`，但没有把该参数与本轮 session workspace 比对；传入另一个已存在目录仍可写。
+- Host validate tool 同样信任调用方的 `workspace_path/project`，可读取其他目录。
+
+应由运行时闭包绑定权威 workspace，而非信任模型参数；对已存在路径和待创建路径都处理 realpath/symlink。当前 Bash 策略仍放行非 Node 命令，所以仅修 Write/Edit/MCP 不能宣称形成完整沙箱。
+
+### PATH-002 Node preload flag 绕过脚本白名单
+
+**结论：已确认，已运行重现。**
+
+`packages/agent-core/src/bash-script-policy.ts:21` 只识别紧跟 `node` 的非 flag token。以下命令全部被判定 `{allow:true}`：
+
+```text
+node --require /tmp/evil.js /tmp/scan-minimal.mjs
+node -r /tmp/evil.js /tmp/scan-minimal.mjs
+node --import=/tmp/evil.js /tmp/scan-minimal.mjs
+node --loader /tmp/evil.mjs /tmp/scan-minimal.mjs
+```
+
+需要拒绝 eval/print/preload/import/loader 及其长短、空格、等号形式，并继续支持动态 Design Skill 的官方脚本目录与目录边界检查。
+
+### PATH-003 workspace 文件 API 可经 symlink 逃逸
+
+**结论：已确认。**
+
+`packages/server/src/routes/files.ts:105` 用 lexical `startsWith(basePath)` 判断包含关系，存在相似前缀问题。文件读取使用 `statSync/readFileSync`，会跟随文件 symlink；递归 walk 使用 `statSync`，会跟随目录 symlink，既可逃逸也可形成循环。
+
+需要统一 contained-path helper：以 path segment/`relative` 判断 lexical 边界，以 realpath 检查现存目标，walk 用 `lstat` 并明确跳过 symlink。
+
+### CONFIG-001 server/web 端口不可配置
+
+**结论：事实存在，但不构成当前 bug。**
+
+`packages/server/src/index.ts:64` 固定 5181，`packages/web/vite.config.ts:7` 与 `:11` 固定 5180/5181。它会影响多 worktree 并行开发，但 README 的默认启动契约仍可用，也不是其他修复的依赖。
+
+若团队确认需要并行启动，再独立加入 `PORT`、`WEB_PORT`、`API_PROXY_TARGET`，并同步启动日志与 README；不要混入生命周期修复。
+
+### HYGIENE-001 空草稿 GC 从 1 分钟改为 24 小时
+
+**结论：不构成当前 bug，缺少产品需求。**
+
+当前前端点击“新建”只进入内存 draft，首条消息发送时才创建 session，因此正常空草稿不会因用户停留而被 GC。服务端 1 分钟策略只影响“session 已创建但尚无 `claudeSessionId`、仍是默认标题”的异常/失败窗口。
+
+改为 24 小时会显著延长孤立 session 保留时间；在没有保留时长需求与测试前不应迁移旧改动。若要调整，应先定义 create/update/send 部分失败后的清理语义。
+
+### DEMO-001 `?demo` / `?empty` 回归保护
+
+**结论：静态检查未发现回归；需要浏览器集成验证。**
+
+`packages/web/src/app/App.tsx:61` 与 `:64` 仍解析两个参数；demo fixture 注入和 `isEmptyMode` 分支仍在，点击“新建”也仍进入不落盘的 draft。此项本质是回归验收项，不是已观察到的 bug。
+
+任何 App/Workspace 修改后都应在浏览器验证：`?demo` fixture、`?demo&empty` 强制空态、无历史 session 空态、点击新建进入 composer、Design Skill picker。
+
+## 不要重复迁移的内容
+
+以下能力已经在 host 中，保留现实现并针对上述窄问题修正：
+
+- SDK stream UUID 变化时复用同一 part，以及两条 UUID thrash 回归测试。
+- `content_block_start` 时重置下一条 assistant 的 index -> part 映射。
+- `mergeAssistantTextChunks` / `buildBlocks` 的 token 与累积快照合并框架。
+- `assistantContentScore` 与 transcript/live 合并策略。
+- `/steer` 在 PromptQueue 关闭后进入 pending FIFO。
+- 消息请求的 `sessionLoadGenRef` 防回灌。
+- preview 对 `../assets`、query/hash 的当前正确处理。
+
+## 建议修改范围
+
+按问题实际归属修改，不从旧工作区整文件覆盖：
+
+| 范围 | 主要文件 |
+|---|---|
+| Agent 终态/队列 | `packages/agent-core/src/agent.ts`、`sdk-message-handler.ts`、`prompt-queue.ts` |
+| SessionStore | `packages/agent-core/src/session-store/index.ts` |
+| 运行协调/AskUser | `packages/server/src/agent-state.ts`、`routes/sessions.ts`、`session-lifecycle.ts`、`session-hygiene.ts` |
+| 前端会话/SSE | `packages/web/src/app/useSessionWorkspace.ts`、`shared/hooks/useSessionRoute.ts`、`shared/api/client.ts` |
+| 画布/展示 | `packages/web/src/features/chat/useAgentEvents.ts`、`Workspace.tsx`、`app/App.tsx`、`features/canvas/PreviewCanvas.tsx`、`preview-base.ts` |
+| 路径安全 | `packages/agent-core/src/agent.ts`、`mcp-tools.ts`、`host-tools.ts`、`bash-script-policy.ts`、`packages/server/src/routes/files.ts` |
+| 错误契约 | `packages/shared/src/errors.ts`、`packages/server/src/routes/settings.ts`、`routes/skills.ts`、前端错误边界 |
+
+特别注意：host 已加入动态 Design Skill、Host Contract、Host tools 与 `designSkillId`。不得用旧版 `agent.ts`、`mcp-tools.ts`、`routes/sessions.ts`、`routes/skills.ts`、`App.tsx`、`Workspace.tsx` 或 `useSessionWorkspace.ts` 整文件覆盖。
+
+## 修复后的验证矩阵
+
+- 单元/集成：正文 block 合并、provider abort vs user stop、并发 start、A/B stale finalizer、stop timeout、steer FIFO、SessionStore 并发 patch、AskUser 四类 race。
+- 路径：Write/Edit/image/host tools workspace escape，Node preload flags，文件/目录/循环 symlink，目录前缀碰撞。
+- 浏览器：A/B/A 快速切换、back/forward、无效 hash、SSE 断网恢复、stop 中画布、文件读取错误可见性。
+- 兼容：`../assets`、query/hash、外链/data URL/hash anchor；仅在决定支持时测试 `/assets`。
+- 回归：`?demo`、`?demo&empty`、无历史 session 空态、新建草稿、Design Skill 选择/创建。
+
+每批修复后运行：
 
 ```bash
 pnpm typecheck
@@ -298,12 +329,4 @@ pnpm test
 pnpm build
 ```
 
-此外需要手动或新增测试覆盖：
-
-- 同一 session 并发发送、stop 后立即发送、多条 steer FIFO。
-- provider abort、用户 stop、shutdown、watchdog 的不同终态。
-- 快速切换会话、SSE 断线重连、AskUserQuestion 断线期间保留。
-- `../assets`、`/assets`、query/hash 和 workspace symlink。
-- `?demo`、`?empty`、新建草稿、Design Skill 选择/创建。
-
-旧工作区曾在 `b39267b + 未提交变更` 上通过 typecheck、35 个单测和 build，但这不代表与 host 合并后成立；所有修复必须在 `1121b15` 基线上重新验证。
+建议将生命周期、SessionStore、路径安全、前端异步状态分为独立提交，避免再次形成跨 agent-core/server/web 的大范围混合提交。

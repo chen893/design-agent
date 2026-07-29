@@ -409,14 +409,11 @@ export default function App() {
                 </button>
               }
             />
-          ) : messagesLoading && !messages.length ? (
-            <div className="flex h-full items-center justify-center text-[13px] text-[var(--color-text-faint)]">
-              加载中…
-            </div>
           ) : (
             <Workspace
               session={currentSession}
               messages={messages}
+              messagesLoading={messagesLoading}
               pendingQuestion={agent.pendingQuestion}
               libraries={libraries}
               selectedLibrary={selectedLibrary}
@@ -494,6 +491,7 @@ export default function App() {
             onPreviewChange={agent.setPreviewHtml}
             onCloseMobile={() => setMobileCanvasOpen(false)}
             onAddToConversation={handleAddPageToConversation}
+            showToast={showToast}
           />
         </div>
       </div>

@@ -49,8 +49,8 @@ export const ChatSessionSchema = z.object({
   /** 该会话选定的设计系统库 ID（如 dl_builtin_apple）；按会话隔离，可为空 */
   designLibrary: z.string().optional(),
   /**
-   * 该会话选用的设计 Skill（整包替换默认 solo-prototype）。
-   * 缺省 / 非法时运行时回退为 solo-prototype。
+   * 该会话选用的设计 Skill（整包替换默认 claude-design）。
+   * 缺省 / 非法时运行时回退为 claude-design。
    */
   designSkillId: z.string().optional(),
   previewUrl: z.string().optional(),

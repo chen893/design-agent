@@ -1,7 +1,7 @@
 import { Router } from 'express'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, resolve, extname } from 'node:path'
-import { getSession } from '@design-agent/agent-core'
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { join, extname } from 'node:path'
+import { getSession, resolveWorkspacePath } from '@design-agent/agent-core'
 import { appError } from '@design-agent/shared'
 
 export const router = Router()
@@ -43,11 +43,13 @@ router.get('/sessions/:id/workspace/*', async (req, res) => {
   // Fallback: strip route prefix from URL
   const fromUrl = req.path.replace(/^\/sessions\/[^/]+\/workspace\/?/, '')
   const resolvedRel = relPath || fromUrl
-  const targetPath = resolvePath(session.workspacePath, '/' + resolvedRel)
-  if (!targetPath) return res.status(400).json({ error: appError('VALIDATION', 'Invalid path') })
+  const resolved = resolveWorkspacePath(session.workspacePath, resolvedRel, { mustExist: true })
+  if (!resolved.ok) return res.status(400).json({ error: appError('VALIDATION', 'Invalid path', resolved.error) })
+  const targetPath = resolved.path
 
   try {
-    if (!existsSync(targetPath) || !statSync(targetPath).isFile()) {
+    const stat = lstatSync(targetPath)
+    if (stat.isSymbolicLink() || !stat.isFile()) {
       return res.status(404).json({ error: appError('NOT_FOUND', 'File not found') })
     }
     const ext = extname(targetPath).toLowerCase()
@@ -65,11 +67,15 @@ router.get('/sessions/:id/files', async (req, res) => {
   if (!session) return res.status(404).json({ error: appError('SESSION_NOT_FOUND') })
 
   const reqPath = (req.query.path as string) || '/workspace'
-  const targetPath = resolvePath(session.workspacePath, reqPath)
-  if (!targetPath) return res.status(400).json({ error: appError('VALIDATION', 'Invalid path') })
+  const resolved = resolveWorkspacePath(session.workspacePath, reqPath)
+  if (!resolved.ok) return res.status(400).json({ error: appError('VALIDATION', 'Invalid path', resolved.error) })
+  const targetPath = resolved.path
 
   try {
     if (!existsSync(targetPath)) return res.json([])
+    if (lstatSync(targetPath).isSymbolicLink()) {
+      return res.status(400).json({ error: appError('VALIDATION', 'Symlink paths are not allowed') })
+    }
     res.json(walkFiles(targetPath, reqPath))
   } catch (e) {
     res.status(500).json({ error: appError('INTERNAL', String(e)) })
@@ -83,42 +89,21 @@ router.get('/sessions/:id/files/read', async (req, res) => {
   const reqPath = req.query.path as string
   if (!reqPath) return res.status(400).json({ error: appError('VALIDATION', 'path required') })
 
-  const targetPath = resolvePath(session.workspacePath, reqPath)
-  if (!targetPath) return res.status(400).json({ error: appError('VALIDATION', 'Invalid path') })
+  const resolved = resolveWorkspacePath(session.workspacePath, reqPath, { mustExist: true })
+  if (!resolved.ok) return res.status(400).json({ error: appError('VALIDATION', 'Invalid path', resolved.error) })
+  const targetPath = resolved.path
 
   try {
-    if (!existsSync(targetPath)) return res.status(404).json({ error: appError('NOT_FOUND', 'File not found') })
+    const stat = lstatSync(targetPath)
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      return res.status(404).json({ error: appError('NOT_FOUND', 'File not found') })
+    }
     const content = readFileSync(targetPath, 'utf-8')
     res.type('text/plain').send(content)
   } catch (e) {
     res.status(500).json({ error: appError('INTERNAL', String(e)) })
   }
 })
-
-// ===== 路径解析（防目录遍历） =====
-
-/**
- * 安全解析路径，防止目录遍历
- * /workspace → basePath/workspace（若不存在则回退到 basePath）
- * /workspace/login-page → basePath/workspace/login-page（或 basePath/login-page）
- */
-function resolvePath(basePath: string, reqPath: string): string | null {
-  let rel = reqPath
-  // 去掉 /workspace 前缀
-  if (rel.startsWith('/workspace')) {
-    rel = rel.slice('/workspace'.length)
-  } else if (rel === '/') {
-    rel = ''
-  }
-
-  // 优先使用 basePath/workspace，若不存在则回退到 basePath
-  const wsSubPath = join(basePath, 'workspace')
-  const root = existsSync(wsSubPath) ? wsSubPath : basePath
-  const resolved = resolve(root, '.' + (rel || '/'))
-  // 确保在 basePath 下
-  if (!resolved.startsWith(basePath)) return null
-  return resolved
-}
 
 // ===== 文件树遍历 =====
 
@@ -136,7 +121,9 @@ function walk(dir: string, prefix: string, items: string[]): void {
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry)
     const rel = prefix ? `${prefix}/${entry}` : entry
-    if (statSync(full).isDirectory()) {
+    const stat = lstatSync(full)
+    if (stat.isSymbolicLink()) continue
+    if (stat.isDirectory()) {
       walk(full, rel, items)
     } else {
       items.push('/workspace/' + rel)

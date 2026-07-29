@@ -1,5 +1,7 @@
 # Design Agent 架构方案
 
+> 历史重构方案：本文中 `solo-design` 目录与 vendoring 描述保留作为决策记录。当前 Skill 注册、活跃目录与归档布局以 [`docs/host-contract.md`](./host-contract.md) 为准。
+
 > 状态：**M1–M3 已落地**（2026-07-10）；已知债：`App.tsx` 仍偏厚（编排壳未完全压到 250 行）  
 > 产品：基于 Claude Agent SDK 的本地 Design Agent（编排 `solo-design` → 产出 `.design`/HTML → Web 预览）  
 > 参考：kimi-code 的 `packages/agent-core` + 文件 SessionStore + **交互/错误完成度**；**不**照搬其多端 / 发版 / i18n 体量  

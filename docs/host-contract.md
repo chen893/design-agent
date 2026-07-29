@@ -1,6 +1,6 @@
 # Host Contract（平台宿主契约）
 
-> 状态：平台 SSOT。Skill 文档（如 `skills/solo-prototype@*/file-specs/design-minimal.md`）只应引用本文件，不再各自发明落盘形状。  
+> 状态：平台 SSOT。Skill 文档（如 `skills/<id>/file-specs/design-minimal.md`）只应引用本文件，不再各自发明落盘形状。
 > 参考：WorkBuddy Harness — **约束（Constrain）与反馈（Feedback）由产品执行，System Prompt / Skill 只能引导。**
 
 ## 分层
@@ -8,7 +8,7 @@
 | 层 | 拥有者 | 可否用户改 |
 | --- | --- | --- |
 | Host Contract（本文件） | 平台 `shared` + `agent-core` | 否 |
-| Design Skill | 默认 `solo-prototype`；可整包替换 | 是（须过本契约） |
+| Design Skill | 默认 `claude-design`；可整包替换 | 是（须过本契约） |
 | Agent 自由 | 模型 | HTML/CSS/JS/SVG、可选 tokens/assets、UI 暂不消费的 `.design` 字段 |
 
 **原则**：能用确定性脚本校验的（目录、JSON 形状、HTML ready）不靠模型「记得住」。
@@ -54,7 +54,8 @@ workspace/                          # session cwd；写盘不得出界
 
 ## Skill 边界
 
-- **内置设计 Skill**（会话可选）：`claude-design`（默认）、`design-prompts`、`huashu-design`、`od-craft`（目录在 `skills/<id>/`）。旧 id `solo-prototype` / `solo-prototype@*` 归一到 `claude-design`。
+- **内置设计 Skill**（会话可选）：`claude-design`（默认）、`design-prompts`、`huashu-design`、`od-craft`、`vercel-design`（目录在 `skills/<id>/`）。旧 id `solo-prototype` / `solo-prototype@*` 归一到 `claude-design`。
+- **归档 Skill**：历史 `solo-*` 与上游镜像位于 `skills/_archive/`，运行时不扫描、不加载。
 - **自定义设计 Skill**：落在 `.data/design-skills/<id>/`，须含 `SKILL.md` 且声明 Host Contract；由 Agent 经 `mcp__host__install_design_skill` 安装（见 `docs/design-skill-authoring.md`），再 symlink 到 `.claude/skills/<id>`。
 - Session 字段 `designSkillId` 选择当前设计 Skill；permission gate **只**放行该 id。
 - 运行时在 session workspace 写入 `.da/active-skill.json` 指针（调试用）。

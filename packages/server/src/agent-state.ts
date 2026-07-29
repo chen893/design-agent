@@ -11,23 +11,21 @@
  *   1. 避免 routes/index.ts 单文件臃肿（SRP）
  *   2. 让多个路由文件能共享同一份状态，而不必全局变量
  */
-import type { AbortReason } from '@design-agent/agent-core'
-import type { SSEEvent } from '@design-agent/shared'
+import { randomUUID } from 'node:crypto'
+import type { AbortReason, AgentRunHandle } from '@design-agent/agent-core'
+import { AppError, appError, type AskUserQuestionItem, type SSEEvent } from '@design-agent/shared'
 
 export interface RunningAgent {
-  /** 兼容旧接口：fire-and-forget 中断 */
-  abort: () => void
-  /** 请求中断并等待 SDK 真正停止与资源清理完成 */
-  interrupt: (reason?: AbortReason) => Promise<void>
-  /** SDK query 真正结束后 resolve */
-  settled: Promise<void>
-  /** 向运行中的会话注入消息（steer）；队列已关闭时返回 false */
-  enqueue: (message: unknown) => boolean
-  /** 运行状态 */
-  status: 'running' | 'stopping' | 'done'
+  runId: string
+  status: 'starting' | 'running' | 'stopping' | 'finalizing' | 'done'
   startedAt: number
-  /** 用户主动停止标志（routes 层 stop 时设置） */
   stopped?: boolean
+  finalizing: boolean
+  handle?: AgentRunHandle
+  handleReady: Promise<AgentRunHandle | null>
+  finished: Promise<void>
+  resolveHandle: (handle: AgentRunHandle | null) => void
+  resolveFinished: () => void
 }
 
 /** 已接纳、待注入/待唤醒的排队指令（多条 FIFO） */
@@ -39,6 +37,62 @@ export type PendingSteer = {
 /** 运行中的 agent：sessionId → 句柄 */
 export const runningAgents = new Map<string, RunningAgent>()
 
+/** 同步占用 session，关闭 runDesignAgent() 返回 handle 前的启动窗口。 */
+export function claimRunSlot(sessionId: string): RunningAgent | null {
+  if (runningAgents.has(sessionId)) return null
+
+  let resolveHandle!: (handle: AgentRunHandle | null) => void
+  let resolveFinished!: () => void
+  const slot: RunningAgent = {
+    runId: randomUUID(),
+    status: 'starting',
+    startedAt: Date.now(),
+    finalizing: false,
+    handleReady: new Promise((resolve) => { resolveHandle = resolve }),
+    finished: new Promise((resolve) => { resolveFinished = resolve }),
+    resolveHandle: (handle) => resolveHandle(handle),
+    resolveFinished: () => resolveFinished(),
+  }
+  runningAgents.set(sessionId, slot)
+  return slot
+}
+
+export function attachRunHandle(
+  sessionId: string,
+  runId: string,
+  handle: AgentRunHandle,
+): boolean {
+  const slot = runningAgents.get(sessionId)
+  if (!slot || slot.runId !== runId) {
+    void handle.interrupt('shutdown').catch((err) => {
+      console.warn(`[agent-state] failed to stop orphan run ${runId}:`, (err as Error).message)
+    })
+    return false
+  }
+  slot.handle = handle
+  if (slot.status === 'starting') slot.status = 'running'
+  slot.resolveHandle(handle)
+  return true
+}
+
+export function beginRunFinalization(sessionId: string, runId: string): boolean {
+  const slot = runningAgents.get(sessionId)
+  if (!slot || slot.runId !== runId || slot.finalizing) return false
+  slot.finalizing = true
+  slot.status = 'finalizing'
+  return true
+}
+
+export function releaseRunSlot(sessionId: string, runId: string): boolean {
+  const slot = runningAgents.get(sessionId)
+  if (!slot || slot.runId !== runId) return false
+  slot.status = 'done'
+  slot.resolveHandle(slot.handle ?? null)
+  runningAgents.delete(sessionId)
+  slot.resolveFinished()
+  return true
+}
+
 /**
  * PromptQueue 已关闭或当前无 running 时仍接纳的排队指令。
  * onDone 时 FIFO 唤醒 successor run（对标 OpenCode pendingWake）。
@@ -49,6 +103,11 @@ export function admitPendingSteer(sessionId: string, item: PendingSteer): void {
   const list = pendingSteers.get(sessionId) ?? []
   list.push(item)
   pendingSteers.set(sessionId, list)
+}
+
+export function prependPendingSteer(sessionId: string, item: PendingSteer): void {
+  const list = pendingSteers.get(sessionId) ?? []
+  pendingSteers.set(sessionId, [item, ...list])
 }
 
 export function peekPendingSteers(sessionId: string): PendingSteer[] {
@@ -71,13 +130,56 @@ export function clearPendingSteers(sessionId: string): void {
 
 /** AskUserQuestion 等待答案：sessionId → resolve/reject */
 export type PendingQuestionHandlers = {
+  id: string
   resolve: (answers: string[]) => void
   reject: (err: Error) => void
+  timer: ReturnType<typeof setTimeout>
+  questions?: AskUserQuestionItem[]
 }
 export const pendingQuestions = new Map<string, PendingQuestionHandlers>()
 
-/** AskUserQuestion 消息级答案队列：msgId → resolver（保留兼容旧客户端） */
-export const answerQueues = new Map<string, (answers: string[]) => void>()
+export function createPendingQuestion(
+  sessionId: string,
+  timeoutMs: number,
+  onTimeout?: (error: AppError) => void,
+  questions?: AskUserQuestionItem[],
+): Promise<string[]> {
+  cancelPendingQuestion(sessionId, 'superseded')
+  const id = randomUUID()
+  return new Promise<string[]>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const pending = pendingQuestions.get(sessionId)
+      if (!pending || pending.id !== id) return
+      pendingQuestions.delete(sessionId)
+      const error = new AppError(appError('ASK_USER_TIMEOUT'))
+      reject(error)
+      onTimeout?.(error)
+    }, timeoutMs)
+    pendingQuestions.set(sessionId, { id, resolve, reject, timer, questions })
+  })
+}
+
+export function getPendingQuestion(sessionId: string): AskUserQuestionItem[] | undefined {
+  return pendingQuestions.get(sessionId)?.questions
+}
+
+export function answerPendingQuestion(sessionId: string, answers: string[]): boolean {
+  const pending = pendingQuestions.get(sessionId)
+  if (!pending) return false
+  pendingQuestions.delete(sessionId)
+  clearTimeout(pending.timer)
+  pending.resolve(answers)
+  return true
+}
+
+export function cancelPendingQuestion(sessionId: string, reason: string): boolean {
+  const pending = pendingQuestions.get(sessionId)
+  if (!pending) return false
+  pendingQuestions.delete(sessionId)
+  clearTimeout(pending.timer)
+  pending.reject(new AppError(appError('ASK_USER_CANCELLED', undefined, reason)))
+  return true
+}
 
 /** SSE 订阅：sessionId → 回调列表 */
 export const sseQueues = new Map<string, Array<(event: SSEEvent) => void>>()
@@ -91,21 +193,6 @@ export function emitSSE(sessionId: string, event: SSEEvent): void {
 }
 
 /**
- * 静默终止运行中的 agent（fire-and-forget，兼容旧接口）
- * 新代码应优先使用 awaitInterruptRunningAgent
- */
-export function abortRunningAgent(sessionId: string): void {
-  const running = runningAgents.get(sessionId)
-  if (!running) return
-  try {
-    running.abort()
-  } catch {
-    // abort 失败不阻塞流程
-  }
-  runningAgents.delete(sessionId)
-}
-
-/**
  * 请求中断运行中的 agent 并等待 SDK 真正停止与资源清理完成。
  *
  * 参考opencode RunCoordinator.interrupt：stopping=true + Fiber.interrupt + await done。
@@ -116,63 +203,43 @@ export async function awaitInterruptRunningAgent(
   reason: AbortReason = 'shutdown',
   timeoutMs = 10_000,
 ): Promise<void> {
-  const running = runningAgents.get(sessionId)
-  if (!running) {
+  const slot = runningAgents.get(sessionId)
+  if (!slot) {
     // 仍需清理 pendingQuestions
-    rejectPendingQuestion(sessionId, reason)
+    cancelPendingQuestion(sessionId, reason)
     return
   }
-  // 清理 AskUserQuestion 的 resolver，避免悬挂
-  rejectPendingQuestion(sessionId, reason)
+  slot.status = 'stopping'
+  if (reason === 'user') slot.stopped = true
+  cancelPendingQuestion(sessionId, reason)
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`interrupt timeout after ${timeoutMs}ms`)),
+      timeoutMs,
+    )
+  })
   try {
-    // 等待 interrupt 完成，附加超时兜底（SDK 清理理论上 2-5s，10s 足够）
     await Promise.race([
-      running.interrupt(reason),
-      new Promise<void>((_, reject) =>
-        setTimeout(() => reject(new Error(`interrupt timeout after ${timeoutMs}ms`)), timeoutMs),
-      ),
+      (async () => {
+        const handle = await slot.handleReady
+        if (handle) await handle.interrupt(reason)
+        await slot.finished
+      })(),
+      timeout,
     ])
-  } catch (e) {
-    console.warn(`[agent-state] interrupt failed for session ${sessionId}:`, (e as Error).message)
-    // 即使 interrupt 失败，也继续清理
   } finally {
-    runningAgents.delete(sessionId)
+    if (timer) clearTimeout(timer)
   }
-}
-
-/** 拒绝（清理）pendingQuestions 的 resolver */
-function rejectPendingQuestion(sessionId: string, reason: AbortReason): void {
-  const pending = pendingQuestions.get(sessionId)
-  if (!pending) return
-  pendingQuestions.delete(sessionId)
-  try {
-    pending.reject(new Error(`AskUserQuestion cancelled (${reason})`))
-  } catch {
-    // reject 失败不阻塞
-  }
-  console.log(`[agent-state] rejected pending question for session ${sessionId} (reason=${reason})`)
-}
-
-/** 清理会话相关的所有运行时状态（同步，用于 delete session 等） */
-export function cleanupSessionState(sessionId: string): void {
-  // 先清理 pendingQuestions
-  rejectPendingQuestion(sessionId, 'shutdown')
-  clearPendingSteers(sessionId)
-  // fire-and-forget 中断（delete session 时不需要等待）
-  const running = runningAgents.get(sessionId)
-  if (running) {
-    try { running.abort() } catch { /* ignore */ }
-  }
-  runningAgents.delete(sessionId)
-  sseQueues.delete(sessionId)
 }
 
 /**
  * 异步清理：中断并等待 SDK 真正停止（用于进程退出前的优雅关闭）
  */
-export async function cleanupSessionStateAsync(sessionId: string): Promise<void> {
+export async function cleanupSessionStateAsync(sessionId: string, timeoutMs = 10_000): Promise<void> {
   clearPendingSteers(sessionId)
-  await awaitInterruptRunningAgent(sessionId, 'shutdown')
+  await awaitInterruptRunningAgent(sessionId, 'shutdown', timeoutMs)
   sseQueues.delete(sessionId)
 }
 
@@ -190,10 +257,9 @@ export async function shutdownAllAgents(timeoutMs = 8_000): Promise<string[]> {
   if (sessionIds.length === 0) return []
   console.log(`[agent-state] shutting down ${sessionIds.length} running agent(s)`)
   await Promise.allSettled(
-    sessionIds.map((id) => cleanupSessionStateAsync(id).catch((e) =>
+    sessionIds.map((id) => cleanupSessionStateAsync(id, timeoutMs).catch((e) =>
       console.warn(`[agent-state] shutdown for ${id} failed:`, (e as Error).message),
     )),
   )
-  void timeoutMs
   return sessionIds
 }

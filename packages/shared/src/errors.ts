@@ -28,6 +28,19 @@ export const AppErrorBodySchema = z.object({
 
 export type AppErrorBody = z.infer<typeof AppErrorBodySchema>
 
+/** Error form for async boundaries that must preserve a stable AppError code. */
+export class AppError extends Error {
+  readonly code: AppErrorCode
+  readonly body: AppErrorBody
+
+  constructor(body: AppErrorBody) {
+    super(body.message)
+    this.name = 'AppError'
+    this.code = body.code
+    this.body = body
+  }
+}
+
 const DEFAULT_MESSAGES: Record<AppErrorCode, string> = {
   SESSION_BUSY: 'Agent 正在执行中，请等待完成或先停止',
   SESSION_NOT_FOUND: '会话不存在或已被删除',

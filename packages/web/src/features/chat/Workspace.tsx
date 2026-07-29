@@ -21,6 +21,7 @@ export type ComposerAttachment = {
 interface Props {
   session: ChatSession | null
   messages: Message[]
+  messagesLoading?: boolean
   pendingQuestion: { messageId: string; questions: AskUserQuestionItem[] } | null
   libraries: DesignLibrary[]
   selectedLibrary?: string
@@ -43,7 +44,7 @@ interface Props {
 }
 
 export function Workspace({
-  session, messages, pendingQuestion,
+  session, messages, messagesLoading = false, pendingQuestion,
   libraries, selectedLibrary, onSelectLibrary,
   designSkills = [], selectedDesignSkill, onSelectDesignSkill, onCreateDesignSkill,
   onSend, onStop, onAnswer, sending, stopping,
@@ -165,7 +166,7 @@ export function Workspace({
   }
 
   const isRunning = session?.status === 'running'
-  const isWelcome = messages.length === 0 && !pendingQuestion
+  const isWelcome = messages.length === 0 && !pendingQuestion && !messagesLoading
   const selectedLib = libraries.find(l => l.id === selectedLibrary)
   const allQuestionsAnswered = pendingQuestion
     ? pendingQuestion.questions.every((_, i) => {
@@ -287,10 +288,16 @@ export function Workspace({
           />
         ) : (
           <>
-            <ChatContent
-              messages={timelineMessages}
-              isRunning={isRunning}
-            />
+            {messagesLoading && timelineMessages.length === 0 ? (
+              <div className="flex flex-1 items-center justify-center text-[13px] text-[var(--color-text-faint)]">
+                加载消息…
+              </div>
+            ) : (
+              <ChatContent
+                messages={timelineMessages}
+                isRunning={isRunning}
+              />
+            )}
             <div className="px-4 pb-4 pt-2 sm:px-6">
               <div className="mx-auto w-full max-w-[720px]">
                 {pendingQuestion && (

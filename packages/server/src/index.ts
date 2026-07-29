@@ -5,7 +5,6 @@ import {
 } from './routes/index.js'
 import {
   ensureDataRoot,
-  ensureSoloPrototypeSkillLink,
   getDesignLibrariesRoot,
   loadRepoDotEnv,
   PROJECT_CLAUDE_DIR,
@@ -67,7 +66,6 @@ app.use(cors())
 app.use(express.json({ limit: '10mb' }))
 
 ensureDataRoot()
-ensureSoloPrototypeSkillLink()
 
 // 启动时愈合僵尸 running、清理历史空草稿（不等待完成后再 listen，避免阻塞；错误仅日志）
 void runSessionHygiene().catch((err) => {

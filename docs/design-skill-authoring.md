@@ -21,4 +21,4 @@
 
 - Host Contract：`docs/host-contract.md`
 - 安装工具：`mcp__host__install_design_skill`
-- 内置可选：`claude-design`（默认）/ `design-prompts` / `huashu-design` / `od-craft`
+- 内置可选：`claude-design`（默认）/ `design-prompts` / `huashu-design` / `od-craft` / `vercel-design`

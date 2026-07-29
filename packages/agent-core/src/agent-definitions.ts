@@ -78,14 +78,13 @@ cwd: \`${workspacePath}\`
 1. **新建项目**必须先调 \`mcp__host__create_design_project\`（传入 workspace_path / project_name / pages）
 2. 布局：\`{name}/{name}.design\` + \`pages/{slug}.html\`；page id = \`page-{slug}\`
 3. 填页面用 Write/Edit；交付前调 \`mcp__host__validate_host_contract\`
-4. 禁止：\`partials/\`、\`orchestration-summary.json\`、\`generation-tree.json\`
 详见仓库 \`docs/host-contract.md\`。
 
 ## Skill（设计怎么做）
 
 开始设计前用 Skill 工具加载 \`${skill.id}\`${skill.versionLabel ? `（${skill.versionLabel}）` : ''}；不要假设全文已在上下文中。
 按 skill 原文执行设计哲学与流程；**不要**手写项目骨架绕过 create_design_project。
-主 Agent 直写页面内容。若 skill 要求并行 review 而工具不可用，则在主 Agent **顺序**审查并修复。**禁止**用 Agent tool 派发 page-generator。
+主 Agent 直写页面内容。
 **禁止**加载其它设计 Skill。
 
 ## 创建自定义设计 Skill（skill-creator）
