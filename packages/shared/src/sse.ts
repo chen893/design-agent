@@ -1,6 +1,6 @@
 import type { ChatSession, MessageOutcome, SessionOccupancy } from './session.js'
 import type { Message, Part } from './message.js'
-import type { AppErrorBody } from './errors.js'
+import type { AppErrorBody, ToolErrorBody } from './errors.js'
 import type { DesignDeviceType } from './host-contract.js'
 
 export type { DesignDeviceType } from './host-contract.js'
@@ -12,10 +12,6 @@ export interface PageGeneratingData {
   /** Relative html path from .design devMetadata.htmlSrc, e.g. pages/index.html */
   path?: string
   deviceType?: DesignDeviceType
-  /** HTML 仍是空/骨架，主 Agent 应 resume 子 Agent 而非标完成 */
-  needsResume?: boolean
-  /** 最近一次可 resume 的子 Agent id（来自 .agent-dispatch-map.json） */
-  resumeAgentId?: string
 }
 
 export interface PageGeneratedData {
@@ -38,6 +34,8 @@ export interface AskUserQuestionItem {
   multiSelect?: boolean
   options: AskUserQuestionOption[]
 }
+
+export type AskUserQuestionCloseReason = 'answered' | 'cancelled' | 'timeout' | 'superseded'
 
 export interface DesignLibrary {
   id: string
@@ -76,7 +74,7 @@ export type SSEEvent =
       data: {
         messageId: string
         partId: string
-        field: 'text' | 'reasoning' | 'input'
+        field: 'text' | 'reasoning'
         delta: string
       }
     }
@@ -96,6 +94,7 @@ export type SSEEvent =
       }
     }
   | { type: 'ask_user_question'; data: { questions: AskUserQuestionItem[] } }
+  | { type: 'ask_user_question.closed'; data: { reason: AskUserQuestionCloseReason } }
   | { type: 'canvas.page_generating'; data: PageGeneratingData }
   | { type: 'canvas.page_generated'; data: PageGeneratedData }
   | {
@@ -107,9 +106,8 @@ export type SSEEvent =
     }
   | {
       type: 'error'
-      data: {
-        error: AppErrorBody
-        toolUseId?: string
-      }
+      data:
+        | { scope: 'tool'; toolUseId: string; error: ToolErrorBody }
+        | { scope: 'run'; error: AppErrorBody }
     }
   | { type: 'heartbeat'; data: { ts: number } }

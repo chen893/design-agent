@@ -8,8 +8,9 @@ import type {
   Part,
   SSEEvent,
   AssistantMessage,
+  ToolErrorBody,
 } from '../../types'
-import { isHtmlContentReady } from '@design-agent/shared'
+import { isHtmlContentReady, mergeToolErrorState } from '@design-agent/shared'
 import { parseDesignDeviceType } from '../../device'
 import { errorToastMessage } from '../../shared/lib/errors'
 
@@ -131,11 +132,27 @@ function hasMeaningfulToolInput(input: Record<string, unknown> | undefined): boo
   return Object.keys(input).some((k) => k !== '_partial')
 }
 
+function applyToolError(list: Message[], toolUseId: string, error: ToolErrorBody): Message[] {
+  return list.map((message) => {
+    if (message.role !== 'assistant') return message
+    let changed = false
+    const parts = message.parts.map((part) => {
+      if (part.type !== 'tool' || part.toolUseId !== toolUseId) return part
+      changed = true
+      return {
+        ...part,
+        state: mergeToolErrorState(part.state, error),
+      }
+    })
+    return changed ? { ...message, parts } : message
+  })
+}
+
 function applyPartDelta(
   list: Message[],
   messageId: string,
   partId: string,
-  field: 'text' | 'reasoning' | 'input',
+  field: 'text' | 'reasoning',
   delta: string,
   sessionId: string | undefined,
 ): Message[] {
@@ -153,15 +170,6 @@ function applyPartDelta(
         text: '',
         parentToolUseId: null,
         startedAt: Date.now(),
-      }
-      withMsg = upsertPart(withMsg, messageId, seed, sessionId)
-    } else if (field === 'input') {
-      const seed: Part = {
-        id: partId,
-        type: 'tool',
-        toolUseId: partId,
-        name: 'unknown',
-        state: { status: 'pending', input: {} },
       }
       withMsg = upsertPart(withMsg, messageId, seed, sessionId)
     } else {
@@ -182,11 +190,6 @@ function applyPartDelta(
           // 首个 delta 时补 startedAt，避免整块下发前没有计时锚点
           startedAt: p.startedAt ?? Date.now(),
         }
-      }
-      if (field === 'input' && p.type === 'tool') {
-        // Accumulate partial JSON in a side channel on running/pending input._partial
-        const input = { ...p.state.input, _partial: String(p.state.input._partial || '') + delta }
-        return { ...p, state: { ...p.state, input } as typeof p.state }
       }
       return p
     })
@@ -383,12 +386,12 @@ export function useAgentEvents(opts: {
 
   const [pendingQuestion, setPendingQuestion] = useState<{ messageId: string; questions: AskUserQuestionItem[] } | null>(null)
   const [canvasPages, setCanvasPages] = useState<CanvasPage[]>([])
-  const [previewHtml, setPreviewHtml] = useState<string>('')
   const [restoringCanvas, setRestoringCanvas] = useState<boolean>(false)
 
   const deltaBufferRef = useRef<ReturnType<typeof createPartDeltaBuffer> | null>(null)
   const sessionIdRef = useRef(currentSessionId)
   const restoreGenerationRef = useRef(0)
+  const toolErrorsRef = useRef(new Map<string, ToolErrorBody>())
   sessionIdRef.current = currentSessionId
 
   if (!deltaBufferRef.current) {
@@ -406,8 +409,10 @@ export function useAgentEvents(opts: {
     }
   }, [])
 
-  const readWorkspaceDeviceType = useCallback(async (sessionId: string): Promise<DesignDeviceType | undefined> => {
-    const files = await api.getWorkspaceFiles(sessionId, '/workspace')
+  const readWorkspaceDeviceType = useCallback(async (
+    sessionId: string,
+    files: string[],
+  ): Promise<DesignDeviceType | undefined> => {
     const designPath = files.find(f => f.endsWith('.design'))
     if (!designPath) return undefined
     const raw = await api.readFile(sessionId, designPath)
@@ -430,7 +435,7 @@ export function useAgentEvents(opts: {
       const files = await api.getWorkspaceFiles(sessionId, '/workspace')
       if (!isCurrent()) return
       const htmlFiles = files.filter(f => f.endsWith('.html')).sort()
-      const deviceType = await readWorkspaceDeviceType(sessionId)
+      const deviceType = await readWorkspaceDeviceType(sessionId, files)
       if (!isCurrent()) return
       const results = await Promise.all(
         htmlFiles.map(async f => {
@@ -444,7 +449,6 @@ export function useAgentEvents(opts: {
       )
       if (!isCurrent()) return
       const fromWorkspace: CanvasPage[] = []
-      let firstHtml = ''
       const failedFiles: string[] = []
       for (const r of results) {
         if ('error' in r) {
@@ -452,13 +456,11 @@ export function useAgentEvents(opts: {
           continue
         }
         fromWorkspace.push(toCanvasPage(r.file, r.content, deviceType, incompleteStatus, errorMessage))
-        if (!firstHtml && isHtmlContentReady(r.content)) firstHtml = r.content
       }
       if (failedFiles.length > 0) {
         showToast('error', `有 ${failedFiles.length} 个页面文件读取失败`, failedFiles.join('\n'))
       }
       setCanvasPages(prev => mergeWorkspacePages(prev, fromWorkspace, incompleteStatus, errorMessage))
-      if (firstHtml) setPreviewHtml(prev => prev || firstHtml)
     } catch (error) {
       if (isCurrent()) showToast('error', errorToastMessage(error, '恢复画布失败'))
     } finally {
@@ -469,8 +471,8 @@ export function useAgentEvents(opts: {
   useEffect(() => {
     if (isDemo) return
     restoreGenerationRef.current += 1
+    toolErrorsRef.current.clear()
     setPendingQuestion(null)
-    setPreviewHtml('')
     setCanvasPages([])
     setRestoringCanvas(false)
     deltaBufferRef.current?.flushNow()
@@ -491,9 +493,12 @@ export function useAgentEvents(opts: {
         break
       case 'part.upsert':
         deltaBufferRef.current?.flushNow()
-        setMessages((prev) =>
-          upsertPart(prev, event.data.messageId, event.data.part, currentSessionId),
-        )
+        setMessages((prev) => {
+          const next = upsertPart(prev, event.data.messageId, event.data.part, currentSessionId)
+          const part = event.data.part
+          const error = part.type === 'tool' ? toolErrorsRef.current.get(part.toolUseId) : undefined
+          return part.type === 'tool' && error ? applyToolError(next, part.toolUseId, error) : next
+        })
         break
       case 'part.delta': {
         const { messageId, partId, field, delta } = event.data
@@ -511,6 +516,9 @@ export function useAgentEvents(opts: {
           messageId: 'streaming',
           questions: event.data.questions,
         })
+        break
+      case 'ask_user_question.closed':
+        setPendingQuestion(null)
         break
       case 'canvas.page_generating':
         handlePageGenerating(event.data)
@@ -531,7 +539,7 @@ export function useAgentEvents(opts: {
           prev.map((m) => {
             if (m.role === 'user' && m.delivery === 'queued') {
               // continued：还有 successor，保留排队态
-              if (continued && outcome === 'ok') return m
+              if (continued) return m
               if (promoteIds && !promoteIds.has(m.id)) return m
               return { ...m, delivery: nextDelivery }
             }
@@ -598,15 +606,21 @@ export function useAgentEvents(opts: {
     deviceType?: DesignDeviceType
   }) {
     setCanvasPages(prev => upsertGeneratedPage(prev, data))
-    setPreviewHtml(prev => prev || data.html)
   }
 
-  function handleError(errData: {
-    error: { code?: string; message?: string; detail?: string }
-    toolUseId?: string
-  }) {
+  function handleError(errData: Extract<SSEEvent, { type: 'error' }>['data']) {
     const errMsg = errData?.error?.message || '未知错误'
     console.error('Agent error:', JSON.stringify(errData))
+    if (errData.scope === 'tool') {
+      const previous = toolErrorsRef.current.get(errData.toolUseId)
+      const merged: ToolErrorBody = {
+        ...errData.error,
+        attempt: errData.error.attempt ?? previous?.attempt,
+      }
+      toolErrorsRef.current.set(errData.toolUseId, merged)
+      setMessages((prev) => applyToolError(prev, errData.toolUseId, merged))
+      return
+    }
     if (
       errData?.error?.code === 'AGENT_STOPPED'
       || errData?.error?.code === 'ASK_USER_CANCELLED'
@@ -615,18 +629,11 @@ export function useAgentEvents(opts: {
       setPendingQuestion(null)
       return
     }
-    const isToolError = Boolean(errData.toolUseId)
     const detail = [
       `时间: ${new Date().toISOString()}`,
       errData?.error?.detail ? `详情: ${errData.error.detail}` : '',
       `原始: ${JSON.stringify(errData).slice(0, 500)}`,
     ].filter(Boolean).join('\n')
-    // Tool / mid-turn errors are transient while the agent may still retry.
-    // Canvas page error is reserved for turn.finish (and workspace restore).
-    if (isToolError) {
-      showToast('error', errMsg.slice(0, 100), detail)
-      return
-    }
     showToast('error', `Agent 错误: ${errMsg.slice(0, 100)}`, detail)
     onSessionRefresh()
     setPendingQuestion(null)
@@ -638,8 +645,6 @@ export function useAgentEvents(opts: {
     setPendingQuestion,
     canvasPages,
     setCanvasPages,
-    previewHtml,
-    setPreviewHtml,
     handleSSEEvent,
     restoreCanvasFromWorkspace,
     restoringCanvas,

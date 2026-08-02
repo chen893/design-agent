@@ -1,5 +1,5 @@
 /**
- * Apply theme <head> infrastructure for solo-prototype pages.
+ * Apply theme <head> infrastructure for canvas pages.
  *
  * Inlines colors_and_type.css into <style id="theme-vars">, adds Tailwind v4 CDN,
  * Lucide CDN, @theme inline bridge, and lucide.createIcons() — same head contract
@@ -19,6 +19,25 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+
+function resolveExistingPathInside(root, requestedPath) {
+  if (typeof requestedPath !== 'string' || !requestedPath || path.isAbsolute(requestedPath)) {
+    return null;
+  }
+  const rootReal = fs.realpathSync(root);
+  const candidate = path.resolve(rootReal, requestedPath);
+  const lexicalRelative = path.relative(rootReal, candidate);
+  if (lexicalRelative === '..' || lexicalRelative.startsWith(`..${path.sep}`) || path.isAbsolute(lexicalRelative)) {
+    return null;
+  }
+  if (!fs.existsSync(candidate)) return null;
+  const candidateReal = fs.realpathSync(candidate);
+  const realRelative = path.relative(rootReal, candidateReal);
+  if (realRelative === '..' || realRelative.startsWith(`..${path.sep}`) || path.isAbsolute(realRelative)) {
+    return null;
+  }
+  return candidateReal;
+}
 
 /**
  * Build @font-face blocks from css.json font.assets.
@@ -94,11 +113,11 @@ function fontMimeFromFormat(format) {
 }
 
 function buildFontSrcForCustomAsset(cssDir, asset, name = '') {
-  const fontPath = path.resolve(cssDir, asset.zipPath);
+  const fontPath = resolveExistingPathInside(cssDir, asset.zipPath);
   const format = asset.format || fontFormatFromUrl(asset.zipPath);
 
-  if (!fs.existsSync(fontPath)) {
-    console.error(`Warning: custom font file not found for "${name || asset.family || 'unknown'}": ${asset.zipPath}`);
+  if (!fontPath) {
+    console.error(`Warning: custom font path must resolve inside the CSS directory for "${name || asset.family || 'unknown'}": ${asset.zipPath}`);
     return null;
   }
 
@@ -172,7 +191,7 @@ function detectPrefix(cssContent) {
 
   const rootBody = rootMatch[1];
 
-  // solo-prototype / free-explore SSOT is prefixless:
+  // The current canvas theme contract is prefixless:
   //   --primary, --background, --foreground, --primary-foreground, ...
   // Without this guard, `--primary-foreground` matches the semantic pattern as
   // prefix="primary" and breaks @theme inline (looks for --primary-primary, etc.).

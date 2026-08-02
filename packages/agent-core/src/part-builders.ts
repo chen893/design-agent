@@ -82,13 +82,29 @@ export function extractToolResultText(block: Record<string, unknown>): string {
   return ''
 }
 
+/**
+ * SDK control-channel failures are not tool execution failures. They mean the
+ * host can no longer answer a permission/MCP request for this query.
+ */
+export function isToolControlStreamClosed(resultText: string): boolean {
+  const normalized = resultText.replace(/\s+/g, ' ').trim()
+  return /^(?:Tool permission request failed:\s*)?(?:Error:\s*)?Stream closed$/i.test(normalized)
+}
+
 /** Resolve tool_result is_error with Read false-positive heuristic. */
 export function resolveToolResultStatus(
   toolName: string,
   isError: boolean,
   resultText: string,
-): 'completed' | 'error' {
+): 'completed' | 'error' | 'stopped' {
   if (!isError) return 'completed'
+  if (isToolControlStreamClosed(resultText)) return 'stopped'
+  if (
+    toolName === 'AskUserQuestion'
+    && /user cancelled|question.*cancelled|ask_user_cancelled|ask_user_timeout|用户.*取消|等待回答超时/i.test(resultText)
+  ) {
+    return 'stopped'
+  }
   if (toolName === 'Read') {
     const looksLikeFileContent = /^\s*\d+[\s→]/m.test(resultText)
     if (looksLikeFileContent && resultText.length > 100) return 'completed'
@@ -108,6 +124,8 @@ export function applyToolResultToPart(
   const state: ToolState =
     status === 'error'
       ? { status: 'error', input, error: resultText.slice(0, 2000) || '工具执行失败', output }
+      : status === 'stopped'
+        ? { status: 'stopped', input }
       : { status: 'completed', input, output }
   return { ...part, state }
 }

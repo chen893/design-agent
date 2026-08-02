@@ -22,8 +22,6 @@ function handle(overrides: Partial<AgentRunHandle> = {}): AgentRunHandle {
   return {
     abort: vi.fn(),
     interrupt: vi.fn(async () => {}),
-    enqueue: vi.fn(() => true),
-    streamInput: vi.fn(async () => {}),
     status: 'running',
     settled: Promise.resolve(),
     ...overrides,
@@ -82,6 +80,26 @@ describe('run slots', () => {
     await stopping
     expect(stopped).toBe(true)
   })
+
+  it('marks a steer interruption as superseded without treating it as a user stop', async () => {
+    const slot = claimRunSlot('s1')!
+    const sdkHandle = handle()
+    attachRunHandle('s1', slot.runId, sdkHandle)
+
+    const interrupting = awaitInterruptRunningAgent('s1', 'superseded', 1_000)
+    await vi.waitFor(() => expect(sdkHandle.interrupt).toHaveBeenCalledWith('superseded'))
+
+    expect(runningAgents.get('s1')).toMatchObject({
+      runId: slot.runId,
+      status: 'stopping',
+      superseded: true,
+    })
+    expect(runningAgents.get('s1')?.stopped).toBeUndefined()
+
+    beginRunFinalization('s1', slot.runId)
+    releaseRunSlot('s1', slot.runId)
+    await interrupting
+  })
 })
 
 describe('pending questions', () => {
@@ -97,10 +115,26 @@ describe('pending questions', () => {
 
   it('rejects timeout with a stable code', async () => {
     vi.useFakeTimers()
-    const pending = createPendingQuestion('s1', 100)
+    const closed: string[] = []
+    const pending = createPendingQuestion('s1', 100, (reason) => closed.push(reason))
     const rejected = expect(pending).rejects.toMatchObject({ code: 'ASK_USER_TIMEOUT' })
     await vi.advanceTimersByTimeAsync(100)
     await rejected
+    expect(closed).toEqual(['timeout'])
+  })
+
+  it('reports answered and cancelled question closures without treating either as failure', async () => {
+    const answered: string[] = []
+    const first = createPendingQuestion('s1', 1_000, (reason) => answered.push(reason))
+    expect(answerPendingQuestion('s1', ['B'])).toBe(true)
+    await expect(first).resolves.toEqual(['B'])
+    expect(answered).toEqual(['answered'])
+
+    const cancelled: string[] = []
+    const second = createPendingQuestion('s1', 1_000, (reason) => cancelled.push(reason))
+    expect(answerPendingQuestion('s1', [''])).toBe(true)
+    await expect(second).resolves.toEqual([''])
+    expect(cancelled).toEqual(['cancelled'])
   })
 })
 

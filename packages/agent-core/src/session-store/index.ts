@@ -2,7 +2,14 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promise
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import type { ChatSession, Message, SessionStatus } from '@design-agent/shared'
+import {
+  outcomeForEndedReason,
+  type AssistantMessage,
+  type ChatSession,
+  type Message,
+  type SessionStatus,
+  type TurnResult,
+} from '@design-agent/shared'
 import {
   ensureDataRoot,
   sessionDir,
@@ -94,6 +101,7 @@ export async function updateSession(
     if ('endedReason' in patch && patch.endedReason == null) delete next.endedReason
     if ('endedAt' in patch && patch.endedAt == null) delete next.endedAt
     if ('endedMessage' in patch && patch.endedMessage == null) delete next.endedMessage
+    if ('turnResults' in patch && patch.turnResults == null) delete next.turnResults
     if ('claudeSessionId' in patch && !patch.claudeSessionId) {
       delete next.claudeSessionId
     }
@@ -146,7 +154,58 @@ export async function deleteSession(id: string): Promise<boolean> {
  * Returns [] when no claudeSessionId yet.
  */
 export async function getMessages(sessionId: string): Promise<Message[]> {
-  return loadTranscriptMessages(sessionId)
+  const [session, messages] = await Promise.all([
+    getSession(sessionId),
+    loadTranscriptMessages(sessionId),
+  ])
+  if (!session) return messages
+  const turnResults = session.turnResults?.length
+    ? session.turnResults
+    : session.endedReason && session.endedAt
+      ? [{
+          messageId: '',
+          outcome: outcomeForEndedReason(session.endedReason),
+          summary: session.endedMessage,
+          completedAt: session.endedAt,
+        }]
+      : []
+  return applyTurnResults(messages, turnResults)
+}
+
+export function applyTurnResults(messages: Message[], results: readonly TurnResult[]): Message[] {
+  if (results.length === 0) return messages
+  const next = [...messages]
+  const used = new Set<number>()
+
+  for (const result of [...results].sort((a, b) => a.completedAt - b.completedAt)) {
+    let index = next.findIndex((message, candidate) => (
+      !used.has(candidate)
+      && message.role === 'assistant'
+      && message.id === result.messageId
+    ))
+    if (index < 0) {
+      for (let candidate = next.length - 1; candidate >= 0; candidate--) {
+        const message = next[candidate]
+        if (
+          used.has(candidate)
+          || message?.role !== 'assistant'
+          || message.createdAt > result.completedAt
+        ) continue
+        index = candidate
+        break
+      }
+    }
+    if (index < 0) continue
+    used.add(index)
+    const message = next[index] as AssistantMessage
+    next[index] = {
+      ...message,
+      outcome: result.outcome,
+      summary: result.summary ?? message.summary,
+      completedAt: Math.max(message.completedAt ?? message.createdAt, result.completedAt),
+    }
+  }
+  return next
 }
 
 export type { ChatSession, Message, SessionStatus }

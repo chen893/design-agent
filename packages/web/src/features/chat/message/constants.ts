@@ -12,8 +12,6 @@ export const TOOL_LABELS: Record<string, string> = {
   AskUserQuestion: '提问',
   GenerateImage: '生成图片',
   Skill: '技能',
-  Task: '子任务',
-  Agent: '子任务',
   TaskCreate: '创建任务',
   TaskUpdate: '更新任务',
   no_need_execute: '子任务',
@@ -31,9 +29,6 @@ export const TASK_LIST_TOOLS = new Set([
 
 /** 上下文工具：连续出现时合并为「收集上下文」 */
 export const CONTEXT_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS'])
-
-/** 子 Agent 派发工具：留在 content 区，不进过程折叠 */
-export const AGENT_TOOLS = new Set(['Agent', 'Task'])
 
 export type ToolFamily = 'context' | 'write' | 'edit' | 'bash' | 'other'
 

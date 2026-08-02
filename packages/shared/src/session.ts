@@ -28,6 +28,7 @@ export const EndedReasonSchema = z.enum([
   'shutdown',
   'zombie_healed',
   'watchdog',
+  'tool_loop',
   'api_error',
   'agent_error',
   'start_failed',
@@ -37,6 +38,15 @@ export type EndedReason = z.infer<typeof EndedReasonSchema>
 /** 单条 assistant 回合结果（停止 ≠ 失败） */
 export const MessageOutcomeSchema = z.enum(['ok', 'aborted', 'error'])
 export type MessageOutcome = z.infer<typeof MessageOutcomeSchema>
+
+export const TurnResultSchema = z.object({
+  /** Live assistant id used by turn.finish; transcript reconstruction can fall back to time. */
+  messageId: z.string(),
+  outcome: MessageOutcomeSchema,
+  summary: z.string().optional(),
+  completedAt: z.number(),
+})
+export type TurnResult = z.infer<typeof TurnResultSchema>
 
 export const ChatSessionSchema = z.object({
   id: z.string(),
@@ -60,6 +70,8 @@ export const ChatSessionSchema = z.object({
   endedReason: EndedReasonSchema.optional(),
   endedAt: z.number().optional(),
   endedMessage: z.string().optional(),
+  /** Durable per-run outcomes; raw Claude transcripts do not contain app terminal semantics. */
+  turnResults: z.array(TurnResultSchema).optional(),
 })
 export type ChatSession = z.infer<typeof ChatSessionSchema>
 
@@ -72,6 +84,7 @@ export function isOccupancyWorking(occupancy: SessionOccupancy | undefined | nul
 /** 失败类 endedReason（红点 / 失败 banner） */
 export function isFailureEndedReason(reason: EndedReason | undefined | null): boolean {
   return reason === 'watchdog'
+    || reason === 'tool_loop'
     || reason === 'api_error'
     || reason === 'agent_error'
     || reason === 'start_failed'
@@ -87,9 +100,18 @@ export function statusForEndedReason(reason: EndedReason): SessionStatus {
     case 'zombie_healed':
       return 'idle'
     case 'watchdog':
+    case 'tool_loop':
     case 'api_error':
     case 'agent_error':
     case 'start_failed':
       return 'error'
   }
+}
+
+export function outcomeForEndedReason(reason: EndedReason): MessageOutcome {
+  if (reason === 'success') return 'ok'
+  if (reason === 'user_stop' || reason === 'shutdown' || reason === 'zombie_healed') {
+    return 'aborted'
+  }
+  return 'error'
 }

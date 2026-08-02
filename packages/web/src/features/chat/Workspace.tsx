@@ -6,6 +6,7 @@ import { messagePreviewText } from '../../types'
 import { AssistantTurn } from './message'
 import { ComposerEditor, clearComposer, parseComposerMarkup, serializeComposer } from './ComposerEditor'
 import { SessionStatusBanner } from './SessionStatusBanner'
+import { retryInterruptedSession } from './sessionRecovery'
 import { BrandMark } from '../../shared/ui/BrandMark'
 import { DEFAULT_DESIGN_SKILL_ID } from '../skills/createSkillDraft'
 
@@ -84,6 +85,26 @@ export function Workspace({
     } catch {
       // 发送失败保留输入
     }
+  }
+
+  function focusComposer() {
+    setBannerDismissedKey(bannerKey)
+    requestAnimationFrame(() => {
+      editorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      editorRef.current?.focus()
+    })
+  }
+
+  async function handleRetry() {
+    if (!session || sending) return
+    await retryInterruptedSession({
+      session,
+      messages,
+      resourcePack: selectedLibrary,
+      onDismiss: () => setBannerDismissedKey(bannerKey),
+      onFailure: () => setBannerDismissedKey(null),
+      onSend,
+    })
   }
 
   async function handleSubmitAnswers() {
@@ -276,7 +297,8 @@ export function Workspace({
           <SessionStatusBanner
             session={session}
             onDismiss={() => setBannerDismissedKey(bannerKey)}
-            onRetryFocus={() => editorRef.current?.focus()}
+            onRetry={() => { void handleRetry() }}
+            onCompose={focusComposer}
           />
         ) : null}
 
@@ -1048,8 +1070,6 @@ const MessageRow = memo(function MessageRow({ message, streaming }: {
   const parts = message.parts
   if (parts.length === 0 && !streaming) return null
 
-  const failed = message.role === 'assistant' && message.outcome === 'error'
-
   return (
     <div className="mb-10" data-component="session-turn">
       <div data-component="assistant-message">
@@ -1060,7 +1080,7 @@ const MessageRow = memo(function MessageRow({ message, streaming }: {
           <AssistantTurn
             parts={parts}
             streaming={streaming}
-            failed={failed}
+            outcome={message.outcome}
             startedAt={message.createdAt}
             endedAt={message.completedAt}
           />

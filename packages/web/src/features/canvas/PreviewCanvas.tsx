@@ -24,11 +24,9 @@ import { injectPreviewBase } from './preview-base'
 import { errorToastMessage } from '../../shared/lib/errors'
 
 interface Props {
-  html: string
-  canvasPages?: CanvasPage[]
+  canvasPages: CanvasPage[]
   isRunning?: boolean
   session?: ChatSession | null
-  onPreviewChange?: (html: string) => void
   onCloseMobile?: () => void
   onAddToConversation?: (page: CanvasPage) => void
   showToast?: (type: 'error' | 'success' | 'info', message: string, detail?: string) => void
@@ -38,32 +36,17 @@ function isEmptyHtml(html: string | undefined): boolean {
   return isHtmlSkeletonOrEmpty(html)
 }
 
-/** 无 canvasPages 时的遗留单页：转成合成页面，走统一画廊 */
-function syntheticPage(html: string): CanvasPage {
-  return {
-    pageId: '__single-preview__',
-    title: '页面预览',
-    status: 'done',
-    html,
-    timestamp: 0,
-  }
-}
-
 // ============================================================================
 // 画布根：画廊画布（所有页面铺开 + 平移缩放）+ 全屏预览
 // ============================================================================
 
-export function PreviewCanvas({ html, canvasPages, isRunning, session, onPreviewChange, onCloseMobile, onAddToConversation, showToast }: Props) {
+export function PreviewCanvas({ canvasPages, isRunning, session, onCloseMobile, onAddToConversation, showToast }: Props) {
   const [reloadKey, setReloadKey] = useState(0)
   const [fullscreenPageId, setFullscreenPageId] = useState<string | null>(null)
   const [adHocPage, setAdHocPage] = useState<CanvasPage | null>(null)
 
-  const rawPages = canvasPages ?? []
-  const pages = useMemo<CanvasPage[]>(() => {
-    if (rawPages.length > 0) return rawPages
-    if (html) return [syntheticPage(html)]
-    return []
-  }, [rawPages, html])
+  const rawPages = canvasPages
+  const pages = rawPages
 
   const allPages = useMemo<CanvasPage[]>(
     () => (adHocPage && !pages.some(p => p.pageId === adHocPage.pageId)) ? [...pages, adHocPage] : pages,
@@ -97,10 +80,6 @@ export function PreviewCanvas({ html, canvasPages, isRunning, session, onPreview
   }
 
   function handleOpenFile(path: string, content: string) {
-    if (rawPages.length === 0) {
-      onPreviewChange?.(content)
-      return
-    }
     const rel = path.replace('/workspace/', '')
     const match = allPages.find(p => p.path === rel || p.pageId === rel.replace(/\.html$/, ''))
     if (match) {

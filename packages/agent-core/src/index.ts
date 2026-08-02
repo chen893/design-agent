@@ -12,7 +12,6 @@ export {
   type AgentRunHandle,
 } from './agent.js'
 export {
-  createSteerUserMessage,
   createPromptQueue,
   PromptQueue,
   type PromptQueueMessage,
@@ -22,18 +21,17 @@ export {
   DEFAULT_DESIGN_SKILL_ID,
   BUILTIN_DESIGN_SKILLS,
   BUILTIN_DESIGN_SKILL_IDS,
-  SELECTABLE_SOLO_PROTOTYPE_VERSIONS,
   listDesignSkills,
   installUserDesignSkill,
   uninstallUserDesignSkill,
   sanitizeDesignSkillId,
   resolveDesignSkill,
   prepareDesignSkillForRun,
-  skillDeclaresHostContract,
+  prepareDesignSkillPlugin,
+  designSkillPluginName,
+  qualifiedDesignSkillName,
   isBuiltinDesignSkillId,
-  builtinSkillIdForVersion,
   writeActiveSkillPointer,
-  BUILTIN_VERSION_COPY,
   getBuiltinDesignSkillDef,
 } from './design-skills.js'
 export { parseSkillMd } from './skill-md.js'
@@ -42,6 +40,7 @@ export {
   hostToolsServer,
   createHostToolsServer,
   HOST_TOOL_NAMES,
+  DESIGN_HOST_TOOL_NAMES,
   createDesignProjectTool,
   validateHostContractTool,
   installDesignSkillTool,
@@ -72,17 +71,18 @@ export {
   buildAppendPrompt,
   buildAdditionalDirectories,
   sanitizeDesignLibraryId,
+  isDesignSkillAuthoringRequest,
 } from './agent-definitions.js'
 export { handleSDKMessage, emitAssistantPlaceholder } from './sdk-message-handler.js'
 export {
   findHtmlFilesInWorkspace,
   scanAndEmitPageGenerated,
+  snapshotHtmlFilesInWorkspace,
   extractHtmlTitle,
 } from './workspace-scanner.js'
 export { readWorkspaceProjectName } from './project-device.js'
 export * from './part-builders.js'
 export {
   projectSessionMessages,
-  foldSubagentMessages,
   loadTranscriptMessages,
 } from './transcript.js'

@@ -24,14 +24,12 @@ describe('design-skills', () => {
       installUserDesignSkill,
       sanitizeDesignSkillId,
       prepareDesignSkillForRun,
+      prepareDesignSkillPlugin,
+      qualifiedDesignSkillName,
       writeActiveSkillPointer,
-      skillDeclaresHostContract,
       DEFAULT_DESIGN_SKILL_ID,
       BUILTIN_DESIGN_SKILL_IDS,
     } = await import('../src/design-skills.js')
-
-    expect(skillDeclaresHostContract('# no')).toBe(false)
-    expect(skillDeclaresHostContract('Follow Host Contract docs/host-contract.md')).toBe(true)
 
     expect(DEFAULT_DESIGN_SKILL_ID).toBe('claude-design')
 
@@ -44,14 +42,15 @@ describe('design-skills', () => {
       expect(hit!.label.length).toBeGreaterThan(0)
       expect(hit!.summary.length).toBeGreaterThan(0)
       expect(hit!.version).toBeUndefined()
+      const skillDir = prepareDesignSkillForRun(id).dir
+      expect(readFileSync(join(skillDir, 'SKILL.md'), 'utf-8')).not.toContain('docs/host-contract.md')
+      expect(existsSync(join(skillDir, 'file-specs'))).toBe(false)
     }
     const def = builtins.find((s) => s.id === DEFAULT_DESIGN_SKILL_ID)
     expect(def?.label).toContain('默认')
 
-    expect(sanitizeDesignSkillId('solo-prototype')).toBe(DEFAULT_DESIGN_SKILL_ID)
-    expect(sanitizeDesignSkillId('solo-prototype@0.4')).toBe(DEFAULT_DESIGN_SKILL_ID)
-    expect(sanitizeDesignSkillId('solo-prototype@0.5')).toBe(DEFAULT_DESIGN_SKILL_ID)
-    expect(sanitizeDesignSkillId('solo-prototype@0.6')).toBe(DEFAULT_DESIGN_SKILL_ID)
+    expect(sanitizeDesignSkillId('missing')).toBe(DEFAULT_DESIGN_SKILL_ID)
+    expect(sanitizeDesignSkillId('design-taste-frontend')).toBe('design-taste-frontend')
     expect(sanitizeDesignSkillId('huashu-design')).toBe('huashu-design')
     expect(sanitizeDesignSkillId('vercel-design')).toBe('vercel-design')
 
@@ -60,6 +59,18 @@ describe('design-skills', () => {
     expect(vercel.scriptDir).toBeNull()
     expect(existsSync(join(vercel.dir, 'references', 'vercel-brand-guidelines.md'))).toBe(true)
     expect(existsSync(join(vercel.dir, 'assets', 'vercel-brand.css'))).toBe(true)
+    expect(vercel.projectAssets).toEqual([{
+      source: 'assets/vercel-brand.css',
+      path: 'assets/vercel-brand.css',
+      href: '../assets/vercel-brand.css',
+    }])
+    const pluginDir = prepareDesignSkillPlugin(vercel)
+    const manifest = JSON.parse(readFileSync(join(pluginDir, '.claude-plugin', 'plugin.json'), 'utf-8')) as {
+      name: string
+    }
+    expect(manifest.name).toBe('design-agent-vercel-design')
+    expect(qualifiedDesignSkillName(vercel.id)).toBe('design-agent-vercel-design:vercel-design')
+    expect(existsSync(join(pluginDir, 'skills', 'vercel-design', 'SKILL.md'))).toBe(true)
 
     const bad = installUserDesignSkill({
       skillId: 'brand-x',
@@ -69,13 +80,13 @@ describe('design-skills', () => {
 
     const collide = installUserDesignSkill({
       skillId: 'claude-design',
-      skillMd: '---\nname: x\n---\n\nFollow Host Contract.\n',
+      skillMd: '---\nname: x\ndescription: test\n---\n\n# Test\n',
     })
     expect(collide.ok).toBe(false)
 
     const ok = installUserDesignSkill({
       skillId: 'brand-x',
-      skillMd: '---\nname: brand-x\ndescription: Brand design for landing pages\n---\n\nFollow Host Contract.\n',
+      skillMd: '---\nname: brand-x\ndescription: Brand design for landing pages\n---\n\n# Brand workflow\n',
     })
     expect(ok.ok).toBe(true)
     if (!ok.ok) return
@@ -90,7 +101,7 @@ describe('design-skills', () => {
     const resolved = prepareDesignSkillForRun('brand-x')
     expect(resolved.id).toBe('brand-x')
     expect(resolved.source).toBe('user')
-    expect(readFileSync(join(resolved.dir, 'SKILL.md'), 'utf-8')).toContain('Host Contract')
+    expect(readFileSync(join(resolved.dir, 'SKILL.md'), 'utf-8')).not.toContain('Host Contract')
 
     const ws = mkdtempSync(join(tmpdir(), 'ws-skill-'))
     try {
@@ -112,8 +123,13 @@ describe('design-skills', () => {
     expect(builtin.source).toBe('builtin')
     expect(builtin.dir).toContain('design-prompts')
 
-    const legacy = prepareDesignSkillForRun('solo-prototype@0.5')
-    expect(legacy.id).toBe('claude-design')
-    expect(legacy.source).toBe('builtin')
+    const taste = prepareDesignSkillForRun('design-taste-frontend')
+    const tasteSkillMd = readFileSync(join(taste.dir, 'SKILL.md'), 'utf-8')
+    expect(tasteSkillMd).toContain('单页 HTML 技术门禁')
+    expect(tasteSkillMd).toContain('CDN')
+    expect(tasteSkillMd).not.toContain('npm install')
+    expect(tasteSkillMd).not.toContain('motion/react')
+    expect(tasteSkillMd).not.toContain('"use client"')
+
   })
 })

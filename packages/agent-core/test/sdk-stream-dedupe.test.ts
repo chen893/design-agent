@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Part, SSEEvent } from '@design-agent/shared'
 import { handleSDKMessage, type SdkMessageContext } from '../src/sdk-message-handler.js'
 
-function createCtx(onEvent: (e: SSEEvent) => void): SdkMessageContext {
+function createCtx(
+  onEvent: (e: SSEEvent) => void,
+  interruptReason: 'user' | 'superseded' | 'shutdown' | null = null,
+): SdkMessageContext {
   return {
     designSessionId: 's1',
     assistantMessageId: 'a1',
@@ -15,11 +18,13 @@ function createCtx(onEvent: (e: SSEEvent) => void): SdkMessageContext {
     toolInputMap: new Map(),
     streamPartIds: new Map(),
     reasoningStartedAt: new Map(),
+    reportedToolErrorIds: new Set(),
     streamAssistantUuid: { current: null },
-    promptQueue: { enqueue: () => true, done: () => {}, noteResult: () => {} },
+    promptQueue: { noteResult: () => {} },
     projectDeviceType: { current: 'desktop' },
     turnSummary: { current: '' },
     claudeSessionId: { current: null },
+    getInterruptReason: () => interruptReason,
   }
 }
 
@@ -115,6 +120,32 @@ describe('orphan thinking_delta seeding', () => {
     expect(
       [...uniqueIds].filter((id) => after.find((p) => p.id === id)?.type === 'reasoning'),
     ).toHaveLength(1)
+  })
+})
+
+describe('expected stream metadata', () => {
+  it('ignores signature_delta without reporting it as unhandled', async () => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((e) => events.push(e))
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+
+    await handleSDKMessage(
+      {
+        type: 'stream_event',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        event: {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'signature_delta', signature: 'opaque-provider-signature' },
+        },
+      } as any,
+      ctx,
+    )
+
+    expect(events).toHaveLength(0)
+    expect(log).not.toHaveBeenCalled()
+    log.mockRestore()
   })
 })
 
@@ -233,6 +264,62 @@ describe('uuid thrash mid-stream', () => {
 })
 
 describe('stream + assistant message part dedupe', () => {
+  it('does not broadcast partial tool JSON and keeps the final complete input', async () => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((event) => events.push(event))
+
+    await handleSDKMessage({
+      type: 'stream_event',
+      uuid: 'write-stream',
+      session_id: 'c1',
+      parent_tool_use_id: null,
+      event: {
+        type: 'content_block_start',
+        index: 0,
+        content_block: { type: 'tool_use', id: 'write-1', name: 'Write', input: {} },
+      },
+    } as any, ctx)
+    await handleSDKMessage({
+      type: 'stream_event',
+      uuid: 'write-stream',
+      session_id: 'c1',
+      parent_tool_use_id: null,
+      event: {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'input_json_delta', partial_json: '{"content":"<html>' },
+      },
+    } as any, ctx)
+
+    expect(events.filter((event) => event.type === 'part.delta')).toHaveLength(0)
+
+    await handleSDKMessage({
+      type: 'assistant',
+      uuid: 'write-stream',
+      session_id: 'c1',
+      parent_tool_use_id: null,
+      message: {
+        role: 'assistant',
+        content: [{
+          type: 'tool_use',
+          id: 'write-1',
+          name: 'Write',
+          input: { file_path: '/tmp/ws/index.html', content: '<html></html>' },
+        }],
+      },
+    } as any, ctx)
+
+    const finalTool = events
+      .filter((event): event is Extract<SSEEvent, { type: 'part.upsert' }> => event.type === 'part.upsert')
+      .map((event) => event.data.part)
+      .filter((part) => part.type === 'tool')
+      .at(-1)
+    expect(finalTool?.state.input).toEqual({
+      file_path: '/tmp/ws/index.html',
+      content: '<html></html>',
+    })
+  })
+
   it('reuses stream part ids when the final assistant message arrives', async () => {
     const events: SSEEvent[] = []
     const ctx = createCtx((e) => events.push(e))
@@ -434,5 +521,28 @@ describe('provider terminal abort', () => {
     const errors = events.filter((e): e is Extract<SSEEvent, { type: 'error' }> => e.type === 'error')
     expect(errors).toHaveLength(1)
     expect(errors[0]?.data.error).toMatchObject({ code: 'AGENT_FAILED' })
+  })
+
+  it.each([
+    ['superseded', 'aborted_streaming'],
+    ['user', 'aborted_tools'],
+    ['shutdown', 'aborted_streaming'],
+  ] as const)('suppresses %s host interrupt projected as %s', async (interruptReason, terminalReason) => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((e) => events.push(e), interruptReason)
+
+    await handleSDKMessage(
+      {
+        type: 'result',
+        subtype: 'error_during_execution',
+        terminal_reason: terminalReason,
+        result: 'stream stopped by explicit host interrupt',
+        errors: [],
+        session_id: 'c1',
+      } as any,
+      ctx,
+    )
+
+    expect(events.filter((e) => e.type === 'error')).toHaveLength(0)
   })
 })

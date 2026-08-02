@@ -13,7 +13,7 @@ import { z } from 'zod'
 import { DesignDeviceTypeSchema } from '@design-agent/shared'
 import { createDesignProject } from './host-contract-scaffold.js'
 import { resolveProjectDir, validateHostContract } from './host-contract-validate.js'
-import { installUserDesignSkill } from './design-skills.js'
+import { installUserDesignSkill, type ResolvedDesignSkill } from './design-skills.js'
 import { resolveWorkspacePath } from './path-safety.js'
 import { resolve } from 'node:path'
 
@@ -30,12 +30,16 @@ function asStructured(result: Record<string, unknown>, isError = false) {
  * 新建设计项目骨架。
  * Agent 可见名：mcp__host__create_design_project
  */
-function makeCreateDesignProjectTool(boundWorkspacePath?: string) {
+function makeCreateDesignProjectTool(
+  boundWorkspacePath?: string,
+  designSkill?: ResolvedDesignSkill,
+) {
   return tool(
   'create_design_project',
   'Create a Host Contract–compliant design project skeleton under the session workspace: ' +
     '{project}/{project}.design + pages/{slug}.html (empty <main>). ' +
-    'Call this before writing page content. Do not hand-create the directory layout.',
+    'The returned htmlPath files already exist: Read each one before its first Write/Edit. ' +
+    'Do not hand-create or rediscover the directory layout.',
   {
     workspace_path: z.string().describe('Absolute session workspace path (cwd from append prompt)'),
     project_name: z.string().describe('kebab-case project id / folder / .design basename, e.g. coffee-app'),
@@ -48,7 +52,6 @@ function makeCreateDesignProjectTool(boundWorkspacePath?: string) {
       }))
       .min(1)
       .describe('Pages to register'),
-    overwrite: z.boolean().optional().describe('Overwrite existing project (default false)'),
   },
   async (args) => {
     const workspacePath = boundWorkspacePath
@@ -66,7 +69,10 @@ function makeCreateDesignProjectTool(boundWorkspacePath?: string) {
       deviceType: args.device_type,
       projectDisplayName: args.project_display_name,
       pages: args.pages,
-      overwrite: args.overwrite,
+      projectAssets: designSkill?.projectAssets.map((asset) => ({
+        ...asset,
+        sourceRoot: designSkill.dir,
+      })),
     })
     return asStructured(result as unknown as Record<string, unknown>, !result.ok)
   },
@@ -127,14 +133,15 @@ export const installDesignSkillTool = tool(
   'install_design_skill',
   'Install a user design skill after you drafted and self-reviewed it (skill-creator style). ' +
     'Writes SKILL.md under .data/design-skills/<skill_id>/ and symlinks for discovery. ' +
-    'SKILL.md MUST declare Host Contract. Do not ask the user to paste the full skill body in the UI.',
+    'Keep platform project-layout and permission rules out of the skill; the runtime supplies them. ' +
+    'Do not ask the user to paste the full skill body in the UI.',
   {
     skill_id: z
       .string()
-      .describe('kebab-case id, e.g. brand-x (cannot be solo-prototype@*)'),
+      .describe('kebab-case id, e.g. brand-x'),
     skill_md: z
       .string()
-      .describe('Full SKILL.md (YAML frontmatter + body). Must mention Host Contract.'),
+      .describe('Full SKILL.md with name/description frontmatter and domain workflow body.'),
     resources: z
       .record(z.string())
       .optional()
@@ -168,15 +175,18 @@ export const hostToolsServer = createSdkMcpServer({
 })
 
 /** Per-run server that binds path-bearing Host tools to the authoritative workspace. */
-export function createHostToolsServer(workspacePath: string) {
+export function createHostToolsServer(
+  workspacePath: string,
+  opts: { allowSkillInstall?: boolean; designSkill?: ResolvedDesignSkill } = {},
+) {
   return createSdkMcpServer({
     name: 'host',
     version: '1.1.0',
     alwaysLoad: true,
     tools: [
-      makeCreateDesignProjectTool(workspacePath),
+      makeCreateDesignProjectTool(workspacePath, opts.designSkill),
       makeValidateHostContractTool(workspacePath),
-      installDesignSkillTool,
+      ...(opts.allowSkillInstall ? [installDesignSkillTool] : []),
     ],
   })
 }
@@ -186,4 +196,9 @@ export const HOST_TOOL_NAMES = [
   'mcp__host__create_design_project',
   'mcp__host__validate_host_contract',
   'mcp__host__install_design_skill',
+] as const
+
+export const DESIGN_HOST_TOOL_NAMES = [
+  'mcp__host__create_design_project',
+  'mcp__host__validate_host_contract',
 ] as const

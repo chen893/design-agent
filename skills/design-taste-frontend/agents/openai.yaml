@@ -1,0 +1,4 @@
+interface:
+  display_name: "Design Taste Frontend"
+  short_description: "为单页 HTML 提供抗模板化的前端设计判断与交付检查"
+  default_prompt: "Use $design-taste-frontend to design a distinctive single-page HTML interface with CDN-safe dependencies."

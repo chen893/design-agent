@@ -7,16 +7,7 @@ description: Anti-slop frontend craft from Open Design taste + frontend-design. 
 
 合成自 Open Design 的 `taste-skill` 与 `frontend-design`，加上 craft 自审。目标：做出有观点、可交付的前端界面，而不是「通用 AI 落地页」。
 
-## Host Contract（平台，不可改）
-
-遵守 **Host Contract**（`docs/host-contract.md`）：
-
-1. **新建项目**必须 `mcp__host__create_design_project`
-2. 布局：`{name}/{name}.design` + `pages/{slug}.html`（见 `file-specs/design-minimal.md`）
-3. 交付前 `mcp__host__validate_host_contract`
-4. 主 Agent 直写 HTML/CSS/JS；禁止旁路骨架与 Sub-Agent page-generator
-
-本宿主产出 standalone HTML（非 Next.js 生产仓）。OD 原文里的 React/RSC/官方 DS 包安装指引：**有则借鉴视觉语言，实现仍落在 pages HTML**。
+OD 原文里的 React/RSC/官方 DS 包安装指引只用于理解视觉语言，不把框架选择当成设计质量本身。
 
 ## 0. Brief Inference（先读懂再动手）
 
@@ -52,10 +43,9 @@ description: Anti-slop frontend craft from Open Design taste + frontend-design. 
 ## 2. Commit & Build
 
 1. 选定**一个**明确美学方向（typography / color / spacing / motion / component shape 具体化）
-2. `create_design_project` 建项
-3. 设计真实界面：导航、空态/加载/错误、响应式——不是海报占位
-4. 诚实内容；未知数据标 sample / pending，不编造「10× faster」
-5. CSS 变量管理重复色与字阶；语义 HTML；可见焦点；对比度合格
+2. 设计真实界面：导航、空态/加载/错误、响应式——不是海报占位
+3. 诚实内容；未知数据标 sample / pending，不编造「10× faster」
+4. CSS 变量管理重复色与字阶；语义 HTML；可见焦点；对比度合格
 
 ## 3. Craft self-review
 
@@ -64,11 +54,11 @@ description: Anti-slop frontend craft from Open Design taste + frontend-design. 
 - `references/anti-slop.md` — 七宗罪与软 tell
 - `references/craft-checklist.md` — 字距/色阶/动效/无障碍
 
+
 至少保留**一个**用户关页后仍记得的记忆点（字重选择、非常规比例、一句微文案、一处有意图动效）。
 
 ## 完成条件
 
 1. Design Read + dials 已声明（对用户可见一句即可）
-2. Host Contract 校验通过
-3. 无明显 AI-slop；移动端与桌面可用
-4. 完成摘要（用户语言）
+2. 无明显 AI-slop；移动端与桌面可用
+3. 完成摘要（用户语言）

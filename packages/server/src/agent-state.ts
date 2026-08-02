@@ -3,7 +3,7 @@
  *
  * 这些 Map 在路由间共享：
  *   - runningAgents: SDK 的运行句柄（含 interrupt 与 settled）
- *   - pendingSteers: 队列已关闭时仍接纳的排队指令（对标 OpenCode SessionInput admit）
+ *   - pendingSteers: 追加指令队列；当前 run 中断后由 successor 消费
  *   - pendingQuestions: AskUserQuestion 等待中的 resolver
  *   - sseQueues: 每个会话的 SSE 订阅回调列表
  *
@@ -13,13 +13,21 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { AbortReason, AgentRunHandle } from '@design-agent/agent-core'
-import { AppError, appError, type AskUserQuestionItem, type SSEEvent } from '@design-agent/shared'
+import {
+  AppError,
+  appError,
+  type AskUserQuestionCloseReason,
+  type AskUserQuestionItem,
+  type SSEEvent,
+} from '@design-agent/shared'
 
 export interface RunningAgent {
   runId: string
   status: 'starting' | 'running' | 'stopping' | 'finalizing' | 'done'
   startedAt: number
   stopped?: boolean
+  /** 当前 run 被新的用户指令取代；结束后应启动 pending successor。 */
+  superseded?: boolean
   finalizing: boolean
   handle?: AgentRunHandle
   handleReady: Promise<AgentRunHandle | null>
@@ -94,8 +102,7 @@ export function releaseRunSlot(sessionId: string, runId: string): boolean {
 }
 
 /**
- * PromptQueue 已关闭或当前无 running 时仍接纳的排队指令。
- * onDone 时 FIFO 唤醒 successor run（对标 OpenCode pendingWake）。
+ * 已接纳的追加指令。当前 run 完成或被 supersede 后，FIFO 唤醒 successor run。
  */
 export const pendingSteers = new Map<string, PendingSteer[]>()
 
@@ -135,13 +142,14 @@ export type PendingQuestionHandlers = {
   reject: (err: Error) => void
   timer: ReturnType<typeof setTimeout>
   questions?: AskUserQuestionItem[]
+  onClose?: (reason: AskUserQuestionCloseReason) => void
 }
 export const pendingQuestions = new Map<string, PendingQuestionHandlers>()
 
 export function createPendingQuestion(
   sessionId: string,
   timeoutMs: number,
-  onTimeout?: (error: AppError) => void,
+  onClose?: (reason: AskUserQuestionCloseReason) => void,
   questions?: AskUserQuestionItem[],
 ): Promise<string[]> {
   cancelPendingQuestion(sessionId, 'superseded')
@@ -152,10 +160,10 @@ export function createPendingQuestion(
       if (!pending || pending.id !== id) return
       pendingQuestions.delete(sessionId)
       const error = new AppError(appError('ASK_USER_TIMEOUT'))
+      pending.onClose?.('timeout')
       reject(error)
-      onTimeout?.(error)
     }, timeoutMs)
-    pendingQuestions.set(sessionId, { id, resolve, reject, timer, questions })
+    pendingQuestions.set(sessionId, { id, resolve, reject, timer, questions, onClose })
   })
 }
 
@@ -168,6 +176,7 @@ export function answerPendingQuestion(sessionId: string, answers: string[]): boo
   if (!pending) return false
   pendingQuestions.delete(sessionId)
   clearTimeout(pending.timer)
+  pending.onClose?.(answers.every((answer) => !answer.trim()) ? 'cancelled' : 'answered')
   pending.resolve(answers)
   return true
 }
@@ -177,6 +186,7 @@ export function cancelPendingQuestion(sessionId: string, reason: string): boolea
   if (!pending) return false
   pendingQuestions.delete(sessionId)
   clearTimeout(pending.timer)
+  pending.onClose?.(reason === 'superseded' ? 'superseded' : 'cancelled')
   pending.reject(new AppError(appError('ASK_USER_CANCELLED', undefined, reason)))
   return true
 }
@@ -211,6 +221,7 @@ export async function awaitInterruptRunningAgent(
   }
   slot.status = 'stopping'
   if (reason === 'user') slot.stopped = true
+  if (reason === 'superseded') slot.superseded = true
   cancelPendingQuestion(sessionId, reason)
 
   let timer: ReturnType<typeof setTimeout> | undefined

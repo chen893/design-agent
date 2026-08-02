@@ -1,6 +1,6 @@
 /**
  * 从工作空间读取项目级 deviceType。
- * 优先 `.design` 的 `config.deviceType`（权威来源），其次 orchestration-summary。
+ * `.design` 的 `config.deviceType` 是唯一权威来源。
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -29,21 +29,7 @@ export function readProjectDeviceType(workspacePath: string): DesignDeviceType {
         return normalizeDesignDeviceType(json.config.deviceType)
       }
     } catch {
-      // ignore parse errors, try fallback
-    }
-  }
-
-  const orch = findFile(workspacePath, (name) => name === 'orchestration-summary.json')
-  if (orch) {
-    try {
-      const json = JSON.parse(readFileSync(orch, 'utf-8')) as {
-        project?: { deviceType?: string }
-        deviceType?: string
-      }
-      const dt = json.project?.deviceType ?? json.deviceType
-      if (dt) return normalizeDesignDeviceType(dt)
-    } catch {
-      // ignore
+      // Invalid .design falls back to desktop.
     }
   }
 

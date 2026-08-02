@@ -1,7 +1,7 @@
 import type { Block, TaskActivity, TaskActivityEntry } from './types'
 
 /**
- * 把思考 + 普通工具收进回合级审计轨；正文与 Agent 卡留在 content。
+ * 把思考 + 普通工具收进回合级审计轨；正文留在 content。
  * 同族多工具（context / write / edit / bash）收成 tool-group 摘要。
  */
 export function splitTaskActivity(blocks: Block[]): {
@@ -31,7 +31,7 @@ export function splitTaskActivity(blocks: Block[]): {
       }
       continue
     }
-    // text | agent
+    // text
     contentBlocks.push(block)
   }
 

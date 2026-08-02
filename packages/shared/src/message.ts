@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { MessageOutcomeSchema } from './session.js'
+import type { ToolErrorBody } from './errors.js'
 
 /** Tool part state machine — result is folded onto the same part (no separate tool_result row). */
 export const ToolStatePendingSchema = z.object({
@@ -21,6 +22,7 @@ export const ToolStateErrorSchema = z.object({
   input: z.record(z.unknown()),
   error: z.string(),
   output: z.unknown().optional(),
+  attempt: z.number().int().positive().optional(),
 })
 export const ToolStateStoppedSchema = z.object({
   status: z.literal('stopped'),
@@ -35,6 +37,19 @@ export const ToolStateSchema = z.discriminatedUnion('status', [
   ToolStateStoppedSchema,
 ])
 export type ToolState = z.infer<typeof ToolStateSchema>
+
+export function mergeToolErrorState(
+  state: ToolState,
+  error: ToolErrorBody,
+): z.infer<typeof ToolStateErrorSchema> {
+  return {
+    status: 'error',
+    input: state.input,
+    error: error.message,
+    ...('output' in state ? { output: state.output } : {}),
+    attempt: error.attempt ?? (state.status === 'error' ? state.attempt : undefined),
+  }
+}
 
 export const TextPartSchema = z.object({
   id: z.string(),

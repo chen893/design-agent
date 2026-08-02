@@ -3,6 +3,7 @@ import type {
   DesignLibrary, SSEEvent, PageGeneratingData, PageGeneratedData,
   CanvasPage, ContextItem, AskUserQuestionItem, AskUserQuestionOption,
   DesignSkillInfo, AppSettings, AppErrorBody, AppErrorCode,
+  ToolErrorBody, ToolErrorCode,
   DesignDeviceType, EndedReason, SessionOccupancy, MessageOutcome,
   UserMessage, AssistantMessage,
 } from '@design-agent/shared'
@@ -12,6 +13,7 @@ export type {
   DesignLibrary, SSEEvent, PageGeneratingData, PageGeneratedData,
   CanvasPage, ContextItem, AskUserQuestionItem, AskUserQuestionOption,
   DesignSkillInfo, AppSettings, AppErrorBody, AppErrorCode,
+  ToolErrorBody, ToolErrorCode,
   DesignDeviceType, EndedReason, SessionOccupancy, MessageOutcome,
   UserMessage, AssistantMessage,
 }

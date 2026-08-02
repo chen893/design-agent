@@ -1,21 +1,36 @@
 /**
  * 工作空间扫描器
  *
- * forwardSubagentText: false 时，子 Agent 的 Write 操作不会转发到消息流。
- * 此模块周期性扫描工作空间，检测子 Agent 新写入的 HTML 文件，
- * 及时触发 canvas.page_generating / canvas.page_generated 事件。
+ * Host tools and successful Write/Edit calls can mutate files without carrying the
+ * authoritative final bytes in their result. Scan disk after those successful results
+ * and emit canvas.page_generating / canvas.page_generated from persisted content.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { isHtmlContentReady, type DesignDeviceType, type SSEEvent } from '@design-agent/shared'
 import { readProjectDeviceType } from './project-device.js'
-import { latestResumeAgentId } from './agent-dispatch-map.js'
 
 export function findHtmlFilesInWorkspace(workspacePath: string): string[] {
   const results: string[] = []
   if (!existsSync(workspacePath)) return results
   scanDir(workspacePath, results)
   return results
+}
+
+/** Capture persisted HTML at turn start so resume does not re-publish unchanged pages. */
+export function snapshotHtmlFilesInWorkspace(workspacePath: string): Map<string, string> {
+  const snapshot = new Map<string, string>()
+  for (const fullPath of findHtmlFilesInWorkspace(workspacePath)) {
+    try {
+      snapshot.set(toRelativePath(fullPath, workspacePath), readFileSync(fullPath, 'utf-8'))
+    } catch (error) {
+      console.warn(
+        `[agent] failed to baseline HTML file ${fullPath}:`,
+        (error as Error).message,
+      )
+    }
+  }
+  return snapshot
 }
 
 function scanDir(dir: string, results: string[]): void {
@@ -72,23 +87,17 @@ export function scanAndEmitPageGenerated(
     const ready = isHtmlContentReady(content)
 
     if (!ready) {
-      const resumeAgentId = latestResumeAgentId(workspacePath)
       console.log(
-        `[agent] workspace scan: skeleton/empty HTML kept generating: ${relPath} (${content.length} bytes)` +
-          (resumeAgentId ? `; needsResume agentId=${resumeAgentId.slice(0, 12)}…` : '; needsResume (no agentId yet)'),
+        `[agent] workspace scan: skeleton/empty HTML kept generating: ${relPath} (${content.length} bytes)`,
       )
       onEvent({
         type: 'canvas.page_generating',
         data: {
           pageId,
           title,
-          description: resumeAgentId
-            ? `${relPath} — empty/skeleton <main>; resume Agent(${resumeAgentId})`
-            : `${relPath} — empty/skeleton <main>; resume required`,
+          description: `${relPath} — waiting for page content`,
           path: relPath,
           deviceType: resolvedDevice,
-          needsResume: true,
-          resumeAgentId,
         },
       })
       continue
@@ -126,48 +135,4 @@ export function extractHtmlTitle(content: string, fallback: string): string {
 export function canvasPageIdFromHtmlPath(relPath: string): string {
   const slug = basename(relPath, '.html')
   return slug.startsWith('page-') ? slug : `page-${slug}`
-}
-
-export function emitHtmlWriteCanvasEvents(
-  relPath: string,
-  content: string,
-  onEvent: (e: SSEEvent) => void,
-  deviceType?: DesignDeviceType,
-  workspacePath?: string,
-): 'generating' | 'generated' {
-  const pageId = canvasPageIdFromHtmlPath(relPath)
-  const title = extractHtmlTitle(content, basename(relPath, '.html'))
-  if (!isHtmlContentReady(content)) {
-    const resumeAgentId = workspacePath ? latestResumeAgentId(workspacePath) : undefined
-    console.log(
-      `[agent] HTML write is skeleton/empty → canvas.page_generating: ${relPath}` +
-        (resumeAgentId ? ` needsResume=${resumeAgentId.slice(0, 12)}…` : ''),
-    )
-    onEvent({
-      type: 'canvas.page_generating',
-      data: {
-        pageId,
-        title,
-        description: resumeAgentId
-          ? `${relPath} — empty/skeleton <main>; resume Agent(${resumeAgentId})`
-          : `${relPath} — empty/skeleton <main>; resume required`,
-        path: relPath,
-        deviceType,
-        needsResume: true,
-        resumeAgentId,
-      },
-    })
-    return 'generating'
-  }
-  onEvent({
-    type: 'canvas.page_generated',
-    data: {
-      pageId,
-      path: relPath,
-      html: content,
-      title,
-      deviceType,
-    },
-  })
-  return 'generated'
 }

@@ -115,10 +115,8 @@ export default function App() {
 
   const agentApi = useMemo<SessionAgentApi>(() => ({
     clearCanvas() {
-      agentRef.current?.setPreviewHtml('')
       agentRef.current?.setCanvasPages([])
     },
-    setPreviewHtml: (html) => { agentRef.current?.setPreviewHtml(html) },
     setCanvasPages: (pages) => { agentRef.current?.setCanvasPages(pages) },
     setPendingQuestion: (q) => { agentRef.current?.setPendingQuestion(q) },
     getPendingQuestion: () => agentRef.current?.pendingQuestion ?? null,
@@ -232,14 +230,14 @@ export default function App() {
 
   // 画布出现内容时自动展开右栏（桌面）；移动端保持单表面，由用户点「预览」打开
   useEffect(() => {
-    const hasContent = agent.canvasPages.length > 0 || !!agent.previewHtml
+    const hasContent = agent.canvasPages.length > 0
     if (hasContent && !hadCanvasContent.current) {
       if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
         setRightPanelOpen(true)
       }
     }
     hadCanvasContent.current = hasContent
-  }, [agent.canvasPages.length, agent.previewHtml])
+  }, [agent.canvasPages.length])
 
   // 窄屏时收起画布抽屉，避免聊天与预览叠在一起
   useEffect(() => {
@@ -484,11 +482,9 @@ export default function App() {
           style={{ '--right-panel-width': `${rightPanelWidth}px` } as React.CSSProperties}
         >
           <PreviewCanvas
-            html={agent.previewHtml}
             canvasPages={agent.canvasPages}
             isRunning={isRunning}
             session={currentSession}
-            onPreviewChange={agent.setPreviewHtml}
             onCloseMobile={() => setMobileCanvasOpen(false)}
             onAddToConversation={handleAddPageToConversation}
             showToast={showToast}

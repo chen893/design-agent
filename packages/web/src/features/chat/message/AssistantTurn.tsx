@@ -1,7 +1,6 @@
 import { memo, useMemo } from 'react'
-import type { Part } from '../../../types'
+import type { MessageOutcome, Part } from '../../../types'
 import { buildBlocks, hasConclusionText } from './buildBlocks'
-import { AgentCard } from './AgentCard'
 import { MarkdownBody } from '../MarkdownBody'
 import { splitTaskActivity } from './splitTaskActivity'
 import { TaskActivityCard } from './TaskActivityCard'
@@ -10,25 +9,21 @@ import type { Block } from './types'
 interface AssistantTurnProps {
   parts: Part[]
   streaming?: boolean
-  /** 回合失败（outcome === 'error'） */
-  failed?: boolean
+  outcome?: MessageOutcome
   startedAt?: number
   endedAt?: number
-  /** 嵌套在 AgentCard 内时跳过外层间距 */
-  nested?: boolean
 }
 
 /**
  * 新消息展示入口（对齐 open-design AssistantMessage 信息架构）：
- * TaskActivity（思考+工具）→ 正文 / Agent 卡
+ * TaskActivity（思考+工具）→ 正文
  */
 export const AssistantTurn = memo(function AssistantTurn({
   parts,
   streaming,
-  failed,
+  outcome,
   startedAt,
   endedAt,
-  nested,
 }: AssistantTurnProps) {
   const blocks = useMemo(() => buildBlocks(parts), [parts])
   const { contentBlocks, taskActivity } = useMemo(() => splitTaskActivity(blocks), [blocks])
@@ -39,14 +34,14 @@ export const AssistantTurn = memo(function AssistantTurn({
 
   return (
     <div
-      className={nested ? 'space-y-1' : 'space-y-1.5'}
+      className="space-y-1.5"
       data-component="assistant-turn"
     >
       {taskActivity && (
         <TaskActivityCard
           activity={taskActivity}
           streaming={streaming}
-          failed={failed}
+          outcome={outcome}
           startedAt={startedAt}
           endedAt={endedAt}
         />
@@ -56,7 +51,6 @@ export const AssistantTurn = memo(function AssistantTurn({
         <ContentBlock
           key={contentKey(block, i)}
           block={block}
-          allParts={parts}
           streaming={streaming}
           showCursor={!!streaming && isLastTextBlock(contentBlocks, i)}
         />
@@ -82,7 +76,6 @@ export const AssistantTurn = memo(function AssistantTurn({
 
 function contentKey(block: Block, index: number): string {
   if (block.kind === 'text') return `text-${index}`
-  if (block.kind === 'agent') return `agent-${block.part.id}`
   return `${block.kind}-${index}`
 }
 
@@ -95,12 +88,10 @@ function isLastTextBlock(blocks: Block[], index: number): boolean {
 
 function ContentBlock({
   block,
-  allParts,
   streaming,
   showCursor,
 }: {
   block: Block
-  allParts: Part[]
   streaming?: boolean
   showCursor?: boolean
 }) {
@@ -112,18 +103,6 @@ function ContentBlock({
           <span className="stream-caret" aria-hidden />
         )}
       </div>
-    )
-  }
-  if (block.kind === 'agent') {
-    return (
-      <AgentCard
-        part={block.part}
-        allParts={allParts}
-        streaming={streaming}
-        renderNested={(childParts, nestedStreaming) => (
-          <AssistantTurn parts={childParts} streaming={nestedStreaming} nested />
-        )}
-      />
     )
   }
   return null

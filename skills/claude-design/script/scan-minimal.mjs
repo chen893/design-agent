@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * Minimal design-project scan for solo-prototype.
+ * Minimal design-project quality scan.
  *
  * Checks:
  *   1. pages/ exists
@@ -25,6 +25,25 @@ import path from 'node:path'
 
 const errors = []
 const warnings = []
+
+function resolveExistingPathInside(root, requestedPath) {
+  if (typeof requestedPath !== 'string' || !requestedPath || path.isAbsolute(requestedPath)) {
+    return null
+  }
+  const rootReal = fs.realpathSync(root)
+  const candidate = path.resolve(rootReal, requestedPath)
+  const lexicalRelative = path.relative(rootReal, candidate)
+  if (lexicalRelative === '..' || lexicalRelative.startsWith(`..${path.sep}`) || path.isAbsolute(lexicalRelative)) {
+    return null
+  }
+  if (!fs.existsSync(candidate)) return null
+  const candidateReal = fs.realpathSync(candidate)
+  const realRelative = path.relative(rootReal, candidateReal)
+  if (realRelative === '..' || realRelative.startsWith(`..${path.sep}`) || path.isAbsolute(realRelative)) {
+    return null
+  }
+  return candidateReal
+}
 
 function addError(loc, message) {
   errors.push(`[${loc}] ${message}`)
@@ -140,9 +159,9 @@ function validateDesignFile(designDir, fileName, expectedPages, requireInteracti
         addError(fileName, `Page ${node.id} missing htmlSrc`)
         continue
       }
-      const htmlPath = path.join(designDir, htmlSrc)
-      if (!fs.existsSync(htmlPath)) {
-        addError(fileName, `Page ${node.id} htmlSrc missing: ${htmlSrc}`)
+      const htmlPath = resolveExistingPathInside(designDir, htmlSrc)
+      if (!htmlPath) {
+        addError(fileName, `Page ${node.id} htmlSrc must resolve inside the project: ${htmlSrc}`)
         continue
       }
       const html = fs.readFileSync(htmlPath, 'utf8')
@@ -161,8 +180,8 @@ function validateDesignFile(designDir, fileName, expectedPages, requireInteracti
       const imageSrc = node.devMetadata.imageSrc
       if (!imageSrc) {
         addError(fileName, `Image ${node.id} missing imageSrc`)
-      } else if (!fs.existsSync(path.join(designDir, imageSrc))) {
-        addError(fileName, `Image ${node.id} file missing: ${imageSrc}`)
+      } else if (!resolveExistingPathInside(designDir, imageSrc)) {
+        addError(fileName, `Image ${node.id} path must resolve inside the project: ${imageSrc}`)
       }
     }
   }
@@ -190,7 +209,11 @@ function validateDesignFile(designDir, fileName, expectedPages, requireInteracti
       addError('interactions', `No page node for file ${file} (domId ${domId})`)
       continue
     }
-    const htmlPath = path.join(designDir, page.devMetadata.htmlSrc)
+    const htmlPath = resolveExistingPathInside(designDir, page.devMetadata.htmlSrc)
+    if (!htmlPath) {
+      addError('interactions', `HTML path must resolve inside the project: ${page.devMetadata.htmlSrc}`)
+      continue
+    }
     const html = fs.readFileSync(htmlPath, 'utf8')
     if (!html.includes(`data-dom-id="${domId}"`) && !html.includes(`data-dom-id='${domId}'`)) {
       addError('interactions', `HTML ${file} missing data-dom-id="${domId}"`)
@@ -211,7 +234,7 @@ function main() {
 
   const resolved = path.resolve(designDir)
   console.log('='.repeat(60))
-  console.log(`solo-prototype scan-minimal: ${resolved}`)
+  console.log(`design-project scan-minimal: ${resolved}`)
   console.log('='.repeat(60))
 
   if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {

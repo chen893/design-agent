@@ -1,6 +1,6 @@
 /**
  * 可插拔设计 Skill：
- * - 内置：skills/{claude-design|design-prompts|huashu-design|od-craft|vercel-design}
+ * - 内置：skills/{claude-design|design-prompts|design-taste-frontend|huashu-design|od-craft|vercel-design}
  * - 用户：`$DATA_ROOT/design-skills/<id>/`（由 Agent 经 host tool 安装，非 UI 粘贴）
  */
 import {
@@ -21,6 +21,7 @@ import {
   PROJECT_SKILLS_DIR,
   SKILLS_DIR,
   ensureDataRoot,
+  getDataRoot,
   getUserDesignSkillsRoot,
 } from './paths.js'
 import { parseSkillMd } from './skill-md.js'
@@ -28,6 +29,7 @@ import { parseSkillMd } from './skill-md.js'
 export type BuiltinDesignSkillId =
   | 'claude-design'
   | 'design-prompts'
+  | 'design-taste-frontend'
   | 'huashu-design'
   | 'od-craft'
   | 'vercel-design'
@@ -39,9 +41,19 @@ export type BuiltinDesignSkillDef = {
   label: string
   summary: string
   examplePrompt: string
+  projectAssets?: readonly DesignSkillProjectAsset[]
 }
 
-/** 面向用户的内置设计 Skill（替换旧 solo-prototype@*） */
+export type DesignSkillProjectAsset = {
+  /** Path relative to the Skill root. */
+  source: string
+  /** Destination path relative to the generated project root. */
+  path: string
+  /** URL used by HTML pages under project/pages/. */
+  href: string
+}
+
+/** 面向用户的内置设计 Skill */
 export const BUILTIN_DESIGN_SKILLS: readonly BuiltinDesignSkillDef[] = [
   {
     id: 'claude-design',
@@ -56,6 +68,13 @@ export const BUILTIN_DESIGN_SKILLS: readonly BuiltinDesignSkillDef[] = [
     label: '风格目录',
     summary: '按产品语境自主选定一套视觉系统再实现，不问风格',
     examplePrompt: '做一个健康类消费 App 的落地页，你来选定合适的视觉风格',
+  },
+  {
+    id: 'design-taste-frontend',
+    dirName: 'design-taste-frontend',
+    label: 'Taste · 单页 HTML',
+    summary: '抗模板化落地页与作品集；原生 HTML/CSS/JS，依赖仅走已验证 CDN',
+    examplePrompt: '做一个有辨识度的单页品牌官网，只用原生前端和 CDN 依赖',
   },
   {
     id: 'huashu-design',
@@ -77,6 +96,11 @@ export const BUILTIN_DESIGN_SKILLS: readonly BuiltinDesignSkillDef[] = [
     label: 'Vercel Design',
     summary: '官方 Vercel 品牌与报告设计规范；Geist、黑白主题、数据叙事与决策页',
     examplePrompt: '按 Vercel 官方设计系统做一份响应式性能分析报告页',
+    projectAssets: [{
+      source: 'assets/vercel-brand.css',
+      path: 'assets/vercel-brand.css',
+      href: '../assets/vercel-brand.css',
+    }],
   },
 ] as const
 
@@ -85,24 +109,7 @@ export const BUILTIN_DESIGN_SKILL_IDS = BUILTIN_DESIGN_SKILLS.map((s) => s.id) a
 /** 默认设计 Skill */
 export const DEFAULT_DESIGN_SKILL_ID: BuiltinDesignSkillId = 'claude-design'
 
-/** @deprecated 旧导出：请用 BUILTIN_DESIGN_SKILL_IDS */
-export const SELECTABLE_SOLO_PROTOTYPE_VERSIONS = [] as const
-
-/** @deprecated 旧导出：请用 BUILTIN_DESIGN_SKILLS */
-export const BUILTIN_VERSION_COPY: Record<string, { label: string; summary: string; examplePrompt: string }> =
-  Object.fromEntries(
-    BUILTIN_DESIGN_SKILLS.map((s) => [s.id, { label: s.label, summary: s.summary, examplePrompt: s.examplePrompt }]),
-  )
-
 const BUILTIN_BY_ID = new Map(BUILTIN_DESIGN_SKILLS.map((s) => [s.id, s]))
-
-/** 旧会话 id → 新默认 */
-const LEGACY_BUILTIN_IDS = new Set([
-  'solo-prototype',
-  'solo-prototype@0.4',
-  'solo-prototype@0.5',
-  'solo-prototype@0.6',
-])
 
 function truncateSummary(text: string, max = 72): string {
   const one = text.replace(/\s+/g, ' ').trim()
@@ -112,17 +119,6 @@ function truncateSummary(text: string, max = 72): string {
 
 /** 用户 skillId：字母数字/下划线/连字符；不可占用内置 id */
 const USER_SKILL_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i
-const LEGACY_SOLO_PROTOTYPE_RE = /^solo-prototype@(\d+\.\d+(?:\.\d+)?)$/i
-
-/** @deprecated 仅供旧调用方解析历史目录名。 */
-export function parseSoloPrototypeDirName(dirName: string): string | null {
-  const match = LEGACY_SOLO_PROTOTYPE_RE.exec(dirName)
-  return match?.[1] ?? null
-}
-
-/** Host Contract 声明：SKILL.md 须提及（frontmatter 或正文） */
-const HOST_CONTRACT_MARK =
-  /host[_ -]?contract|Host Contract|docs\/host-contract/i
 
 export type ResolvedDesignSkill = {
   id: string
@@ -130,6 +126,15 @@ export type ResolvedDesignSkill = {
   versionLabel: string
   source: 'builtin' | 'user'
   scriptDir: string | null
+  projectAssets: readonly DesignSkillProjectAsset[]
+}
+
+export function designSkillPluginName(skillId: string): string {
+  return `design-agent-${skillId}`
+}
+
+export function qualifiedDesignSkillName(skillId: string): string {
+  return `${designSkillPluginName(skillId)}:${skillId}`
 }
 
 export function getBuiltinDesignSkillDef(id: string): BuiltinDesignSkillDef | undefined {
@@ -150,23 +155,11 @@ export function isBuiltinDesignSkillId(id: string): boolean {
 export function isValidUserDesignSkillId(id: string): boolean {
   if (!USER_SKILL_ID_RE.test(id) || id === '.' || id === '..') return false
   if (isBuiltinDesignSkillId(id)) return false
-  if (id === 'solo-prototype' || LEGACY_SOLO_PROTOTYPE_RE.test(id)) return false
   return true
 }
 
 export function isValidDesignSkillId(id: string): boolean {
   return isBuiltinDesignSkillId(id) || isValidUserDesignSkillId(id)
-}
-
-/** @deprecated 兼容旧调用；命名内置不再用版本号 */
-export function builtinSkillIdForVersion(_version: string): string {
-  return DEFAULT_DESIGN_SKILL_ID
-}
-
-/** @deprecated 命名内置无版本号 */
-export function versionFromBuiltinSkillId(id: string): string | null {
-  if (LEGACY_SOLO_PROTOTYPE_RE.test(id)) return null
-  return null
 }
 
 function listPresentBuiltins(): BuiltinDesignSkillDef[] {
@@ -175,15 +168,10 @@ function listPresentBuiltins(): BuiltinDesignSkillDef[] {
 
 /**
  * 校验 / 归一化设计 Skill id。非法或不存在则回退默认。
- * 兼容旧值 `solo-prototype` / `solo-prototype@*` → `claude-design`。
  */
 export function sanitizeDesignSkillId(id: string | undefined | null): string {
   if (!id?.trim()) return DEFAULT_DESIGN_SKILL_ID
   const trimmed = id.trim()
-
-  if (LEGACY_BUILTIN_IDS.has(trimmed) || LEGACY_SOLO_PROTOTYPE_RE.test(trimmed)) {
-    return DEFAULT_DESIGN_SKILL_ID
-  }
 
   if (isBuiltinDesignSkillId(trimmed)) {
     return builtinDirForId(trimmed) ? trimmed : DEFAULT_DESIGN_SKILL_ID
@@ -198,6 +186,7 @@ export function sanitizeDesignSkillId(id: string | undefined | null): string {
 export function resolveDesignSkill(id: string | undefined | null): ResolvedDesignSkill {
   const safe = sanitizeDesignSkillId(id)
   if (isBuiltinDesignSkillId(safe)) {
+    const def = getBuiltinDesignSkillDef(safe)!
     const dir = builtinDirForId(safe)!
     const scriptDir = join(dir, 'script')
     return {
@@ -206,6 +195,7 @@ export function resolveDesignSkill(id: string | undefined | null): ResolvedDesig
       versionLabel: '',
       source: 'builtin',
       scriptDir: existsSync(scriptDir) ? scriptDir : null,
+      projectAssets: def.projectAssets ?? [],
     }
   }
   const dir = join(getUserDesignSkillsRoot(), safe)
@@ -216,6 +206,7 @@ export function resolveDesignSkill(id: string | undefined | null): ResolvedDesig
     versionLabel: '',
     source: 'user',
     scriptDir: existsSync(scriptDir) ? scriptDir : null,
+    projectAssets: [],
   }
 }
 
@@ -281,10 +272,6 @@ export function listDesignSkills(): DesignSkillInfo[] {
   return out
 }
 
-export function skillDeclaresHostContract(skillMd: string): boolean {
-  return HOST_CONTRACT_MARK.test(skillMd)
-}
-
 export type InstallDesignSkillResult =
   | { ok: true; path: string }
   | { ok: false; error: string }
@@ -308,11 +295,12 @@ export function installUserDesignSkill(opts: {
   if (!opts.skillMd.trim()) {
     return { ok: false, error: 'SKILL.md 内容不能为空' }
   }
-  if (!skillDeclaresHostContract(opts.skillMd)) {
-    return {
-      ok: false,
-      error: 'SKILL.md 须声明遵守 Host Contract（写明 Host Contract 或 host-contract / docs/host-contract）',
-    }
+  const metadata = parseSkillMd(opts.skillMd)
+  if (!metadata.name || !metadata.description) {
+    return { ok: false, error: 'SKILL.md frontmatter 须包含 name 和 description' }
+  }
+  if (metadata.name !== skillId) {
+    return { ok: false, error: 'SKILL.md frontmatter.name 必须与 skillId 一致' }
   }
 
   const root = getUserDesignSkillsRoot()
@@ -342,7 +330,7 @@ export function installUserDesignSkill(opts: {
 
 export function uninstallUserDesignSkill(skillId: string): InstallDesignSkillResult {
   const id = skillId.trim()
-  if (isBuiltinDesignSkillId(id) || id === 'solo-prototype' || LEGACY_SOLO_PROTOTYPE_RE.test(id)) {
+  if (isBuiltinDesignSkillId(id)) {
     return { ok: false, error: '不能卸载内置设计 Skill' }
   }
   if (!isValidUserDesignSkillId(id)) return { ok: false, error: '非法 skillId' }
@@ -388,7 +376,42 @@ export function prepareDesignSkillForRun(designSkillId: string | undefined | nul
   return resolved
 }
 
-/** 在会话 workspace 写入当前设计 Skill 指针（调试 / Agent 可读） */
+/**
+ * Build an isolated local plugin that exposes exactly one Design Skill.
+ * This lets SDK sessions use settingSources: [] without inheriting the repo CLAUDE.md.
+ */
+export function prepareDesignSkillPlugin(skill: ResolvedDesignSkill): string {
+  ensureDataRoot()
+  const pluginDir = join(getDataRoot(), 'runtime-plugins', skill.id)
+  const manifestDir = join(pluginDir, '.claude-plugin')
+  const pluginSkillsDir = join(pluginDir, 'skills')
+  mkdirSync(manifestDir, { recursive: true })
+  mkdirSync(pluginSkillsDir, { recursive: true })
+  writeFileSync(
+    join(manifestDir, 'plugin.json'),
+    JSON.stringify({
+      name: designSkillPluginName(skill.id),
+      version: '1.0.0',
+      description: `Isolated runtime loader for ${skill.id}`,
+    }, null, 2) + '\n',
+    'utf-8',
+  )
+
+  const linkPath = join(pluginSkillsDir, skill.id)
+  const desiredTarget = resolve(skill.dir)
+  try {
+    const st = lstatSync(linkPath)
+    if (st.isSymbolicLink() && readlinkSync(linkPath) === desiredTarget) return pluginDir
+    if (st.isSymbolicLink()) unlinkSync(linkPath)
+    else rmSync(linkPath, { recursive: true, force: true })
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+  }
+  symlinkSync(desiredTarget, linkPath)
+  return pluginDir
+}
+
+/** 在会话 workspace 写入当前设计 Skill 指针（仅供 Host 调试，模型不可读写 `.da`）。 */
 export function writeActiveSkillPointer(workspacePath: string, skill: ResolvedDesignSkill): void {
   const daDir = join(workspacePath, '.da')
   mkdirSync(daDir, { recursive: true })

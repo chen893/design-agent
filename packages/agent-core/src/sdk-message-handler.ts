@@ -10,22 +10,17 @@ import type {
   SSEEvent,
   ToolPart,
 } from '@design-agent/shared'
-import { appError } from '@design-agent/shared'
+import { appError, toolError } from '@design-agent/shared'
 import {
   applyToolResultToPart,
   buildReasoningPart,
   buildTextPart,
   buildToolPart,
   extractToolResultText,
-  withToolProgress,
+  isToolControlStreamClosed,
 } from './part-builders.js'
-import { scanAndEmitPageGenerated, emitHtmlWriteCanvasEvents } from './workspace-scanner.js'
-import { normalizeDesignDeviceType, readProjectDeviceType } from './project-device.js'
-import {
-  extractAgentIdFromToolResult,
-  recordAgentDispatchId,
-  recordAgentDispatchStart,
-} from './agent-dispatch-map.js'
+import { scanAndEmitPageGenerated } from './workspace-scanner.js'
+import { readProjectDeviceType } from './project-device.js'
 
 export interface SdkMessageContext {
   designSessionId: string
@@ -48,14 +43,14 @@ export interface SdkMessageContext {
   streamPartIds: Map<number, string>
   /** reasoning part id → wall-clock start（finalize 时写 endedAt，刷新后可还原耗时） */
   reasoningStartedAt: Map<string, number>
+  /** Tool errors already emitted by hooks/canUseTool or this message projector. */
+  reportedToolErrorIds: Set<string>
   /**
    * SDK assistant message uuid currently being streamed.
    * When it changes, streamPartIds resets so the next message does not reuse ids.
    */
   streamAssistantUuid: { current: string | null }
   promptQueue: {
-    enqueue: (msg: any) => boolean
-    done: () => void
     noteResult: () => void
   }
   projectDeviceType: { current: DesignDeviceType }
@@ -63,6 +58,12 @@ export interface SdkMessageContext {
   turnSummary: { current: string }
   /** Captured Claude session id this turn */
   claudeSessionId: { current: string | null }
+  /** Guard 已显式标记 tool loop 时，抑制 SDK hook_stopped 的重复 run error。 */
+  getToolLoopFailure?: () => string | null
+  /** 当前 query 是否由宿主主动中断；用于区分正常 stop/steer 与 provider abort。 */
+  getInterruptReason?: () => 'user' | 'superseded' | 'error' | 'watchdog' | 'shutdown' | null
+  /** SDK 权限/MCP 控制通道关闭；调用方应终止当前 query，禁止继续重试工具。 */
+  onToolControlStreamClosed?: (toolUseId: string, toolName: string, detail: string) => void
 }
 
 export async function handleSDKMessage(msg: SDKMessage, ctx: SdkMessageContext): Promise<void> {
@@ -91,7 +92,6 @@ export async function handleSDKMessage(msg: SDKMessage, ctx: SdkMessageContext):
       handleStreamEvent(msg, ctx)
       break
     default:
-      handleTaskProgress(msg, ctx)
       break
   }
 }
@@ -144,7 +144,7 @@ function emitPartUpsert(ctx: SdkMessageContext, part: Part): void {
 function emitPartDelta(
   ctx: SdkMessageContext,
   partId: string,
-  field: 'text' | 'reasoning' | 'input',
+  field: 'text' | 'reasoning',
   delta: string,
 ): void {
   ctx.onEvent({
@@ -267,16 +267,13 @@ function handleStreamEvent(msg: SDKMessage, ctx: SdkMessageContext): void {
     } else if (d.type === 'thinking_delta' && (d.thinking || d.text)) {
       const partId = ensureStreamPart(ctx, index, 'reasoning', parentToolUseId)
       emitPartDelta(ctx, partId, 'reasoning', d.thinking || d.text || '')
-    } else if (d.type === 'input_json_delta' && d.partial_json) {
-      const partId = ctx.streamPartIds.get(index)
-      // tool input 仍要求先有 content_block_start（否则没有 toolUseId/name）
-      if (!partId) {
-        console.warn(
-          `[agent:stream] orphan input_json_delta index=${index} session=${ctx.designSessionId}`,
-        )
-        return
-      }
-      emitPartDelta(ctx, partId, 'input', d.partial_json)
+    } else if (d.type === 'input_json_delta') {
+      // Write/Edit JSON can be tens of kilobytes. The final assistant block
+      // immediately upserts the complete input, so partial JSON only floods SSE.
+      return
+    } else if (d.type === 'signature_delta') {
+      // Provider metadata for signed reasoning blocks; not user-visible content.
+      return
     } else if (d.type) {
       // 可观测：未知 delta 类型（便于确认网关是否换了字段名）
       console.log(
@@ -364,6 +361,7 @@ function reportAssistantStopError(ctx: SdkMessageContext): void {
   ctx.onEvent({
     type: 'error',
     data: {
+      scope: 'run',
       error: appError(
         'AGENT_FAILED',
         ASSISTANT_STOP_ERROR_SUMMARY,
@@ -389,93 +387,11 @@ async function handleToolUseBlock(
     `[agent] tool_use: name=${name}, isSubAgent=${!!parentToolUseId}, inputKeys=${Object.keys(input).join(',')}`,
   )
 
-  if (name === 'Write') {
-    handleWriteTool(input, msg, parentToolUseId, ctx)
-  }
-
-  if ((name === 'Agent' || name === 'Task') && toolUseId && !parentToolUseId) {
-    recordAgentDispatchStart(ctx.workspacePath, toolUseId, {
-      description: typeof input.description === 'string' ? input.description : undefined,
-      subagentType: typeof input.subagent_type === 'string' ? input.subagent_type : undefined,
-      resume: typeof input.resume === 'string' ? input.resume : undefined,
-    })
-  }
-
   // Reuse stream-allocated part id when present
   const existingId =
     (toolUseId ? ctx.toolPartIds.get(toolUseId) : undefined) || streamPartId
   const part = buildToolPart(b, parentToolUseId, existingId)
   emitPartUpsert(ctx, part)
-}
-
-function handleWriteTool(
-  input: Record<string, unknown>,
-  msg: SDKMessage,
-  parentToolUseId: string | null,
-  ctx: SdkMessageContext,
-): void {
-  const filePath = input.file_path as string
-  const fileContent = input.content as string
-  console.log(
-    `[agent] Write tool: path=${filePath?.slice(-50)}, size=${fileContent?.length || 0}, isSubAgent=${!!parentToolUseId}`,
-  )
-  if (!filePath || !fileContent) return
-
-  const relPath = filePath.startsWith(ctx.workspacePath)
-    ? filePath.slice(ctx.workspacePath.length).replace(/^\//, '')
-    : filePath
-  const prev = ctx.generatedFiles.get(relPath)
-  ctx.generatedFiles.set(relPath, fileContent)
-  // Identical rewrite: do not re-broadcast canvas inventory (avoids duplicate cards).
-  if (prev === fileContent) return
-
-  if (relPath.endsWith('.html')) {
-    emitHtmlWriteCanvasEvents(
-      relPath,
-      fileContent,
-      ctx.onEvent,
-      ctx.projectDeviceType.current,
-      ctx.workspacePath,
-    )
-  }
-  if (relPath.endsWith('.design')) {
-    handleDesignFileWrite(fileContent, ctx)
-  }
-}
-
-function handleDesignFileWrite(content: string, ctx: SdkMessageContext): void {
-  try {
-    const design = JSON.parse(content) as {
-      config?: { deviceType?: string }
-      data?: Array<{
-        id?: string
-        title?: string
-        type?: string
-        devMetadata?: { htmlSrc?: string }
-      }>
-    }
-    if (design.config?.deviceType) {
-      ctx.projectDeviceType.current = normalizeDesignDeviceType(design.config.deviceType)
-    }
-    const deviceType = ctx.projectDeviceType.current
-    const pages = (design.data || []).filter((n) => n.type === 'page' && n.id)
-    if (pages.length === 0) return
-    for (const page of pages) {
-      const htmlSrc = page.devMetadata?.htmlSrc
-      ctx.onEvent({
-        type: 'canvas.page_generating',
-        data: {
-          pageId: page.id!,
-          title: page.title || page.id!,
-          description: htmlSrc,
-          path: htmlSrc,
-          deviceType,
-        },
-      })
-    }
-  } catch (e) {
-    console.warn('[agent] failed to parse .design for canvas placeholders:', (e as Error).message)
-  }
 }
 
 // ============================================================================
@@ -495,6 +411,8 @@ function handleUserMessage(msg: SDKMessage, ctx: SdkMessageContext): void {
     const toolUseId = b.tool_use_id as string
     const toolName = ctx.toolUseMap.get(toolUseId) || ''
     const isError = b.is_error === true
+    const resultText = extractToolResultText(b)
+    const controlStreamClosed = isError && isToolControlStreamClosed(resultText)
     const partId = ctx.toolPartIds.get(toolUseId) || randomUUID()
     const base: ToolPart = {
       id: partId,
@@ -507,19 +425,37 @@ function handleUserMessage(msg: SDKMessage, ctx: SdkMessageContext): void {
     const updated = applyToolResultToPart(base, b, isError)
     emitPartUpsert(ctx, updated)
 
-    if (toolName === 'Agent' || toolName === 'Task') {
-      handleSubAgentToolResult(updated, toolUseId, ctx)
-    } else if (toolName === 'TaskOutput') {
-      handleTaskOutputToolResult(updated, toolUseId, ctx)
-    } else if (
+    if (controlStreamClosed) {
+      ctx.onToolControlStreamClosed?.(toolUseId, toolName || 'tool', resultText)
+      continue
+    }
+
+    if (
       toolName === 'mcp__host__create_design_project'
       && updated.state.status === 'completed'
     ) {
       handleCreateDesignProjectResult(ctx)
+    } else if (
+      (toolName === 'Write' || toolName === 'Edit')
+      && updated.state.status === 'completed'
+    ) {
+      handleSuccessfulFileMutation(ctx)
     } else if (updated.state.status === 'error') {
       handleToolResultError(updated, toolName, ctx)
     }
   }
+}
+
+function handleSuccessfulFileMutation(ctx: SdkMessageContext): void {
+  // The tool proposal is not authoritative: SDK permission/read-before-write checks
+  // can still reject it. Only scan disk after the successful tool_result arrives.
+  ctx.projectDeviceType.current = readProjectDeviceType(ctx.workspacePath)
+  scanAndEmitPageGenerated(
+    ctx.workspacePath,
+    ctx.generatedFiles,
+    ctx.onEvent,
+    ctx.projectDeviceType.current,
+  )
 }
 
 function handleCreateDesignProjectResult(ctx: SdkMessageContext): void {
@@ -534,73 +470,21 @@ function handleCreateDesignProjectResult(ctx: SdkMessageContext): void {
   )
 }
 
-function handleSubAgentToolResult(part: ToolPart, toolUseId: string, ctx: SdkMessageContext): void {
-  const resultText =
-    typeof part.state.status === 'string' && 'output' in part.state
-      ? extractToolResultText({ content: (part.state as { output?: unknown }).output })
-      : ''
-  const agentId = extractAgentIdFromToolResult(resultText)
-  const isAsyncLaunch = /launched successfully|async agent|async_launched/i.test(resultText)
-  const isSubAgentError =
-    /terminated early|api error|error_during_execution|error_max_turns|doesn't want to proceed|tool use was rejected|aborted_streaming|STOP what you are doing|stream closed/i.test(
-      resultText,
-    )
-
-  if (agentId) {
-    recordAgentDispatchId(ctx.workspacePath, agentId, { toolUseId })
-  }
-
-  let next = part
-  if (isAsyncLaunch) {
-    next = withToolProgress(part, resultText.slice(0, 120) || '子 Agent 运行中')
-  } else if (isSubAgentError && part.state.status !== 'error') {
-    next = {
-      ...part,
-      state: {
-        status: 'error',
-        input: part.state.input,
-        error: resultText.slice(0, 2000) || '子 Agent 失败',
-        output: 'output' in part.state ? part.state.output : resultText,
-      },
-    }
-  }
-  emitPartUpsert(ctx, next)
-
-  if (!isAsyncLaunch) {
-    scanAndEmitPageGenerated(
-      ctx.workspacePath,
-      ctx.generatedFiles,
-      ctx.onEvent,
-      ctx.projectDeviceType.current,
-    )
-  }
-}
-
-function handleTaskOutputToolResult(part: ToolPart, toolUseId: string, ctx: SdkMessageContext): void {
-  const resultText =
-    'output' in part.state ? extractToolResultText({ content: part.state.output }) : ''
-  const agentId = extractAgentIdFromToolResult(resultText)
-  if (agentId) {
-    recordAgentDispatchId(ctx.workspacePath, agentId, { toolUseId })
-  }
-  emitPartUpsert(ctx, part)
-  scanAndEmitPageGenerated(
-    ctx.workspacePath,
-    ctx.generatedFiles,
-    ctx.onEvent,
-    ctx.projectDeviceType.current,
-  )
-}
-
 function handleToolResultError(part: ToolPart, toolName: string, ctx: SdkMessageContext): void {
   const err =
     part.state.status === 'error' ? part.state.error : '工具执行失败'
   console.error(`[agent] tool_result error [${toolName || 'unknown'}]:`, err.slice(0, 500))
+  if (ctx.reportedToolErrorIds.has(part.toolUseId)) return
+  ctx.reportedToolErrorIds.add(part.toolUseId)
   ctx.onEvent({
     type: 'error',
     data: {
-      error: appError('AGENT_FAILED', `[${toolName || '工具'}] ${err.slice(0, 150)}`, err.slice(0, 1000)),
+      scope: 'tool',
       toolUseId: part.toolUseId,
+      error: toolError(
+        'TOOL_EXECUTION_FAILED',
+        `[${toolName || '工具'}] ${err.slice(0, 150)}`,
+      ),
     },
   })
 }
@@ -613,44 +497,8 @@ function handleResultMessage(msg: SDKMessage, ctx: SdkMessageContext): void {
   const result = msg as {
     result?: string
     subtype?: string
-    parent_tool_use_id?: string | null
     terminal_reason?: string
     errors?: string[]
-  }
-
-  if (result.parent_tool_use_id) {
-    const ok = result.subtype === 'success'
-    const summary = (result.result || '').trim()
-    const partId = ctx.toolPartIds.get(result.parent_tool_use_id) || randomUUID()
-    const input = rememberedToolInput(ctx, result.parent_tool_use_id)
-    const part: ToolPart = {
-      id: partId,
-      type: 'tool',
-      toolUseId: result.parent_tool_use_id,
-      name: 'Agent',
-      parentToolUseId: null,
-      state: ok
-        ? {
-            status: 'completed',
-            input,
-            output: summary || '子 Agent 已完成',
-          }
-        : {
-            status: 'error',
-            input,
-            error: summary || (result.errors || []).join('\n') || '子 Agent 失败',
-          },
-    }
-    emitPartUpsert(ctx, part)
-    if (ok) {
-      scanAndEmitPageGenerated(
-        ctx.workspacePath,
-        ctx.generatedFiles,
-        ctx.onEvent,
-        ctx.projectDeviceType.current,
-      )
-    }
-    return
   }
 
   if (result.subtype === 'success') {
@@ -670,8 +518,7 @@ function handleResultMessage(msg: SDKMessage, ctx: SdkMessageContext): void {
     )
   }
 
-  // 不在此直接 done()：若有 mid-turn steer，需保持 stdin 打开以消费后续 turn。
-  // PromptQueue.noteResult 在追平 messagesSent 或 idle 宽限后关闭。
+  // result 是单条平台 run 的终点；关闭 prompt iterable 后 SDK 才会结束 stdin。
   ctx.promptQueue.noteResult()
 }
 
@@ -686,6 +533,7 @@ function handleMainAgentSuccess(
     ctx.onEvent({
       type: 'error',
       data: {
+        scope: 'run',
         error: appError('AGENT_FAILED', resultText.slice(0, 200) || 'API 错误', resultText),
       },
     })
@@ -716,19 +564,35 @@ function handleMainAgentError(
     errors && errors.length > 0
       ? `${errorDetail}\n--- errors ---\n${errors.join('\n')}`
       : errorDetail
-  console.error(`[agent] result error [${subtype}] terminal=${terminalReason || 'n/a'}:`, detail.slice(0, 1000))
+
+  if (terminalReason === 'hook_stopped' && ctx.getToolLoopFailure?.()) {
+    ctx.turnSummary.current = ctx.getToolLoopFailure()!
+    return
+  }
 
   if (terminalReason === 'aborted_streaming' || terminalReason === 'aborted_tools') {
+    const interruptReason = ctx.getInterruptReason?.()
+    if (
+      interruptReason === 'user'
+      || interruptReason === 'superseded'
+      || interruptReason === 'shutdown'
+    ) {
+      return
+    }
+    console.error(`[agent] result error [${subtype}] terminal=${terminalReason}:`, detail.slice(0, 1000))
     const message = '模型生成被服务端中断，请重试'
     ctx.turnSummary.current = message
     ctx.onEvent({
       type: 'error',
       data: {
+        scope: 'run',
         error: appError('AGENT_FAILED', message, detail || terminalReason),
       },
     })
     return
   }
+
+  console.error(`[agent] result error [${subtype}] terminal=${terminalReason || 'n/a'}:`, detail.slice(0, 1000))
 
   let message = errorDetail.slice(0, 200)
   if (subtype === 'error_max_turns') {
@@ -740,43 +604,10 @@ function handleMainAgentError(
   ctx.onEvent({
     type: 'error',
     data: {
+      scope: 'run',
       error: appError('AGENT_FAILED', message, detail),
     },
   })
-}
-
-// ============================================================================
-// task_progress
-// ============================================================================
-
-function handleTaskProgress(msg: SDKMessage, ctx: SdkMessageContext): void {
-  const taskMsg = msg as {
-    type?: string
-    summary?: string
-    description?: string
-    parent_tool_use_id?: string
-    tool_use_id?: string
-  }
-  if (taskMsg.type !== 'task_progress' && taskMsg.type !== 'task_notification') return
-
-  const summary = taskMsg.summary || taskMsg.description || ''
-  const toolUseId = taskMsg.parent_tool_use_id || taskMsg.tool_use_id
-  if (!toolUseId) return
-
-  const partId = ctx.toolPartIds.get(toolUseId) || randomUUID()
-  const isDone = taskMsg.type === 'task_notification'
-  const input = rememberedToolInput(ctx, toolUseId)
-  const part: ToolPart = {
-    id: partId,
-    type: 'tool',
-    toolUseId,
-    name: 'Agent',
-    parentToolUseId: null,
-    state: isDone
-      ? { status: 'completed', input, output: summary || '子 Agent 已完成' }
-      : { status: 'running', input, progress: summary.slice(0, 160) },
-  }
-  emitPartUpsert(ctx, part)
 }
 
 /** Emit initial empty assistant message for the turn */

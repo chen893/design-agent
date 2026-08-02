@@ -83,16 +83,28 @@ async function writeEnd(
   sessionId: string,
   reason: EndedReason,
   message: string | undefined,
-  opts?: { assistantMsgId?: string; outcome?: MessageOutcome },
+  opts?: { assistantMsgId?: string; outcome?: MessageOutcome; summary?: string },
 ): Promise<ChatSession | undefined> {
-  void opts?.assistantMsgId
-  void opts?.outcome
   occupancyBySession.delete(sessionId)
+  const completedAt = Date.now()
+  const current = await getSession(sessionId)
+  const turnResults = opts?.assistantMsgId && opts.outcome
+    ? [
+        ...(current?.turnResults ?? []),
+        {
+          messageId: opts.assistantMsgId,
+          outcome: opts.outcome,
+          ...(opts.summary ? { summary: opts.summary.slice(0, 500) } : {}),
+          completedAt,
+        },
+      ].slice(-200)
+    : current?.turnResults
   const updated = await updateSession(sessionId, {
     status: statusForEndedReason(reason),
     endedReason: reason,
-    endedAt: Date.now(),
+    endedAt: completedAt,
     endedMessage: message ? message.slice(0, 500) : undefined,
+    turnResults,
   })
   if (!updated) return undefined
   return publish(sessionId, updated)
@@ -153,11 +165,12 @@ export async function setRetry(
 
 export async function markSuccess(
   sessionId: string,
-  opts?: { assistantMsgId?: string },
+  opts?: { assistantMsgId?: string; summary?: string },
 ): Promise<ChatSession | undefined> {
   return writeEnd(sessionId, 'success', undefined, {
     assistantMsgId: opts?.assistantMsgId,
     outcome: 'ok',
+    summary: opts?.summary,
   })
 }
 
@@ -191,6 +204,17 @@ export async function markWatchdog(
   opts?: { assistantMsgId?: string },
 ): Promise<ChatSession | undefined> {
   return writeEnd(sessionId, 'watchdog', message, {
+    assistantMsgId: opts?.assistantMsgId,
+    outcome: 'error',
+  })
+}
+
+export async function markToolLoop(
+  sessionId: string,
+  message: string,
+  opts?: { assistantMsgId?: string },
+): Promise<ChatSession | undefined> {
+  return writeEnd(sessionId, 'tool_loop', message, {
     assistantMsgId: opts?.assistantMsgId,
     outcome: 'error',
   })

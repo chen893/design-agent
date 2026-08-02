@@ -1,0 +1,8 @@
+Adapted from:
+  Leonxlnx/taste-skill, skills/taste-skill/SKILL.md
+  Local source snapshot: .agents/skills/design-taste-frontend/SKILL.md
+
+Adaptation for this repository:
+  Single-page HTML output only. Native HTML/CSS/JavaScript is the default.
+  Third-party dependencies require a verified, version-pinned browser CDN artifact.
+  React, Next.js, JSX/TSX, npm install flows, React-only design systems, and build-only examples were removed.

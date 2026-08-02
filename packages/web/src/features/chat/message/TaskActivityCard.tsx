@@ -2,9 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { ThinkingBlock } from './ThinkingBlock'
 import { ToolFamilyGroup } from './ToolFamilyGroup'
-import { ToolRow, toolHasError } from './ToolRow'
+import { ToolRow } from './ToolRow'
 import type { TaskActivity, TaskActivityEntry } from './types'
 import { useLiveElapsed } from './useLiveElapsed'
+import { summarizeTaskActivity } from './taskActivitySummary'
+import type { MessageOutcome } from '../../../types'
 
 /**
  * 回合级过程审计卡：始终展示完整历史（思考 + 工具）；
@@ -13,13 +15,13 @@ import { useLiveElapsed } from './useLiveElapsed'
 export function TaskActivityCard({
   activity,
   streaming,
-  failed,
+  outcome,
   startedAt,
   endedAt,
 }: {
   activity: TaskActivity
   streaming?: boolean
-  failed?: boolean
+  outcome?: MessageOutcome
   startedAt?: number
   endedAt?: number
 }) {
@@ -34,47 +36,11 @@ export function TaskActivityCard({
   }, [streaming, userToggled])
 
   const running = !!streaming
-  const hasError =
-    !running
-    && (failed
-      || entries.some((e) => {
-        if (e.kind === 'tool') return toolHasError(e.part, streaming)
-        if (e.kind === 'tool-group') return e.items.some((p) => toolHasError(p, streaming))
-        return false
-      }))
-
-  const stateLabel = running ? '工作中…' : hasError ? '未完成' : '已完成'
-  const runState = running ? 'running' : hasError ? 'error' : 'completed'
+  const { stateLabel, runState, statsText } = useMemo(
+    () => summarizeTaskActivity(entries, { running, outcome }),
+    [entries, outcome, running],
+  )
   const elapsed = useLiveElapsed(running, startedAt, endedAt)
-
-  // 过程统计：折叠态也能一眼知道这轮做了什么（工具数 / 写文件数 / 失败数）
-  const stats = useMemo(() => {
-    let tools = 0
-    let writes = 0
-    let errors = 0
-    const tally = (name: string, errored: boolean) => {
-      tools++
-      if (/^(Write|Edit)$/.test(name)) writes++
-      if (errored) errors++
-    }
-    for (const e of entries) {
-      if (e.kind === 'thinking') continue
-      if (e.kind === 'tool') {
-        tally(e.part.name, toolHasError(e.part, streaming))
-      } else {
-        for (const p of e.items) tally(p.name, toolHasError(p, streaming))
-      }
-    }
-    return { tools, writes, errors }
-  }, [entries, streaming])
-
-  const statsText = !running && stats.tools > 0
-    ? [
-        `${stats.tools} 步`,
-        stats.writes > 0 ? `${stats.writes} 写入` : '',
-        stats.errors > 0 ? `${stats.errors} 失败` : '',
-      ].filter(Boolean).join(' · ')
-    : ''
 
   return (
     <div className={`task-activity${open ? ' is-open' : ''}`} data-component="task-activity">

@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -34,6 +34,8 @@ describe('host contract scaffold + validate', () => {
     expect(created.designPath).toBe(join(workspace, 'coffee-app', 'coffee-app.design'))
     expect(created.pages).toHaveLength(2)
     expect(created.pages[0]!.pageId).toBe('page-index')
+    expect(created.note).toContain('Read each htmlPath')
+    expect(created.note).toContain('before the first Write/Edit')
 
     const design = JSON.parse(readFileSync(created.designPath, 'utf-8')) as {
       config: { deviceType: string; projectName: string }
@@ -53,7 +55,7 @@ describe('host contract scaffold + validate', () => {
     expect(report.issues.some((i) => i.code === 'HTML_NOT_READY')).toBe(true)
   })
 
-  it('rejects non-kebab project_name and duplicate without overwrite', () => {
+  it('rejects non-kebab project_name and never overwrites a duplicate project', () => {
     root = mkdtempSync(join(tmpdir(), 'host-contract-'))
     const workspace = join(root, 'workspace')
     mkdirSync(workspace)
@@ -79,6 +81,62 @@ describe('host contract scaffold + validate', () => {
     })
     expect(second.ok).toBe(false)
     if (!second.ok) expect(second.error).toMatch(/already exists/)
+  })
+
+  it('installs declared Skill assets byte-for-byte and returns their page hrefs', () => {
+    root = mkdtempSync(join(tmpdir(), 'host-contract-'))
+    const workspace = join(root, 'workspace')
+    const skill = join(root, 'skill')
+    mkdirSync(workspace)
+    mkdirSync(join(skill, 'assets'), { recursive: true })
+    const source = join(skill, 'assets', 'brand.css')
+    writeFileSync(source, Buffer.from([0, 1, 2, 10, 13, 255]))
+
+    const created = createDesignProject({
+      workspacePath: workspace,
+      projectName: 'asset-demo',
+      pages: [{ slug: 'index', title: 'Home' }],
+      projectAssets: [{
+        sourceRoot: skill,
+        source: 'assets/brand.css',
+        path: 'assets/brand.css',
+        href: '../assets/brand.css',
+      }],
+    })
+
+    expect(created.ok).toBe(true)
+    if (!created.ok) return
+    expect(created.installedAssets).toEqual([{
+      source: 'assets/brand.css',
+      path: join(workspace, 'asset-demo', 'assets', 'brand.css'),
+      href: '../assets/brand.css',
+    }])
+    expect(readFileSync(created.installedAssets[0]!.path)).toEqual(readFileSync(source))
+  })
+
+  it('rejects declared Skill asset traversal before creating a project', () => {
+    root = mkdtempSync(join(tmpdir(), 'host-contract-'))
+    const workspace = join(root, 'workspace')
+    const skill = join(root, 'skill')
+    mkdirSync(workspace)
+    mkdirSync(skill)
+    writeFileSync(join(root, 'secret.css'), 'secret')
+
+    const created = createDesignProject({
+      workspacePath: workspace,
+      projectName: 'asset-escape',
+      pages: [{ slug: 'index', title: 'Home' }],
+      projectAssets: [{
+        sourceRoot: skill,
+        source: '../secret.css',
+        path: '../escaped.css',
+        href: '../escaped.css',
+      }],
+    })
+
+    expect(created.ok).toBe(false)
+    expect(existsSync(join(workspace, 'asset-escape'))).toBe(false)
+    expect(existsSync(join(workspace, 'escaped.css'))).toBe(false)
   })
 
   it('validate flags page id / htmlSrc mismatch', () => {

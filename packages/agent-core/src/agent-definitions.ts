@@ -9,6 +9,7 @@ import { join, resolve, sep } from 'node:path'
 import { getDesignLibrariesRoot } from './paths.js'
 import {
   DEFAULT_DESIGN_SKILL_ID,
+  qualifiedDesignSkillName,
   type ResolvedDesignSkill,
   resolveDesignSkill,
 } from './design-skills.js'
@@ -50,6 +51,12 @@ function readLibraryDisplayName(libId: string, libPath: string): string {
   return libId
 }
 
+export function isDesignSkillAuthoringRequest(message: string): boolean {
+  const text = message.trim()
+  return /(?:创建|新建|制作|编写|封装)(?:一个|一套|新的)?(?:设计\s*)?skill\b/i.test(text)
+    || /\b(?:create|write|build|package|install)\s+(?:a\s+|an\s+)?(?:design\s+)?skill\b/i.test(text)
+}
+
 /**
  * 主 Agent 追加内容：环境与约束摘要。完整 skill 正文走 Skill 工具加载。
  */
@@ -57,51 +64,86 @@ export function buildAppendPrompt(
   workspacePath: string,
   designLibrary?: string,
   designSkill?: ResolvedDesignSkill,
+  allowSkillInstall = false,
 ): string {
   const safeLib = sanitizeDesignLibraryId(designLibrary)
   const skill = designSkill ?? resolveDesignSkill(DEFAULT_DESIGN_SKILL_ID)
-  const skillLabel = `${skill.id}${skill.versionLabel}`
-  const scriptHint = skill.scriptDir
-    ? `可选：\`node ${skill.scriptDir}/scan-minimal.mjs <project>\`（Bash；与 Host Contract 对齐）`
-    : '本设计 Skill 无 script/ 目录'
+  const skillToolName = qualifiedDesignSkillName(skill.id)
 
   let append = `
 
-## 当前工作空间（CRITICAL）
+## Design Agent Runtime
 
 cwd: \`${workspacePath}\`
-所有 Write/Edit 必须在此目录内。\`workspace_path\` 参数请传此路径。
+当前设计 Skill：\`${skill.id}\`。
 
-## Host Contract（平台，不可改）
+首先直接调用 Skill 工具加载 \`${skillToolName}\`。这个选择由会话确定，不要重新判断是否使用，也不要搜索 Skill 的安装位置或调试指针。
 
-落盘形状由平台 Host tools 保证，不是靠你手写目录：
-1. **新建项目**必须先调 \`mcp__host__create_design_project\`（传入 workspace_path / project_name / pages）
-2. 布局：\`{name}/{name}.design\` + \`pages/{slug}.html\`；page id = \`page-{slug}\`
-3. 填页面用 Write/Edit；交付前调 \`mcp__host__validate_host_contract\`
-详见仓库 \`docs/host-contract.md\`。
+## 授权上下文
 
-## Skill（设计怎么做）
+- 可读取：当前 session workspace、当前设计 Skill 明确引用的资料、用户选中的设计库。
+- 可写入：仅当前 session workspace。
+- 查找文件和内容优先使用 Read / Glob / Grep；必要时可用 Bash 的 \`ls\` 列出已授权目录，但不要用 find / grep / cat 绕过路径策略。
+- 不要读取产品仓库源码、平台实现、项目级 \`CLAUDE.md\` 或未选中的 Skill。
+- Skill 已给出资源或精确路径时直接读取，不要再次搜索安装位置或平台实现。
 
-开始设计前用 Skill 工具加载 \`${skill.id}\`${skill.versionLabel ? `（${skill.versionLabel}）` : ''}；不要假设全文已在上下文中。
-按 skill 原文执行设计哲学与流程；**不要**手写项目骨架绕过 create_design_project。
-主 Agent 直写页面内容。
-**禁止**加载其它设计 Skill。
+## 事实边界
 
-## 创建自定义设计 Skill（skill-creator）
+- 用户输入、用户提供的素材和已授权设计库是业务事实来源。未提供的信息不是可自由补写的事实。
+- 不要虚构日期、天气、地点、联系方式、品牌历史、用户量、奖项、评价、价格拆分、库存、物流/退款/支付承诺、服务时效、产品能力或运营流程。
+- 缺少事实但不影响版式时，用中性文案完成结构，不增加具体承诺；缺失信息会实质改变设计时再用 AskUserQuestion。
+- 只有输入完整且用户确实需要时才做业务数值推导，并让推导可核对。最终摘要不得把模型假设描述成“用户提供”或“严格按产品说明”。
 
-当用户要求「创建 / 写 / 封装一个设计 Skill」时（类似 /skill-creator）：
-按仓库 \`docs/design-skill-authoring.md\` 执行：访谈 → 起草 → 声明 Host Contract → 自审 → \`mcp__host__install_design_skill\` → 告知 skillId 并提示在输入框旁选用。
-**不要**让用户在 UI 里粘贴整份 SKILL.md。
 `
+
+  if (allowSkillInstall) {
+    append += `
+
+## 创建 Design Skill
+
+用户明确要求创建 Design Skill。这不是页面生成任务，不要创建设计项目或产出 \`pages/*.html\`。
+
+1. 直接读取当前 Skill，把它作为设计 Skill 结构与交付约束的参考；不要搜索其它 Skill 或平台源码。
+2. 使用 AskUserQuestion 澄清目标场景、触发条件、设计原则、工作流、资源和完成标准。
+3. 起草完整的 \`SKILL.md\` 和必要文本资源，只写设计领域知识、触发条件和工作流；不要复制项目目录、权限或 Host tool 协议。
+4. 调用 \`mcp__host__install_design_skill\` 安装；不要要求用户在界面中粘贴完整 SKILL.md。
+
+没有固定的前置工具次数限制；必要访谈和资料阅读应发生在安装前。`
+  } else {
+    append += `
+
+## Host Contract（已直接提供，无需查找平台文档）
+
+- 新建项目调用 \`mcp__host__create_design_project\`；不要手写 \`.design\` 或目录骨架。
+- Host tool 会创建已存在的空 HTML 骨架，并返回每页的精确 \`htmlPath\`。
+- Claude Code 对已有文件强制 read-before-write：首次 Write/Edit 前，必须先 Read 每个返回的 \`htmlPath\` 一次；不要用 Glob 猜路径。
+- 只修改当前 workspace 中的页面与资源；禁止读写 \`.da\`。
+- 交付前调用 \`mcp__host__validate_host_contract\`，按其结构化错误修复后重验。
+
+## 设计与执行
+
+1. 按当前 Skill 阅读必要资料；不要为了赶进度跳过 Skill 要求的 discovery。
+2. 当 Skill 要求澄清，或缺失信息会实质改变设计时，使用 AskUserQuestion。问题解决前可以继续分析已知内容。
+3. 编码前规划信息架构、页面关系、组件、状态、交互和响应式行为。规划要足以指导实现，但不要通过搜索平台源码来确认设计决策。
+4. 页面范围和组件规划明确后，调用 \`mcp__host__create_design_project\` 创建骨架；不要手写宿主目录结构。
+5. 对返回的每个 \`htmlPath\` 先 Read 一次，再由主 Agent Write/Edit 页面；先完成核心流程，再补齐必要状态和细节。
+6. 交付前调用 \`mcp__host__validate_host_contract\`；失败则修复后重验。
+
+自检只使用 Host tools、Read/Grep/Glob 或当前 Design Skill 提供的官方脚本。不要猜测 Bash 命令，也不要用 heredoc、\`python -c\`、\`node -e\` 临时编写校验器。
+
+任务跟踪应与复杂度匹配：明确的单页、单轮任务直接完成，不要创建 TaskCreate/TaskUpdate 清单；只有多页面、长链路或确实需要向用户展示进度时才使用任务工具。
+
+没有固定的前置工具次数限制。AskUserQuestion、必要的 Skill 资料读取和组件规划都可以发生在建项前；与当前设计无关的环境发现不可以。`
+  }
 
   if (safeLib) {
     const libPath = join(getDesignLibrariesRoot(), safeLib)
     const libName = readLibraryDisplayName(safeLib, libPath)
     append += `
 
-## 用户指定的设计系统（可选约束）
+## 用户指定的设计系统
 
-用户选定了设计系统「${libName}」。先读取该目录的 tokens / 品牌资产，再设计；不要修改该目录。
+用户选定了设计系统「${libName}」。读取其 tokens 和品牌资产后再设计；该目录只读。
 
 <referenced_design_library>
 - intent: REFERENCE (read-only)
@@ -112,33 +154,20 @@ Read-only. Extract visual vocabulary into the project; do not modify this direct
 </referenced_design_library>`
   }
 
-  append += `
-
-## 可用工具
-
-- Skill: \`${skillLabel}\`（按需加载全文 + references）
-- mcp__host__create_design_project — Host tool：新建骨架（必用）
-- mcp__host__validate_host_contract — Host tool：交付前自检
-- mcp__host__install_design_skill — Host tool：安装自定义设计 Skill（skill-creator 落盘）
-- mcp__design_agent__generate_image — 按需生图
-- Read / Write / Edit / Bash / Glob / Grep
-- TaskCreate / TaskUpdate / TaskGet / TaskList
-- AskUserQuestion：仅当**当前设计 Skill**明确要求访谈/澄清时使用；Skill 未要求或信号已足则不要主动问
-
-**禁止**使用 Agent tool 派发 page-generator / shell-generator。
-
-## 路径
-
-Skill 目录：\`${skill.dir}\`
-${scriptHint}
+  append += allowSkillInstall ? `
 
 ## 完成条件
 
-1. 经 create_design_project 建项（或已有合规项目）；validate_host_contract 无 error（失败则修完再验，勿跳过）
-2. \`pages/*.html\` 有实质设计内容（HTML ready）
-3. 按需跑 skill 内 review / polish-pass
-4. 输出完成摘要（用户语言：caveats + next steps）
-5. 当前选用的设计 Skill 指针见工作区 \`.da/active-skill.json\`（只读调试用）`
+- 新 Skill 已通过 \`mcp__host__install_design_skill\` 安装。
+- Skill 的触发范围、工作流和资源引用完整且一致，不包含平台运行时契约。
+- 用用户语言告知 skillId、用途、限制以及如何在下一次设计会话中选用。` : `
+
+## 完成条件
+
+- \`pages/*.html\` 有实质设计内容，核心交互可用。
+- Host Contract 校验无 error。
+- 完成当前 Skill 要求的必要 review / polish pass。
+- 用用户语言简洁总结结果、限制和下一步。`
 
   return append
 }
@@ -148,12 +177,11 @@ export function buildAdditionalDirectories(
   designLibrary?: string,
   designSkill?: ResolvedDesignSkill,
 ): string[] {
-  const libsRoot = getDesignLibrariesRoot()
   const skill = designSkill ?? resolveDesignSkill(DEFAULT_DESIGN_SKILL_ID)
-  const dirs: string[] = [skill.dir, libsRoot]
+  const dirs: string[] = [skill.dir]
   const safeLib = sanitizeDesignLibraryId(designLibrary)
   if (safeLib) {
-    dirs.push(join(libsRoot, safeLib))
+    dirs.push(join(getDesignLibrariesRoot(), safeLib))
   }
   return dirs
 }

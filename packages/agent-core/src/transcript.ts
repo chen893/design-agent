@@ -1,19 +1,9 @@
 /**
  * Project Claude SDK SessionMessage[] → shared Message[] (history path).
  * Same Part model as live SSE — browser never sees raw SDK types.
- *
- * Subagent transcripts live alongside the main session under
- * `.claude/projects/<cwd-key>/<claudeSessionId>/subagents/agent-<id>.jsonl`
- * (same CLAUDE_CONFIG_DIR + session id as getSessionMessages). They are
- * folded onto the parent Agent/Task tool via parent_tool_use_id — not stored
- * in `.data`.
  */
 import type { SessionMessage } from '@anthropic-ai/claude-agent-sdk'
-import {
-  getSessionMessages,
-  listSubagents,
-  getSubagentMessages,
-} from '@anthropic-ai/claude-agent-sdk'
+import { getSessionMessages } from '@anthropic-ai/claude-agent-sdk'
 import type {
   AssistantMessage,
   Message,
@@ -130,11 +120,6 @@ function applyToolResultsToParts(
 /**
  * Project a flat SessionMessage list into UI Message[].
  * Tool results on user rows update the preceding assistant tool parts.
- *
- * Only for the **main** (parent) Claude session transcript. Subagent JSONLs
- * must be folded via {@link foldSubagentMessages} — concatenating them here
- * incorrectly promotes subagent user prompts to top-level chat bubbles and
- * detaches nested parts from the parent Agent tool card.
  */
 export function projectSessionMessages(
   sessionId: string,
@@ -154,6 +139,7 @@ export function projectSessionMessages(
   for (const sm of sdkMessages) {
     if (sm.type === 'system') continue
     const parentToolUseId = sm.parent_tool_use_id
+    if (parentToolUseId) continue
     const blocks = contentBlocks(sm)
     const at = parseSdkTimestamp(sm)
 
@@ -198,7 +184,7 @@ export function projectSessionMessages(
       const thinkingStart = lastEventAt > 0 ? lastEventAt : at
       const parts = partsFromAssistantBlocks(
         blocks,
-        parentToolUseId ?? null,
+        null,
         { startedAt: thinkingStart, endedAt: at },
       )
       if (!parts.length) {
@@ -206,19 +192,13 @@ export function projectSessionMessages(
         continue
       }
 
-      if (parentToolUseId && currentAssistant) {
+      if (currentAssistant) {
         currentAssistant = {
           ...currentAssistant,
           parts: [...currentAssistant.parts, ...parts],
           completedAt: at,
         }
-      } else if (currentAssistant && !parentToolUseId) {
-        currentAssistant = {
-          ...currentAssistant,
-          parts: [...currentAssistant.parts, ...parts],
-          completedAt: at,
-        }
-      } else if (!parentToolUseId) {
+      } else {
         flushAssistant()
         currentAssistant = {
           id: sm.uuid,
@@ -230,64 +210,13 @@ export function projectSessionMessages(
         }
       }
       lastEventAt = at
-      // parentToolUseId without currentAssistant → drop (belongs in foldSubagentMessages)
     }
   }
   flushAssistant()
   return out
 }
 
-/**
- * Project a subagent transcript into Parts tagged with parentToolUseId,
- * then append them onto the parent assistant message that owns that Agent/Task tool.
- */
-export function foldSubagentMessages(
-  messages: Message[],
-  subSdkMessages: SessionMessage[],
-): Message[] {
-  if (subSdkMessages.length === 0) return messages
-
-  let parts: Part[] = []
-  let parentToolUseId: string | null = null
-
-  for (const sm of subSdkMessages) {
-    if (sm.parent_tool_use_id) parentToolUseId = sm.parent_tool_use_id
-    const blocks = contentBlocks(sm)
-
-    if (sm.type === 'assistant') {
-      const built = partsFromAssistantBlocks(blocks, sm.parent_tool_use_id ?? parentToolUseId)
-      if (built.length) parts = [...parts, ...built]
-      continue
-    }
-
-    if (sm.type === 'user' && isToolResultOnly(blocks)) {
-      parts = applyToolResultsToParts(parts, blocks)
-      continue
-    }
-    // Skip subagent user prompts — they are dispatch text, not chat turns
-  }
-
-  if (!parentToolUseId || parts.length === 0) return messages
-
-  let attached = false
-  const next = messages.map((m) => {
-    if (m.role !== 'assistant') return m
-    if (!findToolPart(m.parts, parentToolUseId!)) return m
-    attached = true
-    return { ...m, parts: [...m.parts, ...parts] }
-  })
-  if (!attached) {
-    console.warn(
-      `[transcript] subagent parts (${parts.length}) orphaned; parent tool ${parentToolUseId} not found`,
-    )
-  }
-  return next
-}
-
-/**
- * Load transcript for a Design session via Claude session id.
- * Folds top-level subagent transcripts when listSubagents is available.
- */
+/** Load the main transcript for a Design session via Claude session id. */
 export async function loadTranscriptMessages(designSessionId: string): Promise<Message[]> {
   const session = await getSession(designSessionId)
   if (!session?.claudeSessionId) return []
@@ -310,37 +239,7 @@ export async function loadTranscriptMessages(designSessionId: string): Promise<M
     `[transcript] loaded ${sdkMessages.length} SDK message(s) for ${session.claudeSessionId.slice(0, 8)}…`,
   )
 
-  let messages = projectSessionMessages(designSessionId, sdkMessages)
-
-  try {
-    const agentIds = await listSubagents(session.claudeSessionId, { dir })
-    console.log(
-      `[transcript] listSubagents → ${agentIds.length} agent(s) for ${session.claudeSessionId.slice(0, 8)}…`,
-    )
-    for (const agentId of agentIds) {
-      try {
-        const sub = await getSubagentMessages(session.claudeSessionId, agentId, { dir })
-        const before = messages.reduce(
-          (n, m) => n + (m.role === 'assistant' ? m.parts.length : 0),
-          0,
-        )
-        messages = foldSubagentMessages(messages, sub)
-        const after = messages.reduce(
-          (n, m) => n + (m.role === 'assistant' ? m.parts.length : 0),
-          0,
-        )
-        console.log(
-          `[transcript] folded subagent ${agentId}: +${after - before} part(s) from ${sub.length} SDK msg(s)`,
-        )
-      } catch (e) {
-        console.warn(`[transcript] getSubagentMessages failed for ${agentId}:`, (e as Error).message)
-      }
-    }
-  } catch (e) {
-    console.warn(`[transcript] listSubagents failed:`, (e as Error).message)
-  }
-
-  return messages
+  return projectSessionMessages(designSessionId, sdkMessages)
 }
 
 /** Find a tool part by toolUseId across messages (for live patch helpers). */

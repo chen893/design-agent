@@ -1,5 +1,5 @@
 import type { Part, ToolPart } from '../../../types'
-import { AGENT_TOOLS, TASK_LIST_TOOLS, toolFamily, type ToolFamily } from './constants'
+import { TASK_LIST_TOOLS, toolFamily, type ToolFamily } from './constants'
 import { mergeAssistantTextChunks } from './scrub'
 import type { Block } from './types'
 
@@ -11,7 +11,6 @@ function isHiddenTaskListTool(part: Part): boolean {
  * Parts → 渲染用 Block 列表。
  * - 连续 reasoning / text 合并（含 startedAt/endedAt）
  * - 连续同族工具合并为 tool-group
- * - Agent/Task 单独成块（留给 content 区）
  */
 export function buildBlocks(parts: Part[]): Block[] {
   const topLevel = parts.filter((p) => !p.parentToolUseId && !isHiddenTaskListTool(p))
@@ -64,19 +63,13 @@ export function buildBlocks(parts: Part[]): Block[] {
     }
 
     // tool
-    if (AGENT_TOOLS.has(part.name)) {
-      blocks.push({ kind: 'agent', part })
-      i++
-      continue
-    }
-
     const family = toolFamily(part.name)
     const items: ToolPart[] = [part]
     i++
     while (i < topLevel.length) {
       const next = topLevel[i]!
       if (next.type !== 'tool') break
-      if (AGENT_TOOLS.has(next.name) || TASK_LIST_TOOLS.has(next.name)) break
+      if (TASK_LIST_TOOLS.has(next.name)) break
       if (toolFamily(next.name) !== family) break
       if (family === 'other') break
       items.push(next)
@@ -94,26 +87,6 @@ function stripEmptyThinkingBlocks(blocks: Block[]): Block[] {
 
 export function hasConclusionText(blocks: Block[]): boolean {
   return blocks.some((b) => b.kind === 'text' && b.text.trim().length > 0)
-}
-
-export function nestedPartsFor(allParts: Part[], toolUseId: string): Part[] {
-  const visitedToolUseIds = new Set<string>([toolUseId])
-  const queue: string[] = [toolUseId]
-  const collected: Part[] = []
-  while (queue.length > 0) {
-    const currentId = queue.shift()!
-    for (const p of allParts) {
-      if (p.parentToolUseId !== currentId) continue
-      collected.push(p)
-      if (p.type === 'tool' && !visitedToolUseIds.has(p.toolUseId)) {
-        visitedToolUseIds.add(p.toolUseId)
-        queue.push(p.toolUseId)
-      }
-    }
-  }
-  return collected.map((p) =>
-    p.parentToolUseId === toolUseId ? { ...p, parentToolUseId: undefined } : p,
-  )
 }
 
 export function familySummaryLabel(family: ToolFamily, count: number): string {

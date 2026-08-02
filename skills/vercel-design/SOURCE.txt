@@ -11,6 +11,5 @@ Published foundation:
   assets/vercel-brand.css (byte-identical local copy)
   sha256 8ad94ba0750ecea6c9464ff9267c972c22dab68d2aa934ac88f13aa2e8c797b7
 
-Host bridge:
-  SKILL.md Host Contract and theme selection
-  file-specs/design-minimal.md
+Local adaptation:
+  SKILL.md theme selection and delivery workflow

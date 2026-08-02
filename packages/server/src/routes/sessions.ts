@@ -4,7 +4,6 @@ import {
   createSession, getSession, listSessions, updateSession, deleteSession,
   getMessages, ensureSessionWorkspace,
   runDesignAgent, listDesignLibraries,
-  createSteerUserMessage,
   readWorkspaceProjectName,
   type AgentHost,
   type AgentRunDoneResult,
@@ -28,6 +27,7 @@ import {
   markUserStop,
   markShutdown,
   markWatchdog,
+  markToolLoop,
   markApiError,
   markAgentError,
   markStartFailed,
@@ -213,11 +213,13 @@ function createHttpAgentHost(sessionId: string): AgentHost {
       emitSSE(sessionId, event)
     },
     waitForUserAnswers(questions: AskUserQuestionItem[]) {
-      const pending = createPendingQuestion(sessionId, ASK_USER_TIMEOUT_MS, (error) => {
-        console.log(`[agent] AskUserQuestion timeout after ${ASK_USER_TIMEOUT_MS}ms`)
+      const pending = createPendingQuestion(sessionId, ASK_USER_TIMEOUT_MS, (reason) => {
+        if (reason === 'timeout') {
+          console.log(`[agent] AskUserQuestion timeout after ${ASK_USER_TIMEOUT_MS}ms`)
+        }
         emitSSE(sessionId, {
-          type: 'error',
-          data: { error: error.body },
+          type: 'ask_user_question.closed',
+          data: { reason },
         })
       }, questions)
       emitSSE(sessionId, { type: 'ask_user_question', data: { questions } })
@@ -236,18 +238,20 @@ function startAgentForSession(args: StartAgentArgs): void {
   const { sessionId, runId, text, workspacePath, designLibrary, designSkillId, assistantMsgId, claudeSessionId } = args
 
   let finalSummary = ''
-  let terminalFailure: { message: string; code?: string } | null = null
+  let terminalFailure: { message: string; code?: 'api_error' | 'agent_error' | 'tool_loop' } | null = null
   const baseHost = createHttpAgentHost(sessionId)
   const host: AgentHost = {
     waitForUserAnswers: (q) => baseHost.waitForUserAnswers(q),
     emit(event: SSEEvent) {
-      if (event.type === 'error' && !event.data.toolUseId) {
+      if (event.type === 'error' && event.data.scope === 'run') {
         const detail = event.data.error.detail || event.data.error.message
         terminalFailure = {
           message: event.data.error.message || 'Agent 执行失败',
-          code: /API Error|api_error|overloaded/i.test(detail || '')
-            ? 'api_error'
-            : 'agent_error',
+          code: event.data.error.code === 'AGENT_TOOL_LOOP'
+            ? 'tool_loop'
+            : /API Error|api_error|overloaded/i.test(detail || '')
+              ? 'api_error'
+              : 'agent_error',
         }
       }
       baseHost.emit(event)
@@ -267,16 +271,22 @@ function startAgentForSession(args: StartAgentArgs): void {
       const slot = runningAgents.get(sessionId)
       if (!slot || slot.runId !== runId || !beginRunFinalization(sessionId, runId)) return
       if (result?.summary) finalSummary = result.summary
+      if (result?.failure?.kind === 'tool_loop') {
+        terminalFailure = { message: result.failure.message, code: 'tool_loop' }
+      }
       const wasStopped = slot.stopped
+      const wasSuperseded = slot.superseded === true
       const intent = takeEndIntent(sessionId) ?? (wasStopped ? 'user_stop' : undefined)
       const stopped = intent === 'user_stop' || intent === 'shutdown' || wasStopped
       const failed = Boolean(terminalFailure) && !stopped
-      const finishOutcome: 'ok' | 'aborted' | 'error' = stopped
+      const finishOutcome: 'ok' | 'aborted' | 'error' = stopped || wasSuperseded
         ? 'aborted'
         : failed
           ? 'error'
           : 'ok'
-      const shouldContinue = finishOutcome === 'ok' && peekPendingSteers(sessionId).length > 0
+      const shouldContinue = !stopped
+        && (finishOutcome === 'ok' || wasSuperseded)
+        && peekPendingSteers(sessionId).length > 0
 
       void (async () => {
         try {
@@ -286,16 +296,20 @@ function startAgentForSession(args: StartAgentArgs): void {
           } else if (intent === 'shutdown') {
             clearPendingSteers(sessionId)
             await markShutdown(sessionId, { assistantMsgId })
+          } else if (wasSuperseded) {
+            // Successor run keeps the durable session in running state.
           } else if (failed && terminalFailure) {
             clearPendingSteers(sessionId)
             const msg = terminalFailure.message
-            if (terminalFailure.code === 'api_error') {
+            if (terminalFailure.code === 'tool_loop') {
+              await markToolLoop(sessionId, msg, { assistantMsgId })
+            } else if (terminalFailure.code === 'api_error') {
               await markApiError(sessionId, msg, { assistantMsgId })
             } else {
               await markAgentError(sessionId, msg, { assistantMsgId })
             }
           } else if (!shouldContinue) {
-            await markSuccess(sessionId, { assistantMsgId })
+            await markSuccess(sessionId, { assistantMsgId, summary: finalSummary })
           }
 
           void syncSessionTitleFromWorkspace(sessionId)
@@ -303,7 +317,9 @@ function startAgentForSession(args: StartAgentArgs): void {
             type: 'turn.finish',
             data: {
               messageId: assistantMsgId,
-              summary: finalSummary || (failed ? terminalFailure?.message : undefined),
+              summary: wasSuperseded
+                ? '已由新的用户指令接管'
+                : finalSummary || (failed ? terminalFailure?.message : undefined),
               outcome: finishOutcome,
               ...(shouldContinue ? { continued: true as const } : {}),
             },
@@ -321,6 +337,7 @@ function startAgentForSession(args: StartAgentArgs): void {
       const slot = runningAgents.get(sessionId)
       if (!slot || slot.runId !== runId || !beginRunFinalization(sessionId, runId)) return
       const wasStopped = slot.stopped
+      const wasSuperseded = slot.superseded === true
       console.error(`[agent] error for session ${sessionId}:`, err.message)
       const intent = takeEndIntent(sessionId)
       const kind = classifyAgentFailure(err, {
@@ -331,12 +348,15 @@ function startAgentForSession(args: StartAgentArgs): void {
             ? 'user'
             : null,
       })
-      const aborted = kind === 'user_stop' || kind === 'shutdown'
-      clearPendingSteers(sessionId)
+      const aborted = wasSuperseded || kind === 'user_stop' || kind === 'shutdown'
+      const shouldContinue = wasSuperseded && peekPendingSteers(sessionId).length > 0
+      if (!wasSuperseded) clearPendingSteers(sessionId)
 
       void (async () => {
         try {
-          if (kind === 'user_stop') {
+          if (wasSuperseded) {
+            // Successor run keeps the durable session in running state.
+          } else if (kind === 'user_stop') {
             await markUserStop(sessionId, { assistantMsgId, message: '已停止执行' })
           } else if (kind === 'shutdown') {
             await markShutdown(sessionId, { assistantMsgId })
@@ -352,20 +372,23 @@ function startAgentForSession(args: StartAgentArgs): void {
             const code = kind === 'watchdog' ? 'AGENT_WATCHDOG' : 'AGENT_FAILED'
             emitSSE(sessionId, {
               type: 'error',
-              data: { error: appError(code, undefined, err.message) },
+              data: { scope: 'run', error: appError(code, undefined, err.message) },
             })
           }
           emitSSE(sessionId, {
             type: 'turn.finish',
             data: {
               messageId: assistantMsgId,
-              summary: err.message,
+              summary: wasSuperseded ? '已由新的用户指令接管' : err.message,
               outcome: aborted ? 'aborted' : 'error',
+              ...(shouldContinue ? { continued: true as const } : {}),
             },
           })
         } finally {
           releaseRunSlot(sessionId, runId)
         }
+
+        if (shouldContinue) await wakeNextPendingSteer(sessionId)
       })().catch((finalizeError) => {
         console.error(`[agent] failed to finalize error run ${runId}:`, finalizeError)
       })
@@ -381,7 +404,7 @@ function startAgentForSession(args: StartAgentArgs): void {
         await markStartFailed(sessionId, err.message)
         emitSSE(sessionId, {
           type: 'error',
-          data: { error: appError('AGENT_FAILED', 'Agent 启动失败', err.message) },
+          data: { scope: 'run', error: appError('AGENT_FAILED', 'Agent 启动失败', err.message) },
         })
         emitSSE(sessionId, {
           type: 'turn.finish',
@@ -452,7 +475,7 @@ async function wakeNextPendingSteer(sessionId: string): Promise<void> {
     console.error(`[agent] failed to wake pending steer for session ${sessionId}:`, err)
     emitSSE(sessionId, {
       type: 'error',
-      data: { error: appError('AGENT_FAILED', '排队指令启动失败', (err as Error).message) },
+      data: { scope: 'run', error: appError('AGENT_FAILED', '排队指令启动失败', (err as Error).message) },
     })
     emitSSE(sessionId, {
       type: 'turn.finish',
@@ -463,10 +486,9 @@ async function wakeNextPendingSteer(sessionId: string): Promise<void> {
 
 // ===== Steer（运行中注入 / 排队接纳）=====
 //
-// 对标 OpenCode：
-//   - 忙碌时始终接纳用户消息（写入 SSE + delivery:queued）
-//   - 能注入 PromptQueue 则立刻 steer；否则 admit 到 pendingSteers
-//   - 当前 run 结束后 FIFO wake successor，绝不因「队列已关闭」对用户报错
+// 同一个 SDK query 内注入 priority:now 会中断模型轮次，却可能关闭权限控制通道。
+// 因此 steer 始终进入 pending FIFO，并把当前 run 标记为 superseded 后干净中断；
+// successor 使用同一 claudeSessionId resume，避免旧 run 的权限请求污染新指令。
 
 router.post('/sessions/:id/steer', async (req, res) => {
   const sessionId = req.params.id
@@ -477,7 +499,7 @@ router.post('/sessions/:id/steer', async (req, res) => {
   if (!session) return
 
   const running = runningAgents.get(sessionId)
-  if (running?.status === 'stopping' || running?.stopped) {
+  if (running?.stopped || (running?.status === 'stopping' && !running.superseded)) {
     return res.status(409).json({
       error: appError('SESSION_BUSY', '正在停止，无法追加指令'),
     })
@@ -493,28 +515,39 @@ router.post('/sessions/:id/steer', async (req, res) => {
     delivery: 'queued',
   }
 
-  let injected = false
-  if (running?.status === 'running' && running.handle) {
-    injected = running.handle.enqueue(createSteerUserMessage(text))
-  }
-
-  if (!injected) {
-    // 队列已关闭或本轮已结束：接纳进 inbox，稍后 wake
-    admitPendingSteer(sessionId, { id: userMessageId, text })
-    emitSSE(sessionId, { type: 'message.upsert', data: { message: userMessage } })
-    console.log(`[agent] steer admitted to pending for session ${sessionId}: ${text.slice(0, 50)}...`)
-
-    if (!running || running.status === 'done') {
-      // 空闲时直接拉起（用户在 turn 间隙追加）
-      void wakeNextPendingSteer(sessionId)
-    }
-
-    return res.json({ ok: true, messageId: userMessageId, pending: true })
-  }
-
+  admitPendingSteer(sessionId, { id: userMessageId, text })
   emitSSE(sessionId, { type: 'message.upsert', data: { message: userMessage } })
-  console.log(`[agent] steer message enqueued for session ${sessionId}: ${text.slice(0, 50)}...`)
-  res.json({ ok: true, messageId: userMessageId, pending: false })
+  console.log(`[agent] steer admitted to successor queue for session ${sessionId}: ${text.slice(0, 50)}...`)
+
+  if (!running || running.status === 'done') {
+    void wakeNextPendingSteer(sessionId)
+  } else if (
+    !running.superseded
+    && (running.status === 'starting' || running.status === 'running')
+  ) {
+    void awaitInterruptRunningAgent(sessionId, 'superseded', INTERRUPT_TIMEOUT_MS).catch((err) => {
+      console.error(`[agent] failed to supersede run for session ${sessionId}:`, (err as Error).message)
+      emitSSE(sessionId, {
+        type: 'error',
+        data: {
+          scope: 'run',
+          error: appError(
+            'AGENT_FAILED',
+            '追加指令已排队，但当前任务未能及时停止',
+            (err as Error).message,
+          ),
+        },
+      })
+    })
+  } else {
+    // finalizing 或已经 superseded 时，onDone 通常会负责 wake；额外等待 finished
+    // 覆盖“finalizer 已计算 shouldContinue 后才到达 steer”的窄竞态。
+    void running.finished.then(() => wakeNextPendingSteer(sessionId)).catch((err) => {
+      console.error(`[agent] failed to wake steer after finalization for ${sessionId}:`, err)
+    })
+  }
+
+  res.json({ ok: true, messageId: userMessageId, pending: true })
 })
 
 // ===== 停止 agent =====
@@ -554,17 +587,6 @@ router.post('/sessions/:id/answer', (req, res) => {
     return res.status(400).json({ error: appError('VALIDATION', 'answers 必须是数组') })
   }
   if (!answerPendingQuestion(sessionId, answers)) {
-    return res.status(404).json({ error: appError('NOT_FOUND', '没有待回答的问题') })
-  }
-  res.json({ ok: true })
-})
-
-// ===== AskUserQuestion 答案（消息级，向后兼容旧客户端） =====
-
-router.post('/sessions/:id/messages/:msgId/answer', (req, res) => {
-  const answers = req.body?.answers as string[]
-  if (!Array.isArray(answers)) return res.status(400).json({ error: appError('VALIDATION', 'answers required') })
-  if (!answerPendingQuestion(req.params.id, answers)) {
     return res.status(404).json({ error: appError('NOT_FOUND', '没有待回答的问题') })
   }
   res.json({ ok: true })

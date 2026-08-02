@@ -6,6 +6,7 @@ export const AppErrorCodeSchema = z.enum([
   'SESSION_NOT_FOUND',
   'VALIDATION',
   'AGENT_FAILED',
+  'AGENT_TOOL_LOOP',
   'AGENT_STOPPED',
   'AGENT_WATCHDOG',
   'NETWORK',
@@ -28,6 +29,22 @@ export const AppErrorBodySchema = z.object({
 
 export type AppErrorBody = z.infer<typeof AppErrorBodySchema>
 
+export const ToolErrorCodeSchema = z.enum([
+  'TOOL_PERMISSION_DENIED',
+  'TOOL_PATH_DENIED',
+  'TOOL_EXECUTION_FAILED',
+  'TOOL_RETRY_BLOCKED',
+])
+export type ToolErrorCode = z.infer<typeof ToolErrorCodeSchema>
+
+export const ToolErrorBodySchema = z.object({
+  v: z.literal(1),
+  code: ToolErrorCodeSchema,
+  message: z.string(),
+  attempt: z.number().int().positive().optional(),
+})
+export type ToolErrorBody = z.infer<typeof ToolErrorBodySchema>
+
 /** Error form for async boundaries that must preserve a stable AppError code. */
 export class AppError extends Error {
   readonly code: AppErrorCode
@@ -46,6 +63,7 @@ const DEFAULT_MESSAGES: Record<AppErrorCode, string> = {
   SESSION_NOT_FOUND: '会话不存在或已被删除',
   VALIDATION: '请求参数有误，请检查后重试',
   AGENT_FAILED: '设计任务执行失败，可重试或新建会话',
+  AGENT_TOOL_LOOP: '工具连续失败，已停止本轮执行，请调整目标后继续',
   AGENT_STOPPED: '已停止执行',
   AGENT_WATCHDOG: '长时间无进展，已自动停止，可重试',
   NETWORK: '网络异常，请检查服务是否已启动（pnpm dev）',
@@ -72,6 +90,19 @@ export function appError(
 
 export function messageForCode(code: AppErrorCode): string {
   return DEFAULT_MESSAGES[code]
+}
+
+export function toolError(
+  code: ToolErrorCode,
+  message: string,
+  opts?: { attempt?: number },
+): ToolErrorBody {
+  return {
+    v: 1,
+    code,
+    message,
+    ...(opts?.attempt ? { attempt: opts.attempt } : {}),
+  }
 }
 
 /** Map HTTP status + optional body to a user-facing AppErrorBody */

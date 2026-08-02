@@ -1,12 +1,11 @@
-import type { ChatSession, DesignLibrary, Message, Part } from '../../../types'
+import type { CanvasPage, ChatSession, DesignLibrary, Message, Part } from '../../../types'
 
 /** ?demo fixture — 覆盖思考折叠、上下文工具组、正文结论 */
 export function getMockData(): {
   sessions: ChatSession[]
   messages: Message[]
   libraries: DesignLibrary[]
-  canvasPages?: never
-  previewHtml: string
+  canvasPages: CanvasPage[]
 } {
   const sessionId = 'demo-session'
   const now = Date.now()
@@ -120,5 +119,17 @@ export function getMockData(): {
 
   const previewHtml = `<!DOCTYPE html><html><head><title>Demo</title></head><body><main><h1>Demo Landing</h1><p>演示画布</p></main></body></html>`
 
-  return { sessions, messages, libraries, previewHtml }
+  return {
+    sessions,
+    messages,
+    libraries,
+    canvasPages: [{
+      pageId: 'demo-preview',
+      title: '商品详情预览',
+      status: 'done',
+      html: previewHtml,
+      path: 'demo/index.html',
+      timestamp: now,
+    }],
+  }
 }

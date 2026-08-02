@@ -22,7 +22,6 @@ export type ToastShow = (
 /** Agent 能力切片：会话动作需要的画布 / SSE 接口（由 App 注入） */
 export type SessionAgentApi = {
   clearCanvas: () => void
-  setPreviewHtml: (html: string) => void
   setCanvasPages: (pages: CanvasPage[]) => void
   setPendingQuestion: (
     q: { messageId: string; questions: AskUserQuestionItem[] } | null,
@@ -89,6 +88,7 @@ export function useSessionWorkspace(opts: {
   const [confirming, setConfirming] = useState(false)
   /** 递增以作废过期的 getMessages，修复「停止并新建」后旧消息回灌 */
   const sessionLoadGenRef = useRef(0)
+  const previousSessionStatusRef = useRef<{ id?: string; status?: ChatSession['status'] }>({})
   /** 防止旧会话的 send/stop finally 覆盖新会话正在进行的操作状态。 */
   const sendOperationRef = useRef(0)
   const stopOperationRef = useRef(0)
@@ -234,15 +234,7 @@ export function useSessionWorkspace(opts: {
         setMessages(mock.messages)
         // 延后一帧：等 App 把 agentRef 接到 useAgentEvents 后再注入画布
         queueMicrotask(() => {
-          agentRef.current.setPreviewHtml(mock.previewHtml)
-          agentRef.current.setCanvasPages([{
-            pageId: 'demo-preview',
-            title: '商品详情预览',
-            status: 'done',
-            html: mock.previewHtml,
-            path: 'demo/index.html',
-            timestamp: Date.now(),
-          }])
+          agentRef.current.setCanvasPages(mock.canvasPages)
         })
       }
       return
@@ -303,9 +295,15 @@ export function useSessionWorkspace(opts: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentSession?.id])
 
-  // 会话状态变化时（running → idle/completed）重新拉取最终消息（草稿态跳过）
+  // 仅在同一会话 running → terminal 时重新拉取最终消息；首次选择由上面的 id effect 负责。
   useEffect(() => {
+    const previous = previousSessionStatusRef.current
+    previousSessionStatusRef.current = {
+      id: currentSession?.id,
+      status: currentSession?.status,
+    }
     if (!currentSession || isDemo || draftMode) return
+    if (previous.id !== currentSession.id || previous.status !== 'running') return
     if (currentSession.status === 'running') return
     const sessionId = currentSession.id
     const gen = sessionLoadGenRef.current
@@ -319,7 +317,7 @@ export function useSessionWorkspace(opts: {
         showToast('error', errorToastMessage(err, '加载消息失败'))
       })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentSession?.status, draftMode])
+  }, [currentSession?.id, currentSession?.status, draftMode])
 
   // SSE 订阅：订阅前先核对权威状态，避免列表缓存的僵尸 running 挂起假流
   useEffect(() => {
@@ -413,9 +411,9 @@ export function useSessionWorkspace(opts: {
           if (!isCurrent()) return
           if (reconnectAttempt > 0) {
             showToast('info', codeToastMessage('SSE_RECONNECT'))
+            void syncTranscript()
           }
           reconnectAttempt = 0
-          void syncTranscript()
         },
       )
     }
@@ -758,15 +756,7 @@ export function useSessionWorkspace(opts: {
       // 演示：按会话切换示例消息（非当前会话用空消息，避免假共享）
       if (s.id === mock.sessions[0]?.id) {
         setMessages(mock.messages)
-        agentRef.current.setPreviewHtml(mock.previewHtml)
-        agentRef.current.setCanvasPages([{
-          pageId: 'demo-preview',
-          title: '商品详情预览',
-          status: 'done',
-          html: mock.previewHtml,
-          path: 'demo/index.html',
-          timestamp: Date.now(),
-        }])
+        agentRef.current.setCanvasPages(mock.canvasPages)
       } else {
         setMessages([])
         agentRef.current.clearCanvas()

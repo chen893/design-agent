@@ -38,7 +38,11 @@ function bannerForSession(session: ChatSession | null): {
     }
   }
   if (isFailureEndedReason(reason)) {
-    const title = reason === 'watchdog' ? '长时间无进展已停止' : '执行失败'
+    const title = reason === 'watchdog'
+      ? '长时间无进展已停止'
+      : reason === 'tool_loop'
+        ? '工具连续失败，已停止'
+        : '执行失败'
     return {
       tone: 'danger',
       title,
@@ -57,14 +61,18 @@ const TONE_CLASS: Record<Exclude<BannerTone, null>, string> = {
 export function SessionStatusBanner({
   session,
   onDismiss,
-  onRetryFocus,
+  onRetry,
+  onCompose,
 }: {
   session: ChatSession | null
   onDismiss?: () => void
-  onRetryFocus?: () => void
+  onRetry?: () => void
+  onCompose?: () => void
 }) {
   const banner = bannerForSession(session)
   if (!banner || !banner.tone) return null
+  const needsAdjustedInput = session?.endedReason === 'tool_loop'
+  const action = needsAdjustedInput ? onCompose : onRetry
 
   return (
     <div
@@ -78,13 +86,13 @@ export function SessionStatusBanner({
         ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-3">
-        {banner.tone === 'danger' && onRetryFocus ? (
+        {banner.tone === 'danger' && action ? (
           <button
             type="button"
-            onClick={onRetryFocus}
+            onClick={action}
             className="text-[12px] text-[var(--color-text-base)] underline-offset-2 hover:underline"
           >
-            继续对话
+            {needsAdjustedInput ? '输入调整' : '继续完成'}
           </button>
         ) : null}
         {onDismiss ? (

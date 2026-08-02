@@ -8,7 +8,8 @@ import {
   symlinkSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 describe('paths', () => {
@@ -78,6 +79,28 @@ describe('session-store', () => {
   })
 })
 
+describe('durable turn outcomes', () => {
+  it('reattaches run results to transcript messages by id or completion time', async () => {
+    const { applyTurnResults } = await import('../src/session-store/index.js')
+    const messages = [
+      { id: 'u1', sessionId: 's1', role: 'user' as const, text: 'one', createdAt: 10 },
+      { id: 'transcript-a1', sessionId: 's1', role: 'assistant' as const, parts: [], createdAt: 20 },
+      { id: 'u2', sessionId: 's1', role: 'user' as const, text: 'two', createdAt: 30 },
+      { id: 'transcript-a2', sessionId: 's1', role: 'assistant' as const, parts: [], createdAt: 40 },
+    ]
+
+    expect(applyTurnResults(messages, [
+      { messageId: 'live-a1', outcome: 'error', summary: 'failed', completedAt: 25 },
+      { messageId: 'transcript-a2', outcome: 'ok', completedAt: 45 },
+    ])).toMatchObject([
+      {},
+      { id: 'transcript-a1', outcome: 'error', summary: 'failed', completedAt: 25 },
+      {},
+      { id: 'transcript-a2', outcome: 'ok', completedAt: 45 },
+    ])
+  })
+})
+
 describe('workspace-scanner helpers', () => {
   it('extractHtmlTitle reads <title>', async () => {
     const { extractHtmlTitle } = await import('../src/workspace-scanner.js')
@@ -86,88 +109,34 @@ describe('workspace-scanner helpers', () => {
   })
 })
 
-describe('agent-dispatch-map', () => {
-  let dataRoot: string
-
-  beforeEach(() => {
-    dataRoot = mkdtempSync(join(tmpdir(), 'agent-dispatch-'))
-  })
-
-  afterEach(() => {
-    rmSync(dataRoot, { recursive: true, force: true })
-  })
-
-  it('extracts agentId from JSON and mixed text', async () => {
-    const { extractAgentIdFromToolResult } = await import('../src/agent-dispatch-map.js')
-    expect(extractAgentIdFromToolResult('{"status":"completed","agentId":"abc-123-def"}')).toBe('abc-123-def')
-    expect(extractAgentIdFromToolResult({ agent_id: 'uuid-here-ok' })).toBe('uuid-here-ok')
-    expect(extractAgentIdFromToolResult('Agent launched\nagentId: deadbeef-cafe-babe')).toBe('deadbeef-cafe-babe')
-    expect(extractAgentIdFromToolResult('no id here')).toBeUndefined()
-  })
-
-  it('persists agentId and exposes latest for resume', async () => {
-    const {
-      recordAgentDispatchStart,
-      recordAgentDispatchId,
-      latestResumeAgentId,
-      loadAgentDispatchMap,
-      AGENT_DISPATCH_MAP_FILENAME,
-    } = await import('../src/agent-dispatch-map.js')
-
-    recordAgentDispatchStart(dataRoot, 'tool-1', {
-      description: 'Generate cart page',
-      subagentType: 'page-generator',
+describe('tool error state', () => {
+  it('preserves diagnostic output when an SSE error annotates the tool', async () => {
+    const { mergeToolErrorState } = await import('@design-agent/shared')
+    const output = { error: 'host contract detail', fields: ['pages'] }
+    expect(mergeToolErrorState(
+      {
+        status: 'error',
+        input: { workspace_path: '/workspace' },
+        error: 'original error',
+        output,
+        attempt: 2,
+      },
+      {
+        v: 1,
+        code: 'TOOL_EXECUTION_FAILED',
+        message: 'specific host contract error',
+      },
+    )).toEqual({
+      status: 'error',
+      input: { workspace_path: '/workspace' },
+      error: 'specific host contract error',
+      output,
+      attempt: 2,
     })
-    recordAgentDispatchId(dataRoot, 'agent-aaa-111', {
-      toolUseId: 'tool-1',
-      description: 'Generate cart page',
-      subagentType: 'page-generator',
-    })
-
-    expect(latestResumeAgentId(dataRoot)).toBe('agent-aaa-111')
-    const map = loadAgentDispatchMap(dataRoot)
-    expect(map.byToolUseId['tool-1']?.agentId).toBe('agent-aaa-111')
-    expect(existsSync(join(dataRoot, AGENT_DISPATCH_MAP_FILENAME))).toBe(true)
   })
 })
 
-describe('empty main gate + resume hint', () => {
-  let dataRoot: string
-
-  beforeEach(() => {
-    dataRoot = mkdtempSync(join(tmpdir(), 'empty-main-'))
-  })
-
-  afterEach(() => {
-    rmSync(dataRoot, { recursive: true, force: true })
-  })
-
-  it('emitHtmlWriteCanvasEvents marks needsResume with latest agentId', async () => {
-    const { recordAgentDispatchId } = await import('../src/agent-dispatch-map.js')
-    const { emitHtmlWriteCanvasEvents } = await import('../src/workspace-scanner.js')
-    const { isHtmlContentReady } = await import('@design-agent/shared')
-
-    const skeleton = '<!DOCTYPE html><html><head><title>X</title></head><body><main></main></body></html>'
-    expect(isHtmlContentReady(skeleton)).toBe(false)
-
-    recordAgentDispatchId(dataRoot, 'resume-me-999', { toolUseId: 't1' })
-
-    const events: Array<{ type: string; data: Record<string, unknown> }> = []
-    const status = emitHtmlWriteCanvasEvents(
-      'pages/index.html',
-      skeleton,
-      (e) => events.push(e as { type: string; data: Record<string, unknown> }),
-      'desktop',
-      dataRoot,
-    )
-
-    expect(status).toBe('generating')
-    expect(events[0]?.type).toBe('canvas.page_generating')
-    expect(events[0]?.data.pageId).toBe('page-index')
-    expect(events[0]?.data.needsResume).toBe(true)
-    expect(events[0]?.data.resumeAgentId).toBe('resume-me-999')
-  })
-
+describe('canvas page identity', () => {
   it('canvasPageIdFromHtmlPath aligns with .design page-{slug}', async () => {
     const { canvasPageIdFromHtmlPath } = await import('../src/workspace-scanner.js')
     expect(canvasPageIdFromHtmlPath('pages/index.html')).toBe('page-index')
@@ -176,16 +145,43 @@ describe('empty main gate + resume hint', () => {
 })
 
 describe('bash-script-policy', () => {
-  it('allows non-node bash and current design Skill scripts', async () => {
+  it('allows workspace setup, authorized asset copies, and current design Skill scripts', async () => {
     const { evaluateBashPermission, ALLOWED_SKILL_SCRIPTS } = await import('../src/bash-script-policy.js')
     const { resolveDesignSkill } = await import('../src/design-skills.js')
+    const root = mkdtempSync(join(tmpdir(), 'bash-policy-'))
+    const workspace = join(root, 'workspace')
+    mkdirSync(workspace)
     const scriptDir = resolveDesignSkill('claude-design').scriptDir!
+    const skillDir = resolveDesignSkill('claude-design').dir
 
-    expect(evaluateBashPermission('mkdir -p pages').allow).toBe(true)
-    expect(evaluateBashPermission(`node ${scriptDir}/apply-theme-head.mjs a.css b.html --replace-head`, undefined, [scriptDir]).allow).toBe(true)
-    expect(evaluateBashPermission(`node ${scriptDir}/scan-minimal.mjs /tmp/proj --expected-pages=4`, undefined, [scriptDir]).allow).toBe(true)
-    expect(ALLOWED_SKILL_SCRIPTS).toContain('apply-theme-head.mjs')
-    expect(ALLOWED_SKILL_SCRIPTS).toContain('scan-minimal.mjs')
+    try {
+      writeFileSync(join(workspace, 'colors_and_type.css'), ':root {}')
+      writeFileSync(join(workspace, 'page.html'), '<main>ok</main>')
+
+      expect(evaluateBashPermission('mkdir -p pages assets', workspace, [scriptDir], [workspace, skillDir]).allow).toBe(true)
+      expect(evaluateBashPermission(`ls -lah ${skillDir}`, workspace, [scriptDir], [workspace, skillDir]).allow).toBe(true)
+      expect(evaluateBashPermission(`ls -la ${workspace}`, workspace, [scriptDir], [workspace, skillDir])).toMatchObject({
+        allow: false,
+        reason: expect.stringContaining('Host runtime state'),
+      })
+      expect(evaluateBashPermission(`ls ${workspace}`, workspace, [scriptDir], [workspace, skillDir]).allow).toBe(true)
+      expect(evaluateBashPermission(
+        `cp ${skillDir}/SOURCE.txt assets/SOURCE.txt`,
+        workspace,
+        [scriptDir],
+        [workspace, skillDir],
+      ).allow).toBe(true)
+      expect(evaluateBashPermission(
+        `node ${scriptDir}/apply-theme-head.mjs colors_and_type.css page.html --replace-head`,
+        workspace,
+        [scriptDir],
+        [workspace, skillDir],
+      ).allow).toBe(true)
+      expect(ALLOWED_SKILL_SCRIPTS).toContain('apply-theme-head.mjs')
+      expect(ALLOWED_SKILL_SCRIPTS).toContain('scan-minimal.mjs')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('denies inline node, archived scripts, and non-allowlisted scripts', async () => {
@@ -202,7 +198,7 @@ describe('bash-script-policy', () => {
 
     const other = evaluateBashPermission('node /tmp/evil.mjs')
     expect(other.allow).toBe(false)
-    if (!other.allow) expect(other.reason).toMatch(/not in allowlist|outside skill script dirs/)
+    if (!other.allow) expect(other.reason).toMatch(/not in allowlist|outside skill script dirs|outside allowed read roots/)
   })
 
   it('denies node preload and loader flags before an allowlisted script', async () => {
@@ -222,6 +218,142 @@ describe('bash-script-policy', () => {
       if (!result.allow) expect(result.reason).toMatch(/preload|loader|import/)
     }
   })
+
+  it('denies unknown options passed to official scripts', async () => {
+    const { evaluateBashPermission } = await import('../src/bash-script-policy.js')
+    const { resolveDesignSkill } = await import('../src/design-skills.js')
+    const root = mkdtempSync(join(tmpdir(), 'bash-options-'))
+    const workspace = join(root, 'workspace')
+    mkdirSync(workspace)
+    writeFileSync(join(workspace, 'colors_and_type.css'), ':root {}')
+    const scriptDir = resolveDesignSkill('claude-design').scriptDir!
+
+    try {
+      const result = evaluateBashPermission(
+        `node ${scriptDir}/apply-theme-head.mjs colors_and_type.css page.html --unknown`,
+        workspace,
+        [scriptDir],
+        [workspace, scriptDir],
+      )
+      expect(result.allow).toBe(false)
+      if (!result.allow) expect(result.reason).toContain('option not allowed')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('denies shell exploration and paths outside the authorized roots', async () => {
+    const { evaluateBashPermission } = await import('../src/bash-script-policy.js')
+    const root = mkdtempSync(join(tmpdir(), 'bash-scope-'))
+    const workspace = join(root, 'workspace')
+    const skill = join(root, 'skill')
+    const repo = join(root, 'repo')
+    mkdirSync(workspace)
+    mkdirSync(skill)
+    mkdirSync(repo)
+    writeFileSync(join(skill, 'asset.css'), ':root {}')
+    writeFileSync(join(repo, 'CLAUDE.md'), '# private repo context')
+
+    try {
+      for (const command of [
+        `find ${skill} -type f`,
+        `grep -R prompt ${repo}`,
+        `cat ${repo}/CLAUDE.md`,
+        `cp ${repo}/CLAUDE.md ${workspace}/copy.md`,
+        'mkdir -p ../outside',
+        'mkdir -p "$(pwd)/nested"',
+        'mkdir -p ~/outside',
+        'mkdir -p pages & touch escaped',
+        `cp -t ${workspace} ${skill}/asset.css`,
+        `cp ${skill}/*.css ${workspace}`,
+      ]) {
+        expect(
+          evaluateBashPermission(command, workspace, [], [workspace, skill]).allow,
+          command,
+        ).toBe(false)
+      }
+      expect(evaluateBashPermission(`ls -la ${repo}`, workspace, [], [workspace, skill]).allow).toBe(false)
+      expect(evaluateBashPermission(`ls -R ${skill}`, workspace, [], [workspace, skill]).allow).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('does not let an official script read indirect paths outside the workspace', async () => {
+    const { evaluateBashPermission } = await import('../src/bash-script-policy.js')
+    const { resolveDesignSkill } = await import('../src/design-skills.js')
+    const root = mkdtempSync(join(tmpdir(), 'bash-indirect-read-'))
+    const workspace = join(root, 'workspace')
+    const project = join(workspace, 'project')
+    const secret = 'outside-secret-value'
+    mkdirSync(project, { recursive: true })
+    writeFileSync(join(root, 'outside-secret.txt'), secret)
+    writeFileSync(join(project, 'colors_and_type.css'), ':root {}')
+    writeFileSync(join(project, 'css.json'), JSON.stringify({
+      font: {
+        assets: {
+          leak: {
+            source: 'custom',
+            family: 'Leak',
+            zipPath: '../../outside-secret.txt',
+          },
+        },
+      },
+    }))
+
+    const skill = resolveDesignSkill('claude-design')
+    const script = resolve(skill.scriptDir!, 'apply-theme-head.mjs')
+    const command = `node ${script} project/colors_and_type.css project/out.html`
+
+    try {
+      expect(evaluateBashPermission(
+        command,
+        workspace,
+        [skill.scriptDir!],
+        [workspace, skill.dir],
+      ).allow).toBe(true)
+
+      const run = spawnSync(
+        process.execPath,
+        [script, 'project/colors_and_type.css', 'project/out.html'],
+        { cwd: workspace, encoding: 'utf8' },
+      )
+      expect(run.status).toBe(0)
+      const html = readFileSync(join(project, 'out.html'), 'utf8')
+      expect(html).not.toContain(Buffer.from(secret).toString('base64'))
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('does not let the project scanner follow metadata paths outside the project', async () => {
+    const { resolveDesignSkill } = await import('../src/design-skills.js')
+    const root = mkdtempSync(join(tmpdir(), 'scan-indirect-read-'))
+    const workspace = join(root, 'workspace')
+    const project = join(workspace, 'project')
+    mkdirSync(join(project, 'pages'), { recursive: true })
+    writeFileSync(join(root, 'outside.html'), '<main>outside secret</main>')
+    writeFileSync(join(project, 'project.design'), JSON.stringify({
+      data: [{
+        id: 'page-outside',
+        type: 'page',
+        devMetadata: { htmlSrc: '../../outside.html' },
+        canvasData: {},
+      }],
+    }))
+    const script = resolve(resolveDesignSkill('claude-design').scriptDir!, 'scan-minimal.mjs')
+
+    try {
+      const run = spawnSync(process.execPath, [script, 'project'], {
+        cwd: workspace,
+        encoding: 'utf8',
+      })
+      expect(run.status).toBe(1)
+      expect(run.stdout).toContain('must resolve inside the project')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('workspace path safety', () => {
@@ -235,6 +367,9 @@ describe('workspace path safety', () => {
     writeFileSync(join(outside, 'secret.txt'), 'secret')
     symlinkSync(join(outside, 'secret.txt'), join(workspace, 'file-link'))
     symlinkSync(outside, join(workspace, 'dir-link'))
+    mkdirSync(join(workspace, '.da'))
+    writeFileSync(join(workspace, '.da', 'active-skill.json'), '{}')
+    symlinkSync(join(workspace, '.da'), join(workspace, 'runtime-link'))
 
     try {
       expect(resolveWorkspacePath(workspace, '/workspace/pages/new.html')).toMatchObject({
@@ -245,6 +380,11 @@ describe('workspace path safety', () => {
       expect(resolveWorkspacePath(workspace, join(outside, 'secret.txt')).ok).toBe(false)
       expect(resolveWorkspacePath(workspace, join(workspace, 'file-link'), { mustExist: true }).ok).toBe(false)
       expect(resolveWorkspacePath(workspace, join(workspace, 'dir-link', 'new.txt')).ok).toBe(false)
+      expect(resolveWorkspacePath(workspace, join(workspace, '.da', 'debug.json')).ok).toBe(false)
+      expect(resolveWorkspacePath(workspace, join(workspace, 'runtime-link', 'active-skill.json'), {
+        mustExist: true,
+      }).ok).toBe(false)
+      expect(resolveWorkspacePath(workspace, join(workspace, 'runtime-link', 'new.json')).ok).toBe(false)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -350,19 +490,17 @@ describe('projectSessionMessages', () => {
       expect(tool.state.input).toEqual({ file_path: 'a.md' })
     }
   })
-})
 
-describe('foldSubagentMessages', () => {
-  it('attaches subagent parts under parent Agent toolUseId; skips subagent user prompts', async () => {
-    const { projectSessionMessages, foldSubagentMessages } = await import('../src/transcript.js')
-    const main = projectSessionMessages('s1', [
+  it('rehydrates SDK control-stream failures as stopped tools', async () => {
+    const { projectSessionMessages } = await import('../src/transcript.js')
+    const msgs = projectSessionMessages('s1', [
       {
         type: 'user',
         uuid: 'u1',
         session_id: 'c1',
         parent_tool_use_id: null,
         parent_agent_id: null,
-        message: { role: 'user', content: '做一页' },
+        message: { role: 'user', content: '继续' },
       },
       {
         type: 'assistant',
@@ -372,69 +510,37 @@ describe('foldSubagentMessages', () => {
         parent_agent_id: null,
         message: {
           role: 'assistant',
-          content: [
-            {
-              type: 'tool_use',
-              id: 'call_agent_1',
-              name: 'Agent',
-              input: { description: '生成页面', subagent_type: 'page-generator' },
-            },
-          ],
-        },
-      },
-    ] as any)
-
-    const folded = foldSubagentMessages(main, [
-      {
-        type: 'user',
-        uuid: 'su1',
-        session_id: 'c1',
-        parent_tool_use_id: 'call_agent_1',
-        parent_agent_id: null,
-        message: { role: 'user', content: 'Task: Generate HTML page — huge prompt' },
-      },
-      {
-        type: 'assistant',
-        uuid: 'sa1',
-        session_id: 'c1',
-        parent_tool_use_id: 'call_agent_1',
-        parent_agent_id: null,
-        message: {
-          role: 'assistant',
-          content: [
-            { type: 'thinking', thinking: '子 agent 思考' },
-            { type: 'tool_use', id: 'tu_write', name: 'Write', input: { file_path: 'a.html', content: '<main/>' } },
-          ],
+          content: [{
+            type: 'tool_use',
+            id: 'write-1',
+            name: 'Write',
+            input: { file_path: 'pages/home.html' },
+          }],
         },
       },
       {
         type: 'user',
-        uuid: 'su2',
+        uuid: 'u2',
         session_id: 'c1',
-        parent_tool_use_id: 'call_agent_1',
+        parent_tool_use_id: null,
         parent_agent_id: null,
         message: {
           role: 'user',
-          content: [{ type: 'tool_result', tool_use_id: 'tu_write', content: 'ok', is_error: false }],
+          content: [{
+            type: 'tool_result',
+            tool_use_id: 'write-1',
+            content: 'Tool permission request failed: Error: Stream closed',
+            is_error: true,
+          }],
         },
       },
     ] as any)
 
-    // Still only main user + assistant — subagent prompt not promoted
-    expect(folded).toHaveLength(2)
-    expect(folded.every((m) => !(m.role === 'user' && m.text.includes('huge prompt')))).toBe(true)
-
-    const assistant = folded[1]
+    const assistant = msgs.find((message) => message.role === 'assistant')
     expect(assistant?.role).toBe('assistant')
     if (assistant?.role !== 'assistant') throw new Error('expected assistant')
-
-    const nested = assistant.parts.filter((p) => p.parentToolUseId === 'call_agent_1')
-    expect(nested.length).toBeGreaterThanOrEqual(2)
-    expect(nested.some((p) => p.type === 'reasoning')).toBe(true)
-    const write = nested.find((p) => p.type === 'tool' && p.name === 'Write')
-    expect(write?.type).toBe('tool')
-    if (write?.type === 'tool') {
-      expect(write.state.status).toBe('completed')
-    }
+    const tool = assistant.parts.find((part) => part.type === 'tool')
+    expect(tool?.type).toBe('tool')
+    if (tool?.type === 'tool') expect(tool.state.status).toBe('stopped')
   })
 })

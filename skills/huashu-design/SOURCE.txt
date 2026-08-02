@@ -1,5 +1,5 @@
 Adapted from design-agent/.agents/skills/huashu-design
-  SKILL.md — condensed for Design Agent Host Contract
+  SKILL.md — condensed design workflow
   references/design-styles.md, typography.md, critique-guide.md
   assets/showcases/*.html + INDEX.md
 
