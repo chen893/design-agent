@@ -148,7 +148,6 @@ export class CanvasGenerationService {
         if (materialization.get(target.projectId) === 'complete') continue
         const output = outputs.get(target.outputKey)
         if (!output) throw new Error(`Canvas target has no declared output: ${target.outputKey}`)
-        const projectDir = join(session.workspacePath, target.projectId)
         if (output.basedOn) {
           const source = framesById.get(output.basedOn.frameId)
           if (!source || source.status !== 'done') {

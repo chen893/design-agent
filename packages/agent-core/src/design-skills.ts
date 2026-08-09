@@ -16,7 +16,7 @@ import {
   realpathSync,
 } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import type { DesignSkillInfo } from '@design-agent/shared'
 import {
   SKILLS_DIR,

@@ -51,7 +51,6 @@ export const AssistantTurn = memo(function AssistantTurn({
         <ContentBlock
           key={contentKey(block, i)}
           block={block}
-          streaming={streaming}
           showCursor={!!streaming && isLastTextBlock(contentBlocks, i)}
         />
       ))}
@@ -88,11 +87,9 @@ function isLastTextBlock(blocks: Block[], index: number): boolean {
 
 function ContentBlock({
   block,
-  streaming,
   showCursor,
 }: {
   block: Block
-  streaming?: boolean
   showCursor?: boolean
 }) {
   if (block.kind === 'text') {

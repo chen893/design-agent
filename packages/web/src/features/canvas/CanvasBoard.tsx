@@ -43,7 +43,6 @@ import {
   intersects,
   latestFrameBatch,
   rectFromPoints,
-  sectionRect,
   selectionBounds,
   type CanvasRect,
 } from './canvasGeometry'
@@ -292,7 +291,6 @@ export function CanvasBoard({
     rootRef.current?.focus({ preventScroll: true })
     setContextMenu(null)
     const modifierAdditive = event.shiftKey || event.metaKey || event.ctrlKey
-    const additive = modifierAdditive || multiSelect
     let nextFrameIds = new Set(selectedFrameIds)
     let nextSectionIds = new Set(selectedSectionIds)
     let toggleOnClick: ObjectDrag['toggleOnClick']

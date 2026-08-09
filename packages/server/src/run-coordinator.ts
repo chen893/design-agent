@@ -666,7 +666,7 @@ ${JSON.stringify({
   }
 
   private finalizeStartFailure(turn: RuntimeTurn, error: Error): void {
-    const { runtimeState, store } = this.dependencies
+    const { store } = this.dependencies
     const pending = this.pendingFinalizations.get(turn.id)
     if (pending?.kind === 'done') {
       this.finalizeDone(turn, pending.result)

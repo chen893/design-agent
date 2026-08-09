@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import type {
-  CanvasFrame,
-  CanvasGenerationBatch,
-  CanvasSection,
   Message,
   Part,
   RuntimeEvent,

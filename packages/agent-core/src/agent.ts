@@ -619,7 +619,6 @@ function createToolFailureHooks(args: {
  * 路径、Host 所有文件和 Skill 策略与 PreToolUse 共用同一纯判断。
  */
 export function createPermissionGate(args: {
-  sessionId: string
   workspacePath: string
   allowedReadRoots: readonly string[]
   allowedToolNames?: ReadonlySet<string>
@@ -638,7 +637,6 @@ export function createPermissionGate(args: {
   onToolLoopDetected?: (message: string) => void
 }): CanUseTool {
   const {
-    sessionId,
     workspacePath,
     allowedReadRoots,
     allowedToolNames = new Set<string>(),
@@ -1174,7 +1172,6 @@ export function runDesignAgent(opts: AgentRunOptions): AgentRunHandle {
       terminalLatch,
       completionGate,
       onProviderSessionId,
-      abortController,
       promptQueue,
       getInterruptReason: () => interruptReason,
       onInterrupt: triggerInterrupt,
@@ -1441,7 +1438,6 @@ export function buildSdkOptions(args: SdkOptionsArgs): Options {
       onToolLoopDetected: args.onToolLoopDetected,
     }),
     canUseTool: createPermissionGate({
-      sessionId: args.sessionId,
       workspacePath: args.workspacePath,
       allowedReadRoots: args.allowedReadRoots,
       allowedToolNames: taskTools.exposed,
@@ -1510,7 +1506,6 @@ interface ConsumeStreamArgs {
   terminalLatch: AgentTerminalLatch
   completionGate: HostCompletionGate
   onProviderSessionId: (providerSessionId: string) => void | Promise<void>
-  abortController: AbortController
   promptQueue: PromptQueue
   getInterruptReason: () => AbortReason | null
   onInterrupt: (reason: AbortReason) => void
@@ -1535,7 +1530,7 @@ function consumeMessageStream(args: ConsumeStreamArgs): Promise<AgentRunDoneResu
     projectDeviceType, canvasScannerLimits, publishableCanvasPaths,
     waitingForUser, host, providerSessionIdRef, terminalLatch, completionGate,
     onProviderSessionId,
-    abortController, promptQueue, getInterruptReason, onInterrupt, getToolLoopFailure,
+    promptQueue, getInterruptReason, onInterrupt, getToolLoopFailure,
     executionConfig, progressTracker,
   } = args
 

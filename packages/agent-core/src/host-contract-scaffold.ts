@@ -182,7 +182,6 @@ function prepareProjectAssets(
 }
 
 function validateProjectAssetTarget(
-  projectDir: string,
   projectReal: string,
   targetPath: string,
 ): { ok: true; exists: boolean } | { ok: false; error: string } {
@@ -275,7 +274,7 @@ export function prepareDesignProjectAssets(
   const missing: PreparedProjectAsset[] = []
   const unchanged: PreparedProjectAsset[] = []
   for (const asset of prepared.assets) {
-    const target = validateProjectAssetTarget(projectDir, projectReal, asset.path)
+    const target = validateProjectAssetTarget(projectReal, asset.path)
     if (!target.ok) return target
     if (!target.exists) {
       missing.push(asset)
@@ -317,7 +316,7 @@ export function prepareDesignProjectAssets(
     }
 
     for (const asset of missing) {
-      const target = validateProjectAssetTarget(projectDir, projectReal, asset.path)
+      const target = validateProjectAssetTarget(projectReal, asset.path)
       if (!target.ok) throw new Error(target.error)
       if (target.exists) {
         if (readFileSync(asset.sourcePath).equals(readFileSync(asset.path))) continue

@@ -416,7 +416,6 @@ describe('design agent prompt and SDK isolation', () => {
     const contextView = (await import('../src/design-skills.js'))
       .prepareDesignSkillContextView(skill)
     const gate = agentModule.createPermissionGate({
-      sessionId: 'vercel-policy',
       workspacePath: workspace,
       allowedReadRoots: [workspace, contextView],
       allowedToolNames: new Set(['Read', 'Grep', 'Glob', 'AskUserQuestion']),
@@ -474,7 +473,6 @@ describe('design agent prompt and SDK isolation', () => {
       { toolUseID: 'guidelines-read' },
     )).resolves.toMatchObject({ behavior: 'allow' })
     const aliasGate = agentModule.createPermissionGate({
-      sessionId: 'vercel-context-view',
       workspacePath: workspace,
       allowedReadRoots: [workspace, contextView],
       allowedToolNames: new Set(['Read', 'Grep', 'Glob', 'AskUserQuestion']),
@@ -504,7 +502,6 @@ describe('design agent prompt and SDK isolation', () => {
     const { workspace } = makeRoots()
     const interruptions: Array<{ kind: string }> = []
     const gate = createPermissionGate({
-      sessionId: 'question-timeout',
       workspacePath: workspace,
       allowedReadRoots: [workspace],
       allowedToolNames: new Set(['AskUserQuestion']),
@@ -541,7 +538,6 @@ describe('design agent prompt and SDK isolation', () => {
     writeFileSync(assetPath, ':root {}')
     writeFileSync(pagePath, '<main></main>')
     const gate = createPermissionGate({
-      sessionId: 'host-owned-files',
       workspacePath: workspace,
       allowedReadRoots: [workspace],
       allowedToolNames: new Set(['Read', 'Write', 'Edit']),
@@ -573,7 +569,6 @@ describe('design agent prompt and SDK isolation', () => {
     writeFileSync(targetPage, '<main></main>')
     const writeRoots = { current: [] as string[] }
     const gate = createPermissionGate({
-      sessionId: 'canvas-manifest',
       workspacePath: workspace,
       allowedReadRoots: [workspace],
       allowedWriteRoots: () => writeRoots.current,
@@ -641,7 +636,6 @@ describe('readable path policy', () => {
     const { workspace, repo } = makeRoots()
     const errors: Array<{ code: string; message: string }> = []
     const gate = createPermissionGate({
-      sessionId: 'typed-path-errors',
       workspacePath: workspace,
       allowedReadRoots: [workspace],
       allowedToolNames: new Set(['Read', 'Grep', 'Glob', 'Edit']),

@@ -1062,7 +1062,7 @@ export class RuntimeStore {
 
   bootstrap(sessionId: string): SessionBootstrap {
     return this.transaction(() => {
-      const session = this.requireSession(sessionId)
+      this.requireSession(sessionId)
       const turns = (this.database.prepare(`
         SELECT * FROM turns WHERE session_id = ? ORDER BY admission_seq
       `).all(sessionId) as TurnRow[]).map((row) => toPublicTurn(this.toTurn(row)))
@@ -1634,11 +1634,6 @@ export class RuntimeStore {
       JSON.stringify(validatedMessage),
       validatedMessage.createdAt,
     )
-  }
-
-  private getMessage(messageId: string): Message | undefined {
-    const row = this.getMessageRow(messageId)
-    return row ? this.materializeMessage(row) : undefined
   }
 
   private getMessageForTurn(

@@ -426,7 +426,7 @@ async function handleAssistantMessage(msg: SDKMessage, ctx: SdkMessageContext): 
           : null)
       if (part) emitPartUpsert(ctx, part)
     } else if (blockType === 'tool_use') {
-      await handleToolUseBlock(b, msg, parentToolUseId, ctx, streamId)
+      await handleToolUseBlock(b, parentToolUseId, ctx, streamId)
     }
   }
 
@@ -506,7 +506,6 @@ function reportAssistantStopError(ctx: SdkMessageContext, content: unknown[]): v
 
 async function handleToolUseBlock(
   b: Record<string, unknown>,
-  msg: SDKMessage,
   parentToolUseId: string | null,
   ctx: SdkMessageContext,
   streamPartId?: string,
