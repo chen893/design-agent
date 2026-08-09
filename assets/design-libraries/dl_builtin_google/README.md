@@ -127,13 +127,12 @@ Across components, three cross-patterns define the system. First, prefer flat su
 - `components/sidebar.json` — workspace shell navigation analysis
 - `preview/` — small HTML previews for each documented component
 - `ui_kits/dashboard/index.html` — full dashboard reference UI
-- `SKILL.md` — expected skill manifest in the standard library structure; not present in the current artifact set
+- `SKILL.md` — bundled agent manifest and runtime usage rules
 
 ## Caveats / known substitutions
 
 1. **DM Sans** and **JetBrains Mono** are named in the token set, but no font files are bundled here. The system therefore relies on installed fonts or browser fallbacks such as `ui-sans-serif`, `system-ui`, and `monospace`. This may slightly change metrics and wrapping.
 2. The current artifacts preserve **font family**, **radius**, **spacing**, and **color tokens**, but do not preserve a full **type scale**, **weight map**, or **line-height system**. Any production implementation will need to infer or define those values at the component level.
-3. The original **Figma filename, page count, and frame count** were not retained in `orchestration-summary.json`, so this README describes the generated library rather than a full source-document audit.
+3. The original **Figma filename, page count, and frame count** were not retained in the generated artifact bundle, so this README describes the generated library rather than a full source-document audit.
 4. **Shadow tokens** exist structurally, but their opacity is **0** in both themes. Any visible elevation seen in downstream implementations should be treated as a local adaptation, not a canonical foundation rule.
-5. **Icon assets** are absent from the current output. Until an asset set is added, iconography should be implemented as simple geometric SVGs that match the flat, analytical dashboard language.
-6. **SKILL.md** is listed in the expected library structure but is not currently present in `/workspace/.design_library/google`. This README therefore serves as the primary narrative reference for the library at this stage.
+5. **Icon assets** are bundled under `assets/icons/`. Prefer those files when an icon is needed so the output remains aligned with the reconstructed source; do not fall back to a third-party icon CDN.

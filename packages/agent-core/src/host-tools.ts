@@ -4,117 +4,76 @@
  * 文档：https://code.claude.com/docs/en/agent-sdk/custom-tools
  *   1. 用 `tool()` 定义工具（name / description / zod / handler）
  *   2. 用进程内 `createSdkMcpServer` 注册（不是对外 MCP 服务）
- *   3. 完整调用名：`mcp__{serverKey}__{toolName}` → 列入 allowedTools
+ *   3. 完整调用名：`mcp__{serverKey}__{toolName}` → 进入统一权限策略
  *
  * 本文件只放 Host Contract 能力；生图仍在 mcp-tools.ts。
  */
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
-import { DesignDeviceTypeSchema } from '@design-agent/shared'
-import { createDesignProject } from './host-contract-scaffold.js'
+import {
+  CanvasGenerationIntentSchema,
+  RUNTIME_PROTOCOL_LIMITS,
+  type CanvasGenerationDeclarationResult,
+  type CanvasGenerationIntent,
+} from '@design-agent/shared'
 import { resolveProjectDir, validateHostContract } from './host-contract-validate.js'
-import { installUserDesignSkill, type ResolvedDesignSkill } from './design-skills.js'
+import { installUserDesignSkill } from './design-skills.js'
 import { resolveWorkspacePath } from './path-safety.js'
-import { resolve } from 'node:path'
+import type { AgentTaskKind } from './agent-definitions.js'
+import { McpOperationLatch } from './mcp-operation-latch.js'
+import { HostCompletionGate } from './host-completion.js'
 
-function asStructured(result: Record<string, unknown>, isError = false) {
+export type HostProjectValidationEntry =
+  | { project: string; ok: false; error: string }
+  | { project: string; ok: boolean; report: ReturnType<typeof validateHostContract> }
+
+export interface HostProjectsValidationResult {
+  ok: boolean
+  reports: HostProjectValidationEntry[]
+}
+
+export function asStructuredHostToolResult(
+  result: Record<string, unknown>,
+  isError = false,
+) {
   return {
-    // structuredContent 有值时，SDK 不把 content 里的 text 转发给模型（见官方 docs）
-    content: [{ type: 'text' as const, text: isError ? 'tool error' : 'ok' }],
+    // Some SDK/provider combinations surface only content for isError results.
+    // Keep structuredContent authoritative, but repeat the bounded Host result
+    // as text so the Agent receives a reason it can act on.
+    content: [{ type: 'text' as const, text: isError ? JSON.stringify(result) : 'ok' }],
     structuredContent: result,
     isError,
   }
 }
 
 /**
- * 新建设计项目骨架。
- * Agent 可见名：mcp__host__create_design_project
- */
-function makeCreateDesignProjectTool(
-  boundWorkspacePath?: string,
-  designSkill?: ResolvedDesignSkill,
-) {
-  return tool(
-  'create_design_project',
-  'Create a Host Contract–compliant design project skeleton under the session workspace: ' +
-    '{project}/{project}.design + pages/{slug}.html (empty <main>). ' +
-    'The returned htmlPath files already exist: Read each one before its first Write/Edit. ' +
-    'Do not hand-create or rediscover the directory layout.',
-  {
-    workspace_path: z.string().describe('Absolute session workspace path (cwd from append prompt)'),
-    project_name: z.string().describe('kebab-case project id / folder / .design basename, e.g. coffee-app'),
-    device_type: DesignDeviceTypeSchema.optional().describe('desktop | tablet | mobile | freeSize; default desktop'),
-    project_display_name: z.string().optional().describe('Human title → config.projectName'),
-    pages: z
-      .array(z.object({
-        slug: z.string().describe('kebab-case → pages/{slug}.html'),
-        title: z.string().describe('Page title'),
-      }))
-      .min(1)
-      .describe('Pages to register'),
-  },
-  async (args) => {
-    const workspacePath = boundWorkspacePath
-      ? resolveWorkspacePath(boundWorkspacePath, args.workspace_path, { mustExist: true })
-      : { ok: true as const, path: args.workspace_path }
-    if (!workspacePath.ok || (boundWorkspacePath && workspacePath.path !== resolve(boundWorkspacePath))) {
-      const error = workspacePath.ok
-        ? 'workspace_path must equal the active session workspace'
-        : workspacePath.error
-      return asStructured({ ok: false, error }, true)
-    }
-    const result = createDesignProject({
-      workspacePath: workspacePath.path,
-      projectName: args.project_name,
-      deviceType: args.device_type,
-      projectDisplayName: args.project_display_name,
-      pages: args.pages,
-      projectAssets: designSkill?.projectAssets.map((asset) => ({
-        ...asset,
-        sourceRoot: designSkill.dir,
-      })),
-    })
-    return asStructured(result as unknown as Record<string, unknown>, !result.ok)
-  },
-  {
-    annotations: { readOnlyHint: false, openWorldHint: false },
-    alwaysLoad: true,
-  },
-  )
-}
-
-export const createDesignProjectTool = makeCreateDesignProjectTool()
-
-/**
  * Host Contract 自检。
  * Agent 可见名：mcp__host__validate_host_contract
  */
-function makeValidateHostContractTool(boundWorkspacePath?: string) {
+function makeValidateHostContractTool(
+  boundWorkspacePath?: string,
+  completionGate?: HostCompletionGate,
+) {
   return tool(
   'validate_host_contract',
-  'Validate a design project against the Host Contract (layout, .design, pageId/htmlSrc, HTML ready). ' +
-    'Call before finishing. Structural failures set isError; empty <main> is warning-only.',
+  'Validate every target design project against the Host Contract in one call ' +
+    '(layout, .design, pageId/htmlSrc, HTML ready). Pass all project IDs returned by the accepted ' +
+    'Canvas intent. Structural failures set isError; empty <main> is warning-only.',
   {
-    workspace_path: z.string().describe('Absolute session workspace path'),
-    project: z.string().describe('Project name relative to workspace, or absolute project path'),
+    projects: z.array(z.string())
+      .min(1)
+      .max(RUNTIME_PROTOCOL_LIMITS.canvasIntentOutputs)
+      .describe('Target project IDs relative to the active session workspace'),
   },
-  async ({ workspace_path, project }) => {
-    const workspace = boundWorkspacePath
-      ? resolveWorkspacePath(boundWorkspacePath, workspace_path, { mustExist: true })
-      : { ok: true as const, path: workspace_path }
-    if (!workspace.ok || (boundWorkspacePath && workspace.path !== resolve(boundWorkspacePath))) {
-      const error = workspace.ok
-        ? 'workspace_path must equal the active session workspace'
-        : workspace.error
-      return asStructured({ ok: false, error }, true)
+  async ({ projects }) => {
+    if (!boundWorkspacePath) {
+      return asStructuredHostToolResult({ ok: false, error: 'workspace is not bound' }, true)
     }
-    const candidate = resolveProjectDir(workspace.path, project)
-    const projectDir = boundWorkspacePath
-      ? resolveWorkspacePath(boundWorkspacePath, candidate, { mustExist: true })
-      : { ok: true as const, path: candidate }
-    if (!projectDir.ok) return asStructured({ ok: false, error: projectDir.error }, true)
-    const report = validateHostContract(projectDir.path)
-    return asStructured(report as unknown as Record<string, unknown>, !report.ok)
+    const result = validateHostProjects(boundWorkspacePath, projects)
+    for (const entry of result.reports) {
+      if ('report' in entry) completionGate?.recordHostValidation(entry.report)
+    }
+    return asStructuredHostToolResult(result as unknown as Record<string, unknown>, !result.ok)
   },
   {
     annotations: { readOnlyHint: true, openWorldHint: false },
@@ -123,16 +82,99 @@ function makeValidateHostContractTool(boundWorkspacePath?: string) {
   )
 }
 
-export const validateHostContractTool = makeValidateHostContractTool()
+export function validateHostProjects(
+  workspacePath: string,
+  projects: readonly string[],
+): HostProjectsValidationResult {
+  const reports: HostProjectValidationEntry[] = []
+  for (const project of new Set(projects)) {
+    const candidate = resolveProjectDir(workspacePath, project)
+    const projectDir = resolveWorkspacePath(workspacePath, candidate, { mustExist: true })
+    if (!projectDir.ok) {
+      reports.push({ project, ok: false, error: projectDir.error })
+      continue
+    }
+    const report = validateHostContract(projectDir.path)
+    reports.push({ project, ok: report.ok, report })
+  }
+  return {
+    ok: reports.length > 0 && reports.every((entry) => entry.ok),
+    reports,
+  }
+}
+
+function makeDeclareCanvasGenerationIntentTool(
+  workspacePath: string,
+  declareIntent?: (
+    intent: CanvasGenerationIntent,
+  ) => Promise<CanvasGenerationDeclarationResult>,
+  mcpOperations?: McpOperationLatch,
+  completionGate?: HostCompletionGate,
+) {
+  return tool(
+    'declare_canvas_generation_intent',
+    'Declare the Canvas outputs for this turn before any design Write/Edit. ' +
+      'Selection is neutral context: use references for read-only inspiration and outputs[].basedOn ' +
+      'only for source Frames that must be forked. The Host validates scope, prepares isolated drafts, ' +
+      'and returns the only writable target paths. Set outputs[].groupKey on every grouped output. ' +
+      'For a new Section, declare groups[].title. To add outputs to an existing Section without ' +
+      'copying or moving its current members, declare groups[].targetSectionId and omit title. ' +
+      'A whole-flow iteration, another round, or V2/V3 belongs in a new titled Section; use ' +
+      'basedOnSection when duplicating every frozen member, or a new titled group when deriving a selected ' +
+      'set of Frames. Use targetSectionId only when the user explicitly asks to add or append outputs to the ' +
+      'same existing group. For "previous round" or "latest version", use every Frame from one complete latest ' +
+      'generationBatches entry; never mix generations or backfill a missing page from an older batch. Ask the ' +
+      'user to clarify when the intended latest batch is incomplete. Never expose project paths or IDs as ' +
+      'information the user must understand. ' +
+      'Never declare an empty group. ' +
+      'A redesign, modification, optimization, variation, or new version of an existing Frame must ' +
+      'use basedOn and keep the source logicalPageId; only a genuinely new screen omits basedOn. ' +
+      'Putting a source in references never replaces basedOn, and a basedOn source does not also ' +
+      'need to appear in references. Preserve every user-requested ' +
+      'output and group when correcting a rejected declaration; the first accepted declaration is ' +
+      'immutable. Do not provide operations, target IDs, or copy commands.',
+    CanvasGenerationIntentSchema.shape,
+    async (intent) => {
+      const execute = async () => {
+        if (!declareIntent) {
+          return asStructuredHostToolResult({
+            status: 'rejected',
+            reason: 'Canvas generation is not bound to the active runtime.',
+          }, true)
+        }
+        const result = await declareIntent(CanvasGenerationIntentSchema.parse(intent))
+        if (result.status === 'accepted') {
+          for (const projectId of new Set(result.manifest.targets.map((target) => target.projectId))) {
+            const project = resolveWorkspacePath(workspacePath, projectId, { mustExist: true })
+            if (project.ok) completionGate?.recordProjectMutation(project.path)
+          }
+        }
+        return asStructuredHostToolResult(
+          result as unknown as Record<string, unknown>,
+          result.status === 'rejected',
+        )
+      }
+      return mcpOperations ? mcpOperations.run(execute) : execute()
+    },
+    {
+      annotations: { readOnlyHint: false, openWorldHint: false },
+      alwaysLoad: true,
+    },
+  )
+}
 
 /**
  * 安装用户设计 Skill（skill-creator 流程的落盘步骤）。
  * Agent 可见名：mcp__host__install_design_skill
  */
-export const installDesignSkillTool = tool(
+function makeInstallDesignSkillTool(
+  mcpOperations?: McpOperationLatch,
+  completionGate?: HostCompletionGate,
+) {
+  return tool(
   'install_design_skill',
   'Install a user design skill after you drafted and self-reviewed it (skill-creator style). ' +
-    'Writes SKILL.md under .data/design-skills/<skill_id>/ and symlinks for discovery. ' +
+    'Atomically installs a validated SKILL.md and text resource bundle. ' +
     'Keep platform project-layout and permission rules out of the skill; the runtime supplies them. ' +
     'Do not ask the user to paste the full skill body in the UI.',
   {
@@ -143,62 +185,70 @@ export const installDesignSkillTool = tool(
       .string()
       .describe('Full SKILL.md with name/description frontmatter and domain workflow body.'),
     resources: z
-      .record(z.string())
+      .record(z.string(), z.string())
       .optional()
       .describe('Optional extra files: relative path → text content'),
   },
   async (args) => {
-    const result = installUserDesignSkill({
-      skillId: args.skill_id,
-      skillMd: args.skill_md,
-      resources: args.resources,
-    })
-    return asStructured(
-      result.ok
-        ? { ok: true, path: result.path, skillId: args.skill_id }
-        : { ok: false, error: result.error },
-      !result.ok,
-    )
+    const execute = () => {
+      const result = installUserDesignSkill({
+        skillId: args.skill_id,
+        skillMd: args.skill_md,
+        resources: args.resources,
+      })
+      if (result.ok) completionGate?.recordSkillInstallation()
+      return asStructuredHostToolResult(
+        result.ok
+          ? { ok: true, path: result.path, skillId: args.skill_id }
+          : { ok: false, error: result.error },
+        !result.ok,
+      )
+    }
+    return mcpOperations ? mcpOperations.run(execute) : execute()
   },
   {
     annotations: { readOnlyHint: false, openWorldHint: false },
     alwaysLoad: true,
   },
-)
-
-/** 进程内 server；mcpServers 的 key 决定前缀（host → mcp__host__*） */
-export const hostToolsServer = createSdkMcpServer({
-  name: 'host',
-  version: '1.0.0',
-  alwaysLoad: true,
-  tools: [createDesignProjectTool, validateHostContractTool, installDesignSkillTool],
-})
+  )
+}
 
 /** Per-run server that binds path-bearing Host tools to the authoritative workspace. */
 export function createHostToolsServer(
   workspacePath: string,
-  opts: { allowSkillInstall?: boolean; designSkill?: ResolvedDesignSkill } = {},
+  opts: {
+    taskKind: AgentTaskKind
+    mcpOperations?: McpOperationLatch
+    completionGate?: HostCompletionGate
+    declareCanvasGenerationIntent?: (
+      intent: CanvasGenerationIntent,
+    ) => Promise<CanvasGenerationDeclarationResult>
+  },
 ) {
+  const tools = opts.taskKind === 'skill_authoring'
+    ? [makeInstallDesignSkillTool(opts.mcpOperations, opts.completionGate)]
+    : [
+        makeDeclareCanvasGenerationIntentTool(
+          workspacePath,
+          opts.declareCanvasGenerationIntent,
+          opts.mcpOperations,
+          opts.completionGate,
+        ),
+        makeValidateHostContractTool(workspacePath, opts.completionGate),
+      ]
   return createSdkMcpServer({
     name: 'host',
     version: '1.1.0',
     alwaysLoad: true,
-    tools: [
-      makeCreateDesignProjectTool(workspacePath, opts.designSkill),
-      makeValidateHostContractTool(workspacePath),
-      ...(opts.allowSkillInstall ? [installDesignSkillTool] : []),
-    ],
+    tools,
   })
 }
 
-/** allowedTools 里要用的全名 */
-export const HOST_TOOL_NAMES = [
-  'mcp__host__create_design_project',
+export const DESIGN_HOST_TOOL_NAMES = [
+  'mcp__host__declare_canvas_generation_intent',
   'mcp__host__validate_host_contract',
-  'mcp__host__install_design_skill',
 ] as const
 
-export const DESIGN_HOST_TOOL_NAMES = [
-  'mcp__host__create_design_project',
-  'mcp__host__validate_host_contract',
+export const SKILL_AUTHORING_HOST_TOOL_NAMES = [
+  'mcp__host__install_design_skill',
 ] as const

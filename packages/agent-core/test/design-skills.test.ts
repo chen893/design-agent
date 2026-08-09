@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -22,11 +22,9 @@ describe('design-skills', () => {
     const {
       listDesignSkills,
       installUserDesignSkill,
-      sanitizeDesignSkillId,
+      uninstallUserDesignSkill,
       prepareDesignSkillForRun,
-      prepareDesignSkillPlugin,
-      qualifiedDesignSkillName,
-      writeActiveSkillPointer,
+      prepareDesignSkillContextView,
       DEFAULT_DESIGN_SKILL_ID,
       BUILTIN_DESIGN_SKILL_IDS,
     } = await import('../src/design-skills.js')
@@ -49,28 +47,32 @@ describe('design-skills', () => {
     const def = builtins.find((s) => s.id === DEFAULT_DESIGN_SKILL_ID)
     expect(def?.label).toContain('默认')
 
-    expect(sanitizeDesignSkillId('missing')).toBe(DEFAULT_DESIGN_SKILL_ID)
-    expect(sanitizeDesignSkillId('design-taste-frontend')).toBe('design-taste-frontend')
-    expect(sanitizeDesignSkillId('huashu-design')).toBe('huashu-design')
-    expect(sanitizeDesignSkillId('vercel-design')).toBe('vercel-design')
+    expect(prepareDesignSkillForRun().id).toBe(DEFAULT_DESIGN_SKILL_ID)
+    expect(prepareDesignSkillForRun(null).id).toBe(DEFAULT_DESIGN_SKILL_ID)
+    expect(() => prepareDesignSkillForRun('')).toThrow(/Design Skill id.*empty/i)
+    expect(() => prepareDesignSkillForRun('missing')).toThrow(/not installed/i)
+    expect(() => prepareDesignSkillForRun('../outside')).toThrow(/invalid Design Skill id/i)
 
     const vercel = prepareDesignSkillForRun('vercel-design')
     expect(vercel.id).toBe('vercel-design')
-    expect(vercel.scriptDir).toBeNull()
     expect(existsSync(join(vercel.dir, 'references', 'vercel-brand-guidelines.md'))).toBe(true)
-    expect(existsSync(join(vercel.dir, 'assets', 'vercel-brand.css'))).toBe(true)
+    expect(existsSync(join(vercel.dir, 'project-assets', 'vercel-brand.css'))).toBe(true)
     expect(vercel.projectAssets).toEqual([{
-      source: 'assets/vercel-brand.css',
+      source: 'project-assets/vercel-brand.css',
       path: 'assets/vercel-brand.css',
       href: '../assets/vercel-brand.css',
     }])
-    const pluginDir = prepareDesignSkillPlugin(vercel)
-    const manifest = JSON.parse(readFileSync(join(pluginDir, '.claude-plugin', 'plugin.json'), 'utf-8')) as {
-      name: string
-    }
-    expect(manifest.name).toBe('design-agent-vercel-design')
-    expect(qualifiedDesignSkillName(vercel.id)).toBe('design-agent-vercel-design:vercel-design')
-    expect(existsSync(join(pluginDir, 'skills', 'vercel-design', 'SKILL.md'))).toBe(true)
+    const contextView = prepareDesignSkillContextView(vercel)
+    expect(contextView).toContain('runtime-skill-contexts')
+    expect(lstatSync(contextView).isDirectory()).toBe(true)
+    expect(existsSync(join(contextView, 'SKILL.md'))).toBe(true)
+    expect(existsSync(join(contextView, 'references', 'vercel-brand-guidelines.md'))).toBe(true)
+    expect(existsSync(join(contextView, 'project-assets'))).toBe(false)
+    expect(existsSync(join(contextView, 'script'))).toBe(false)
+    expect(existsSync(join(contextView, 'SOURCE.txt'))).toBe(false)
+    expect(existsSync(join(contextView, '.claude-plugin'))).toBe(false)
+    writeFileSync(join(contextView, '.unexpected'), 'tampered')
+    expect(() => prepareDesignSkillContextView(vercel)).toThrow(/forbidden entry/)
 
     const bad = installUserDesignSkill({
       skillId: 'brand-x',
@@ -91,9 +93,6 @@ describe('design-skills', () => {
     expect(ok.ok).toBe(true)
     if (!ok.ok) return
     expect(existsSync(join(ok.path, 'SKILL.md'))).toBe(true)
-    expect(sanitizeDesignSkillId('brand-x')).toBe('brand-x')
-    expect(sanitizeDesignSkillId('missing')).toBe(DEFAULT_DESIGN_SKILL_ID)
-
     const userListed = listDesignSkills().find((s) => s.id === 'brand-x')
     expect(userListed?.label).toBe('brand-x')
     expect(userListed?.summary.length).toBeGreaterThan(0)
@@ -103,20 +102,18 @@ describe('design-skills', () => {
     expect(resolved.source).toBe('user')
     expect(readFileSync(join(resolved.dir, 'SKILL.md'), 'utf-8')).not.toContain('Host Contract')
 
-    const ws = mkdtempSync(join(tmpdir(), 'ws-skill-'))
-    try {
-      writeActiveSkillPointer(ws, resolved)
-      const ptr = JSON.parse(readFileSync(join(ws, '.da', 'active-skill.json'), 'utf-8')) as {
-        id: string
-        path: string
-        source: string
-      }
-      expect(ptr.id).toBe('brand-x')
-      expect(ptr.source).toBe('user')
-      expect(ptr.path).toBe(resolved.dir)
-    } finally {
-      rmSync(ws, { recursive: true, force: true })
-    }
+    const userContextView = prepareDesignSkillContextView(resolved)
+    expect(existsSync(join(userContextView, 'SKILL.md'))).toBe(true)
+    writeFileSync(
+      join(resolved.dir, 'SKILL.md'),
+      '---\nname: brand-x\ndescription: Updated brand workflow\n---\n\n# Updated workflow\n',
+    )
+    const updatedContextView = prepareDesignSkillContextView(
+      prepareDesignSkillForRun('brand-x'),
+    )
+    expect(updatedContextView).not.toBe(userContextView)
+    expect(readFileSync(join(userContextView, 'SKILL.md'), 'utf8')).toContain('# Brand workflow')
+    expect(readFileSync(join(updatedContextView, 'SKILL.md'), 'utf8')).toContain('# Updated workflow')
 
     const builtin = prepareDesignSkillForRun('design-prompts')
     expect(builtin.id).toBe('design-prompts')
@@ -131,5 +128,7 @@ describe('design-skills', () => {
     expect(tasteSkillMd).not.toContain('motion/react')
     expect(tasteSkillMd).not.toContain('"use client"')
 
+    expect(uninstallUserDesignSkill('brand-x').ok).toBe(true)
+    expect(() => prepareDesignSkillForRun('brand-x')).toThrow(/not installed/i)
   })
 })

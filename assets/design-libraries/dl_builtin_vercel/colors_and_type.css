@@ -20,7 +20,7 @@
 
 :root {
   
-  /* solo-design consumption aliases: explicit prefix for fill-html-head.mjs */
+  /* Stable prefixed semantic aliases for downstream consumers. */
   --vercel-background: var(--background, #ffffff);
   --vercel-foreground: var(--foreground, #0f172a);
   --vercel-card: var(--card, var(--background));

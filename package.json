@@ -10,14 +10,19 @@
     "dev:server": "pnpm --filter @design-agent/server dev",
     "typecheck": "pnpm -r --filter './packages/*' run typecheck",
     "test": "pnpm -r --filter @design-agent/agent-core --filter @design-agent/server --filter @design-agent/web run test",
-    "sync-skill": "bash scripts/sync-skill.sh"
+    "observability:check:langfuse": "node observability/check-langfuse.mjs",
+    "observability:configure:langfuse": "node observability/configure-langfuse.mjs",
+    "observability:up": "node observability/start.mjs local",
+    "observability:up:langfuse": "node observability/start.mjs langfuse",
+    "observability:logs": "docker compose -f observability/docker-compose.yml logs -f collector",
+    "observability:down": "docker compose -f observability/docker-compose.yml down"
   },
   "devDependencies": {
     "typescript": "^5.6.3",
     "vitest": "^3.0.0"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13.0"
   },
   "packageManager": "pnpm@9.15.0"
 }

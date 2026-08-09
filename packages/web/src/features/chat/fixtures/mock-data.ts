@@ -1,13 +1,13 @@
-import type { CanvasPage, ChatSession, DesignLibrary, Message, Part } from '../../../types'
+import type { CanvasFrame, ChatSession, DesignLibrary, Message, Part } from '../../../types'
 
 /** ?demo fixture — 覆盖思考折叠、上下文工具组、正文结论 */
 export function getMockData(): {
   sessions: ChatSession[]
   messages: Message[]
   libraries: DesignLibrary[]
-  canvasPages: CanvasPage[]
+  canvasFrames: CanvasFrame[]
 } {
-  const sessionId = 'demo-session'
+  const sessionId = '00000000-0000-4000-8000-000000000001'
   const now = Date.now()
   const startedAt = now - 48_000
   const completedAt = now - 30_000
@@ -16,15 +16,15 @@ export function getMockData(): {
     {
       id: sessionId,
       title: '演示：品牌落地页',
-      status: 'completed',
-      mode: 'design',
+      activity: 'idle',
       createdAt: now - 3600_000,
       updatedAt: completedAt,
-      workspacePath: '/demo/workspace',
       designLibrary: 'dl_builtin_apple',
-      endedReason: 'success',
-      endedAt: completedAt,
-      claudeSessionId: 'demo-claude-session',
+      lastResult: {
+        outcome: 'ok',
+        reason: 'success',
+        completedAt,
+      },
     },
   ]
 
@@ -123,13 +123,24 @@ export function getMockData(): {
     sessions,
     messages,
     libraries,
-    canvasPages: [{
-      pageId: 'demo-preview',
+    canvasFrames: [{
+      frameId: '00000000-0000-4000-8000-000000000002',
+      sessionId,
+      projectId: 'demo',
+      logicalPageId: 'product-detail',
       title: '商品详情预览',
       status: 'done',
-      html: previewHtml,
       path: 'demo/index.html',
-      timestamp: now,
+      snapshotRevision: 'd'.repeat(64),
+      contentUrl: `data:text/html;charset=utf-8,${encodeURIComponent(previewHtml)}`,
+      deviceType: 'desktop',
+      previewFrame: 'host',
+      x: 0,
+      y: 0,
+      width: 1_440,
+      height: 900,
+      createdAt: now,
+      updatedAt: now,
     }],
   }
 }

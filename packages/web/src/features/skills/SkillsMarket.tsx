@@ -3,7 +3,7 @@ import { X, Check, Trash2, Loader2, Blocks, Sparkles } from 'lucide-react'
 import { api } from '../../shared/api/client'
 import type { DesignSkillInfo } from '../../types'
 import { ConfirmDialog } from '../../shared/ui/ConfirmDialog'
-import { DEFAULT_DESIGN_SKILL_ID } from './createSkillDraft'
+import { resolveActiveDesignSkill, storedDesignSkillId } from './designSkillSelection'
 
 interface Props {
   open: boolean
@@ -118,7 +118,7 @@ export function SkillsMarket({
 
   if (!open) return null
 
-  const activeSkill = selectedDesignSkillId || DEFAULT_DESIGN_SKILL_ID
+  const activeSkill = resolveActiveDesignSkill(designSkills, selectedDesignSkillId)?.id
   const builtins = designSkills.filter((s) => s.source === 'builtin')
   const users = designSkills.filter((s) => s.source === 'user')
 
@@ -184,7 +184,7 @@ export function SkillsMarket({
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium text-[var(--color-text-base)]">
                               <span>{skill.label || skill.name}</span>
-                              {skill.id === DEFAULT_DESIGN_SKILL_ID && (
+                              {skill.isDefault && (
                                 <span data-component="tag">默认</span>
                               )}
                               {selected && <span data-component="tag">当前会话</span>}
@@ -195,15 +195,15 @@ export function SkillsMarket({
                           </div>
                           <button
                             type="button"
-                            disabled={selected || busyId === skill.id}
-                            onClick={() => onSelectDesignSkill?.(
-                              skill.id === DEFAULT_DESIGN_SKILL_ID ? undefined : skill.id,
-                            )}
+                            disabled={!skill.selectable || selected || busyId === skill.id}
+                            onClick={() => onSelectDesignSkill?.(storedDesignSkillId(skill))}
                             data-component="button"
                             data-variant={selected ? 'ghost-muted' : 'outline'}
                             data-size="small"
                           >
-                            {selected ? <Check size={12} aria-hidden="true" /> : '使用'}
+                            {selected
+                              ? <Check size={12} aria-hidden="true" />
+                              : skill.selectable ? '使用' : '不可用'}
                           </button>
                         </li>
                       )
@@ -235,13 +235,15 @@ export function SkillsMarket({
                             <div className="flex shrink-0 items-center gap-1.5">
                               <button
                                 type="button"
-                                disabled={selected || busyId === skill.id}
+                                disabled={!skill.selectable || selected || busyId === skill.id}
                                 onClick={() => onSelectDesignSkill?.(skill.id)}
                                 data-component="button"
                                 data-variant={selected ? 'ghost-muted' : 'outline'}
                                 data-size="small"
                               >
-                                {selected ? <Check size={12} aria-hidden="true" /> : '使用'}
+                                {selected
+                                  ? <Check size={12} aria-hidden="true" />
+                                  : skill.selectable ? '使用' : '不可用'}
                               </button>
                               <button
                                 type="button"

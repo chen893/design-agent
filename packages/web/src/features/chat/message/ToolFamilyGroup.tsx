@@ -7,7 +7,7 @@ import { TOOL_LABELS } from './constants'
 import { ToolRow, toolHasError } from './ToolRow'
 
 /**
- * 同族工具折叠组：上下文 / 写入 / 编辑 / 命令。
+ * 同族工具折叠组：上下文 / 写入 / 编辑。
  * 多个时默认收起为摘要 pill，展开看明细。
  */
 export function ToolFamilyGroup({

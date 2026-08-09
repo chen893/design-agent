@@ -1,422 +1,277 @@
-# Design Agent 架构方案
+# Design Agent 当前架构
 
-> 历史重构方案：本文中 `solo-design` 目录与 vendoring 描述保留作为决策记录。当前 Skill 注册、活跃目录与归档布局以 [`docs/host-contract.md`](./host-contract.md) 为准。
+> 状态：Canvas Frame 非破坏性生成架构，2026-08-05
+>
+> 运行时复盘：[`agent-runtime-technical-design.md`](./agent-runtime-technical-design.md)
+>
+> Canvas 决策与范围：[`canvas-frame-editing-refactor-plan.md`](./canvas-frame-editing-refactor-plan.md)
 
-> 状态：**M1–M3 已落地**（2026-07-10）；已知债：`App.tsx` 仍偏厚（编排壳未完全压到 250 行）  
-> 产品：基于 Claude Agent SDK 的本地 Design Agent（编排 `solo-design` → 产出 `.design`/HTML → Web 预览）  
-> 参考：kimi-code 的 `packages/agent-core` + 文件 SessionStore + **交互/错误完成度**；**不**照搬其多端 / 发版 / i18n 体量  
-> 隐喻：当前 ≈ 毛坯房；目标 ≈ 精装公寓（结构 + 手感一起交房，见 §11）
+## 1. 架构结论
 
----
+Design Agent 是本地、单 Server 进程的设计生成应用。当前架构有四个权威边界：
 
-## 1. 目标与非目标
+| 权威 | 负责 | 不负责 |
+| --- | --- | --- |
+| SQLite `RuntimeStore` | session、turn、message、Question、Canvas metadata、event cursor、恢复状态 | HTML/CSS/图片 bytes、Provider transcript |
+| Canvas Artifact Store | 不可变项目快照、内容寻址 blob、发布与 draft 物化 | 用户命令、运行调度、UI 选择 |
+| Claude Agent SDK | 推理、Provider conversation、工具循环 | 平台授权、target 分配、turn 最终提交 |
+| Web projection | bootstrap + SSE 渲染、Canvas 选择、用户命令 | 猜测后端状态、直接修改 workspace |
 
-### 目标
+关键产品规则是：
 
-1. **可复现**：任意机器 `pnpm i && pnpm dev` 可跑（无本机绝对路径、无外部 symlink 硬依赖）。
-2. **可恢复**：进程重启后 session / 消息 / workspace 仍在。
-3. **可测试**：Agent 内核可脱离 HTTP 单测；前端按域改动互不拖死。
-4. **可演进**：日后加 CLI / 桌面壳时，只接 `agent-core`，不复制 Express 逻辑。
-5. **可上手（精装体验）**：结构重构的同时补齐交互、错误处理与空态——对标 kimi-code 的「精装公寓」完成度，而不是只把毛坯墙拆了重砌。
+> Agent 解释用户语义并声明结果；平台验证范围、分配隔离 target 并物化源快照。Agent 发起的内容变更永远新增 Frame，不覆盖源 Frame。
 
-### 非目标（本阶段明确不做）
+当前没有生产用户和历史数据兼容要求。RuntimeStore 只接受 schema v6，不保留旧 `CanvasPage`、项目版本菜单、restore API 或 `create_design_project` Agent tool。
 
-- 不上 Postgres / 多租户云端
-- 不上 Turborepo / Changesets 发版流水线
-- 不拆 Electron / Tauri
-- 不重写 `solo-design` skill 语义
-- **不做视觉大翻修**（换品牌色、重做整套视觉语言、上完整 i18n 框架）——但 **必须做** 交互与错误体验的精装（见 §11）
-- 第一轮不上全套 DI 容器 / `session_index.jsonl`（session 量小，扫目录即可）
-- 不照搬 kimi 的多语言包体量；文案先中文统一、友好即可
----
-
-## 2. 目标架构
+## 2. 模块与依赖
 
 ```text
-trae-design-clone/
-├── package.json                 # scripts / packageManager / engines
-├── pnpm-workspace.yaml          # packages/*
-├── tsconfig.base.json
-├── .env.example                 # 图像 / 数据目录模板 → 复制为 .env
-├── .claude/settings.json.example  # Agent 模型网关模板 → 复制为 settings.json
-├── README.md
-├── scripts/
-│   └── sync-skill.sh            # 从 research 仓同步 solo-design
-├── skills/
-│   └── solo-design/             # vendor 进仓
-├── docs/
-│   └── architecture.md          # 本文件
-└── packages/
-    ├── shared/                  # 契约：zod + 类型
-    │   └── src/
-    │       ├── session.ts
-    │       ├── message.ts
-    │       ├── sse.ts
-    │       ├── skills.ts
-    │       └── settings.ts
-    ├── agent-core/              # 无 Express：Agent / MCP / scanner / store / paths
-    │   └── src/
-    │       ├── paths.ts         # DATA_ROOT / SKILL_ROOT（import.meta.url）
-    │       ├── session-store/   # meta.json + messages.jsonl
-    │       ├── workspace.ts
-    │       ├── agent.ts
-    │       ├── agent-definitions.ts
-    │       ├── mcp-tools.ts
-    │       ├── sdk-message-handler.ts
-    │       ├── workspace-scanner.ts
-    │       ├── plan-builders.ts
-    │       ├── host.ts          # AgentHost 抽象（emit / waitForUserAnswers）
-    │       └── index.ts         # 对外 API
-    ├── server/                  # 薄 HTTP 适配层
-    │   └── src/
-    │       ├── index.ts
-    │       ├── agent-state.ts   # 进程内运行态（SSE 队列等）→ 实现 HttpAgentHost
-    │       └── routes/
-    │           ├── sessions.ts
-    │           ├── files.ts
-    │           ├── skills.ts
-    │           └── settings.ts
-    └── web/                     # Vite + React
-        └── src/
-            ├── app/             # App 壳、布局、主题
-            ├── features/
-            │   ├── canvas/
-            │   ├── chat/
-            │   ├── skills/
-            │   └── settings/
-            └── shared/          # api client、跨域 hooks、ui 碎片
+packages/web
+  | typed HTTP + cursor SSE
+  v
+packages/server
+  | RuntimeStore / RunCoordinator / CanvasGenerationService
+  | CanvasArtifactStore / routes / EventHub
+  v
+packages/agent-core -----------------> Claude Agent SDK
+  | stable prompt / tools / permission policy / scanner
+  v
+packages/shared
+
+skills/                     bundled Design Skills
+assets/design-libraries/    bundled read-only design libraries
+.data/                      SQLite, workspaces, snapshots, user Skills
 ```
 
-### 现状 → 目标（简表）
+依赖约束：
 
-| 现状 | 目标 |
+- `web -> shared`；浏览器不导入 SDK、SQLite 或 Node 文件 API；
+- `server -> agent-core + shared`；持久化、调度、Canvas 物化只在 Server；
+- `agent-core -> shared + Claude Agent SDK`；Agent Core 不依赖 Express/RuntimeStore；
+- `shared` 只提供跨边界 schema、类型和纯函数。
+
+## 3. 持久化与数据布局
+
+RuntimeStore 使用 Node 内置 `node:sqlite`，启用 WAL、外键、短事务和单 data-root owner lock。schema v6 包含：
+
+| 表 | 职责 |
 | --- | --- |
-| `packages/web` + `packages/server` 两包 | 增加 `shared` + `agent-core`；暂不改名为 `apps/` |
-| 内存 `Map` session | `$DATA_ROOT/sessions/<id>/` 文件存储 |
-| 绝对路径 / 外仓 symlink skill | 仓内 `skills/solo-design` + 相对路径 |
-| 前后端各写一份 types | `packages/shared` 单源 |
-| Agent 逻辑耦在 Express 旁 | `agent-core` + `AgentHost` |
-| 前端扁平 `components/` 大文件 | `features/{canvas,chat,skills,settings}` |
+| `sessions` | 会话设置与公开投影来源 |
+| `turns` | typed intent、FIFO、Provider identity、终态、恢复策略 |
+| `messages` | 浏览器 user/assistant message projection |
+| `message_part_chunks` | 流式 text/reasoning 追加片段 |
+| `tool_errors` | 稳定、脱敏的工具错误投影 |
+| `questions` | durable AskUserQuestion 生命周期 |
+| `canvas_sections` | Canvas 空间分组 metadata |
+| `generation_batches` | planning、intent、targets、依赖与终态 |
+| `canvas_frames` | Frame 身份、lineage、坐标、状态与 snapshot URL |
+| `canvas_operations` | 可逆 Canvas projection patch、顺序与 applied/undone 状态 |
+| `canvas_operation_requests` | mutation/history request 幂等结果 |
+| `events` | session-local 单调序号与 SSE replay |
 
----
-
-## 3. 运行时数据布局
-
-学 kimi：**文件系统即持久化**，不上 SQL。设计产物本身是文件，与 session 元数据同目录共存。
-
-```text
-$DATA_ROOT/                          # 默认：<repo>/.data（gitignore）
-└── sessions/<sessionId>/
-    ├── meta.json                    # title, status, claudeSessionId, ended*, library…
-    └── workspace/                   # .design / pages / assets（Agent cwd）
-```
-
-**消息权威源**是 Claude Agent SDK transcript（`CLAUDE_CONFIG_DIR` → `<repo>/.claude/projects/<cwd编码>/`），通过 `claudeSessionId` + 多轮 `resume` 对齐；`GET /messages` 用 `getSessionMessages` 投影为 Message/Part。**不再**使用 `messages.jsonl`。
-
-### 约定
-
-| 项 | 决策 |
-| --- | --- |
-| `DATA_ROOT` 默认 | `<repo>/.data`（方便清；可用 `DESIGN_AGENT_DATA_ROOT` 覆盖） |
-| 索引 | P1 **不做** `session_index.jsonl`；list 时扫 `sessions/*/meta.json` |
-| 聊天消息 | Claude transcript；UI 投影为 Message + Part |
-| meta 写 | 原子写（tmp + rename） |
-| 并发 | 同 session 同时只跑一个 agent（保持现有假设）；跨进程不保证 |
-| 删除 session | 删整个目录 |
-| 旧 `messages.jsonl` / PlanItem | **不迁移**；开发数据可重置 |
-
-环境变量：`DESIGN_AGENT_DATA_ROOT`、`ANTHROPIC_*`（沿用现有 `.claude/settings.json` 读取逻辑）。
-
----
-
-## 4. 依赖方向（硬约束）
+文件布局：
 
 ```text
-web ──HTTP──► server ──► agent-core ──► shared
-                │              │
-                └──────────────┴──► shared
-
-禁止：agent-core → server / express
-禁止：web → agent-core（浏览器不碰 Node SDK）
+$DATA_ROOT/
+├── runtime.sqlite
+├── runtime-owner.lock
+├── sessions/{session-id}/
+│   ├── workspace/
+│   │   └── draft-{generation-key}-{output-index}/
+│   │       ├── {project-id}.design
+│   │       ├── assets/
+│   │       └── pages/{slug}.html
+│   └── canvas-revisions/
+│       ├── blobs/{sha256}
+│       ├── projects/{project-key}/{revision}.json
+│       ├── pages/{page-key}/{revision}.json
+│       ├── publications/{turn-id}.json
+│       └── published/{project-key}/{revision}
+├── design-skills/{skill-id}/
+└── runtime-skill-contexts/{skill-id}-{sha256}/
 ```
 
-### `agent-core` 对外契约（示意）
+SQLite 是 durable control plane；HTML、CSS、JS、图片、字体和 `.design` 仍是文件。不可变 snapshot bytes 由内容寻址文件仓保存，不能进入 event、SSE 或 message JSON。
+
+## 4. Canvas 领域模型
+
+### 4.1 Frame
+
+`CanvasFrame` 是一张具体设计稿，不是“业务页面当前版本”。核心字段：
+
+- `frameId`：Canvas 对象 UUID；
+- `logicalPageId`：业务页面身份，例如 `home`；
+- `parentFrameId` + `baseSnapshotRevision`：派生来源；
+- `generationId`：所属生成批次；
+- `projectId/path`：隔离 target 的内部文件位置；
+- `x/y/width/height`：统一 Canvas 空间坐标；
+- `status`：`generating | done | incomplete | error | archived`；
+- done Frame 固定 `snapshotRevision + contentUrl`。
+
+同一 `logicalPageId` 可以同时存在多个 Frame。UI 不维护隐藏的“当前版本”，也不通过下拉菜单切换 v1/v2/v3。
+
+### 4.2 Section
+
+`CanvasSection` 只保存空间边界和标题。成员关系由 Frame 的 `sectionId` 表达。Section attachment 在发送时冻结完整 done 成员的 `frameId + snapshotRevision`；平台同时验证成员数量、身份、revision 与 Section 归属，不能用同一 sectionId 替换为子集。
+
+### 4.3 GenerationBatch
+
+一次 design turn admission 会创建一个 `planning` GenerationBatch，但不会预猜输出数量或创建 Frame。Agent 调用 `declare_canvas_generation_intent` 后，平台才原子分配 targets、Frames 和 Sections。
+
+状态：
+
+```text
+planning -> awaiting_confirmation -> accepted -> generating -> publishing
+   |                                      |                         |
+   +--------------------------------------+-------------------------+
+                                          v
+                         succeeded | failed | interrupted | blocked
+```
+
+技术重试复用原 `generationId`、target Frame ID、project path 和已有草稿。完整 target 保留，缺失 target 自动重建；符号链接、非普通目录或与 manifest 冲突的 target fail closed，平台不删除可疑路径。
+
+## 5. 用户指令主链路
+
+```text
+Web sends { requestId, typed intent, Canvas attachments }
+  -> RuntimeStore transaction persists turn + user message + planning batch + events
+  -> RunCoordinator claims the FIFO turn
+  -> dynamic Canvas context is appended to this user turn
+  -> Agent declares CanvasGenerationIntent
+  -> CanvasGenerationService validates scope and immutable source revisions
+  -> ambiguous expansion opens a Host-generated confirmation question
+  -> platform allocates isolated targets and materializes blank/basedOn drafts
+  -> accepted target paths become the only Write/Edit roots
+  -> Agent reads sources, edits targets, validates Host Contract
+  -> scanner emits internal canvas.page_generated evidence
+  -> Artifact Store captures immutable project bytes
+  -> RuntimeStore maps the event only to an owned target Frame
+  -> Frame becomes done with snapshot-pinned contentUrl
+  -> turn finalization settles remaining targets and the GenerationBatch
+  -> Web applies cursor-ordered Frame/Section/Generation events
+```
+
+`canvas.page_generating/generated` 只存在于 Agent scanner -> Server 内部边界。浏览器合同只包含：
+
+- `canvas.frame.upsert/remove`；
+- `canvas.section.upsert/remove`；
+- `canvas.generation.upsert`。
+
+## 6. Intent 与授权
+
+`CanvasGenerationIntent` 描述期望结果，而不是文件操作命令：
 
 ```ts
-createSession / getSession / listSessions / deleteSession
-appendMessage / listMessages
-runDesignAgent(opts) → AsyncIterable<SSEEvent>  // 经 AgentHost 推事件
-stopAgent(sessionId)
-scanWorkspace(path) → pages…
-resolvePaths() / ensureSessionWorkspace(id)
-```
-
-### `AgentHost`（避免假剥离）
-
-`sdk-message-handler` 与 SSE / AskUserQuestion 耦合紧。core **允许**依赖抽象接口，而不是假装「零 IO 概念」：
-
-```ts
-interface AgentHost {
-  emit(event: SSEEvent): void
-  waitForUserAnswers(id: string): Promise<Answers>
+interface CanvasGenerationIntent {
+  references: Array<{ frameId: string; snapshotRevision: string }>
+  outputs: Array<{
+    key: string
+    basedOn?: { frameId: string; snapshotRevision: string }
+    logicalPageId: string
+    title: string
+    groupKey?: string
+    deviceType?: 'desktop' | 'tablet' | 'mobile' | 'freeSize'
+    previewFrame?: 'host' | 'none'
+  }>
+  groups?: Array<{
+    key: string
+    title: string
+    basedOnSection?: { sectionId: string; members: FrameRef[] }
+  }>
 }
 ```
 
-- `server` 实现 `HttpAgentHost`（现有 `agent-state` 可先留在 server，作为 Host 实现细节）
-- 单测用 `MemoryAgentHost`
-- 第一轮**不**上 kimi 全套 DI；简单接口即可
+平台验证：
 
-`server` 只做：JSON 解析、SSE 推流、AskUserQuestion HTTP 回写、把 core 事件映射到响应。
+- key 唯一、group 引用有效；
+- reference 与 basedOn 角色不重叠；
+- Frame 必须 done，revision 必须精确匹配；
+- Section derivation 必须完整且恰好覆盖每个冻结成员一次；
+- selected attachment 是中性上下文，不自动变为 edit target；
+- 未选择且无法从用户原文唯一定位的 source 需要确认；
+- 多个内部隔离 project 可以在同一 batch 中派生，因为每个 output 有独立写根。
 
----
+示例“参考 A 修改 C”：A 进入 `references`，C 进入 output 的 `basedOn`，平台只为 C 创建 child Frame。
 
-## 5. 里程碑（收敛为 3 个）
+## 7. Prompt、Skill 与 Provider Cache
 
-对外只认三个里程碑；内部可再拆 PR。
+稳定 system prompt 只包含跨任务不变的运行规则、工具顺序、权限和完成条件。它不包含：
 
-### M1 — 可复现 + 可恢复 + 契约
+- 当前 Skill 正文或安装路径；
+- 当前设计库；
+- Canvas Frame 列表；
+- workspace 绝对路径；
+- 要求 Agent 搜索仓库文档的指令。
 
-对应原 P0 + P1 + P2。体验底线见 §11.4。
+Skill 主指令由 Host 直接加入当前用户轮次的 `<platform_task_context>`；Canvas selection 也作为当前轮次动态 context 注入。相同 Provider conversation 内使用内容 SHA-256 identity 去重 Skill context，切换 Skill 不改 system prompt。`design -> design` 继续 session；只有 `design <-> skill_authoring` 或明确 `restart_with_context` 才新建 Provider conversation。
 
-| 工作 | 完成标准 |
+## 8. 权限边界
+
+工具暴露与每次调用授权是两个层次：
+
+| 能力 | 当前策略 |
 | --- | --- |
-| 路径统一（`import.meta.url`） | 无 `/Users/...` 硬编码 |
-| vendor `solo-design` + `scripts/sync-skill.sh` | 新机器可不依赖外仓 symlink 启动 |
-| 文件 SessionStore；workspace → `sessions/<id>/workspace` | 杀进程再开，会话与画布还在 |
-| `packages/shared`（zod + 类型 + `AppErrorBody`）；SSE 带 `v: 1` | 改一处类型两端同步；错误可映射人话 |
-| 主路径不再吞错（list/send/stop/delete） | 失败可见、可理解；加载中有态 |
-| README + `.env.example`；gitignore 对齐 `.data` | clone 有文档可跟 |
+| Read/Grep/Glob | workspace、selected Skill view、显式设计库内自动批准，仍做 lexical/realpath/symlink 检查 |
+| Write/Edit | intent 接受前无 workspace 写根；接受后只允许 target HTML 和 target `assets/` |
+| source Frame | 可读，不可写；basedOn 从不可变 Artifact Store 物化 |
+| `.design` / Host assets | Host-owned，Agent 不可修改 |
+| Bash/进程执行 | 不暴露 |
+| AskUserQuestion | 进入 durable Host question lifecycle |
+| Host tools | design: intent + validation；skill authoring: install |
 
-**Skill 策略（默认 B）**：仓内 vendor + 同步脚本。若每周高频改 skill，再升为 git submodule。
+mandatory `PreToolUse` 对所有工具调用执行同一纯策略；`canUseTool` 复用该策略完成合法调用的无交互批准。不能用 SDK `allowedTools` 绕过这一授权路径。
 
-### M2 — `agent-core` 剥离
+## 9. 快照、预览与不可变性
 
-对应原 P3。体验底线见 §11.4。
+项目 revision 是排序后的 `relativePath + fileDigest` 集合 SHA-256。Artifact Store 首次看到某项目 revision 时保存 project metadata 和去重 blobs；同 revision 的后续页面只补 page metadata。
 
-| 迁入 core | 留在 server |
-| --- | --- |
-| `agent` / `agent-definitions` / `mcp-tools` / `sdk-message-handler` / `workspace-scanner` / `plan-builders` | `index.ts` Express 启动 |
-| `workspace` + `paths` + `session-store` | `routes/*` |
-| `skills-catalog` 纯逻辑（先整文件搬） | skills / settings 的 HTTP 包装 |
-| `host.ts` 抽象 | `agent-state` → `HttpAgentHost` 实现 |
-
-完成标准：
-
-- `agent-core` 的 `package.json` **无** `express` 依赖
-- `pnpm --filter @design-agent/agent-core test` 不启 HTTP 可过
-- 最低单测：session-store 读写、path 解析、scanner 对 fixture 目录
-- **同 PR 只搬不拆**：`agent.ts` 等大文件禁止顺手重构，保证 diff 可审
-- Agent 失败 / 停止 / SSE 断线有稳定事件 + 用户向文案映射
-
-### M3 — 前端按域 + 最小工程治理 + 精装收口
-
-对应原 P4 + P5。空态 / 确认 / 按钮态见 §11。
-
-
-#### 前端 `features/*`
-
-| Feature | 迁入 | 拥有的状态 |
-| --- | --- | --- |
-| `canvas` | `PreviewCanvas`、`usePanZoom`、`useFitToWidth`、highlight | 页列表、缩放、选中页 |
-| `chat` | `Workspace`、`AgentTimeline`、`useAgentEvents`、prompt | messages、sending、AskUser 卡片 |
-| `skills` | `SkillsMarket` | 市场 / 已装列表 |
-| `settings` | `SettingsPage` | 设置表单 |
-| `app` | `App`、`Sidebar`、`Toast`、主题、三栏布局 | session 列表、当前 session、panel 开关 |
-
-**完成标准（防假拆分）**：
-
-1. 目录按 feature 落位
-2. **至少一个** feature 自包含主要状态（优先 `canvas` 或 `skills`）
-3. `App.tsx` 行数降到约 250 以下
-
-状态策略：第一轮允许 App 仍持有 session 列表与「当前 session」，props 下传；第二轮再视痛点引入轻量 store。**禁止**一上来上 Redux。  
-`index.css` 暂不按 feature 拆。  
-`?demo` / `mock-data` 保留，fixture 放到 `features/chat/fixtures`。
-
-#### 工程治理（最小集）
-
-- `packageManager: pnpm@…`、`engines.node: >=22`
-- 根脚本：`dev` / `build` / `typecheck` / `test`
-- 一个 linter（oxlint 或 eslint）+ vitest
-- 根 `puppeteer-core`：确认使用方后下沉或删除
-- Tailwind：升到稳定 v4（可放本里程碑）
-
-不上：sherif / attw / changesets（发 npm 前再加）。
-
-**并行**：M3 前端与 M2 后半可并行；M1 必须串行完成后再开 M2。
-
----
-
-## 6. 路径与 Skill 细则（M1）
-
-| 现状 | 目标 |
-| --- | --- |
-| `SOLO_DESIGN_SKILL_DIR = /Users/chen/...` | `skills/solo-design`（相对 repo / agent-core） |
-| `WORKSPACE_ROOT = cwd/../.workspaces` | `$DATA_ROOT/sessions/<id>/workspace` |
-| `.claude/skills` 外仓 symlink | 仓内 skill；`.claude` 仅作 SDK 运行时（仍 gitignore） |
-| `assets/design-libraries`（bundled，git 共享） | 默认；env `DESIGN_LIBRARIES_ROOT` 可覆盖到任意路径 |
-
----
-
-## 7. 整体 Done 标准
-
-### 结构
-
-1. 干净 clone + 配置 token → 能完成一次 create-project 并预览
-2. 重启 server → 侧边栏会话与消息仍在，画布能打开已有 HTML
-3. `pnpm --filter @design-agent/agent-core test` 不启 HTTP 可过
-4. 改 canvas 缩放逻辑无需改 `AgentTimeline.tsx`
-5. 仓库内无 `/Users/chen/...` 硬编码
-
-### 体验（精装门槛，与结构同等重要）
-
-6. 主路径无「吞错」：列表/发送/停止/删除失败都有可见反馈 + 可重试或明确下一步
-7. 空态齐全：无会话、无消息、无画布页、无 skill、加载中 —— 各有一句说明 + 主操作
-8. Agent 失败 / SSE 断线：用户看到的是人话 + 动作（重试 / 刷新会话），不是 raw stack 或只 `console.error`
-9. 危险操作有确认；运行中按钮态正确（发送禁用、停止可用、重复提交被拒时有说明）
-10. AskUserQuestion：超时、取消、提交失败均有明确 UI，不卡死输入框
-
----
-
-## 8. 评审记录（自我 Review 结论）
-
-| ID | 问题 | 决策 |
-| --- | --- | --- |
-| R1 | core 与 SSE / AskUser 假剥离 | 引入 `AgentHost`；`agent-state` 可暂留 server |
-| R2 | 前端只挪文件算拆分 | M3 要求状态下沉 + App 行数门槛 |
-| R3 | skill 双份维护 | 默认 vendor + `scripts/sync-skill.sh` |
-| R4 | 6 个 PR 易烂尾 | 收敛为 M1 / M2 / M3 |
-| R5 | 旧 workspace、SSE 版本、大文件同 PR 乱拆 | 不迁移旧数据；SSE 带 `v`；搬迁 PR 禁止顺手重构 |
-| R6 | 过度设计 | 不做 index jsonl；不做全套 DI；工程治理最小集 |
-| R7 | 产品拍板项 | 见下节默认值 |
-| R8 | 只砌结构、体验仍毛坯 | 增加目标 5 + §11 精装标准；质量工作嵌入 M1–M3，禁止「以后再补交互」 |
-
-### 默认拍板（未另指定时按此执行）
-
-1. `DATA_ROOT` = `<repo>/.data`（gitignore）
-2. skill = vendor + `scripts/sync-skill.sh`
-3. 旧 workspace **不保证迁移**
-4. 体验对标 kimi 的 **交互完成度**，不对标其视觉/i18n 体量
-
----
-
-## 9. 与 kimi-code 的对齐关系
-
-| kimi-code | design-agent |
-| --- | --- |
-| `packages/agent-core` + `packages/server` | M2 同构 |
-| 文件 `SessionStore`（非 SQL） | M1 同构 |
-| `apps/kimi-web` 多端 | 不照搬；维持 `packages/web` |
-| oxlint / changesets / sherif / desktop | 仅吸收最小子集（M3） |
-| 错误码 + 用户向文案 + 空态/加载态 | **必须对齐精神**（§11）；不搬整套 i18n |
-| 确认对话框、undo 文案、断线提示 | 对齐关键交互模式；文案可更短 |
-
-比喻：当前仓库是「毛坯房」（能住、管路在），kimi-code 是「精装公寓」（开关有手感、故障有说明、空房间有指引）。重构目标是 **结构升级的同时交房精装**，不是先裸装再无限期延期软装。
-
----
-
-## 10. 建议执行顺序
+成功 turn 使用 publication manifest 跨越 SQLite 与文件仓：
 
 ```text
-M1  路径 + vendor skill + 文件持久化 + shared
-    + 错误契约与主路径反馈（不再吞错）
-M2  agent-core 剥离（Host 接口）
-    + 失败/停止/断线的稳定事件与人话映射
-M3  features/* 真拆分 + 最小工程治理
-    + 空态/加载态/确认框/按钮态收口到各 feature
+capture immutable bytes
+  -> prepare publications/{turn-id}.json
+  -> commit succeeded turn in SQLite
+  -> publish markers and GC
 ```
 
-每条结构 PR 的自检：**用户是否比改前更容易理解发生了什么、下一步点哪里？** 若答案是否，补体验再合。
+预览 route 必须同时匹配 `sessionId + frameId + snapshotRevision`，并确认 Frame 当前为 done 且拥有该 revision。浏览器不能用任意 project/revision 读取历史 bytes。iframe 使用 sandbox；Canvas thumbnail 不绘制设备壳，全屏预览按 `deviceType + previewFrame` 由 Host 绘制一次。
 
-下一步：从 **M1** 开干。
+## 10. 会话、依赖与恢复
 
----
+Frame/Section 选择在发送瞬间冻结为 user message attachment。输入框上方显示将要发送的选择，发送后 message projection 回显 attachment；不再把路径序列化进富文本 chip。
 
-## 11. 精装标准（UI / 错误 / 交互）
+若用户选择仍在 generating 的 Frame，attachment 保存 `producingGenerationId`，后继 turn 排队。claim 前：
 
-> 结构重构时 **默认遵守**；不是 M3 才想起的「美化任务」。
+- producer 成功：替换为固定 `snapshotRevision`；
+- producer 失败/中断：GenerationBatch 进入 `blocked`，不启动模型；
+- 不允许读取前序 sandbox 的半成品作为隐式 source。
 
-### 11.1 现状（毛坯）vs 目标（精装）
+Provider failure 的 typed recover turn 复用原 GenerationBatch；新用户设计指令才创建新批次和新 Frame。
 
-| 维度 | 当前常见问题 | 精装要求 |
-| --- | --- | --- |
-| 错误 | 多处 `.catch(() => {})` 静默失败；toast 直接拼 `err.message` | 统一错误码 → 用户向文案；技术细节可展开，默认不吓用户 |
-| 加载 | 列表/消息/画布缺少明确 loading | 有加载态（骨架或文案），避免空白闪烁被当成「坏了」 |
-| 空态 | `?empty` 偏 demo；真实空会话/空画布指引弱 | 每个主表面有空态：说明 + 一个主 CTA（如「新建设计」） |
-| 连接 | SSE 断线偏「请刷新」一刀切 | 可区分：可自动重连 / 需手动重试 / 会话已失效 |
-| 操作态 | 部分按钮有 disabled，但忙碌/停止/重复提交体验不完整 | 运行中：发送禁用、停止可用、侧栏切换不丢状态；结束有结果或失败态 |
-| 危险操作 | 删除等反馈弱或过快 | 删除会话等需确认；成功/失败都有反馈 |
-| AskUser | 有卡片，但超时/取消/失败边界毛糙 | 提问期间输入策略明确；提交失败可重试；取消不卡死 |
-| 无障碍 | 少量 `aria-label` | 图标按钮必有可访问名；焦点不被模态吞掉；不依赖纯颜色表达错误 |
+## 11. Web 投影
 
-### 11.2 错误处理契约（前后端共用）
+Bootstrap：
 
-在 `packages/shared`（M1）落地：
-
-```ts
-// 示意：稳定错误码 + 可选 detail（日志/展开用）
-type AppErrorBody = {
-  v: 1
-  code: 'SESSION_BUSY' | 'SESSION_NOT_FOUND' | 'VALIDATION' | 'AGENT_FAILED' | 'NETWORK' | …
-  message: string       // 用户向短句（中文）
-  detail?: string       // 可选技术细节
-}
+```text
+GET /api/sessions/:id/bootstrap
+  -> session, turns, messages, pendingQuestion,
+     canvasFrames, canvasSections, canvasGenerations, cursor
 ```
 
-规则：
+Web 从 cursor 订阅 SSE，只应用当前 session 且连续的 event。cursor 过期、超前或非法时通过 `stream.reset` 完整 bootstrap，不合并猜测状态。
 
-1. **API / SSE 失败优先返回 `code + message`**，前端按 `code` 分支，不靠正则啃英文堆栈。
-2. **禁止**业务主路径空 `catch`；允许的静默仅限：主题 localStorage、非关键埋点、已展示过的重复 toast 去重。
-3. Toast / 行内错误：**先人话，后详情**（详情默认折叠或仅 console）。
-4. Agent 失败：时间线内保留失败节点 + 顶部/行内可「重试本轮」或「新建会话」——与 kimi「失败可感知、可继续」一致。
+Canvas 当前支持：单选、Shift/Cmd/Ctrl 多选、移动端显式多选、框选、Section 选择、平移、2% 到 400% 缩放、fit/聚焦选择、Frame/Section 拖拽、键盘微调、复制、归档、编组/取消编组、Section 重命名、右键菜单和对象级 Undo/Redo。每个 Frame 使用实际设计尺寸和 live iframe；双击/Enter 打开的交互预览保留 desktop/tablet/mobile 切换、源码、下载、刷新与新窗口能力。
 
-### 11.3 用户交互清单（重构时逐项勾）
+Canvas mutation 由 Server 拥有。Web 提交带 `updatedAt` 的对象引用和 UUID request ID；RuntimeStore 在同一事务中校验 session ownership、对象新鲜度和命令语义，保存 before/after patch 并发出 Frame/Section event。Undo/Redo 只有在当前投影仍匹配预期 patch 时才执行，避免覆盖后续 Agent 或浏览器操作。
 
-**会话与聊天**
+## 12. 已知边界
 
-- [ ] 无会话空态 → CTA「新建设计」
-- [ ] 创建/删除/重命名（若有）有成功与失败反馈；删除需确认
-- [ ] 发送中不可重复提交；Stop 明确可用且失败有提示
-- [ ] 历史消息加载失败可重试，不留永久空白
+已实现的第一阶段不等于完整 Figma。以下仍是后续工作：
 
-**Agent 执行**
+- `PrototypeEdge` 和演示模式；
+- 自动对齐/整理、Section 折叠和独立归档箱；
+- 大规模 Canvas iframe 虚拟化或截图缩略图；
+- 多 Server、多租户、远程对象存储；
+- Artifact Store 文件名 `canvas-revisions.ts` 的纯命名迁移。
 
-- [ ] 运行中时间线有进行态；完成/失败/取消三态可区分
-- [ ] 工具失败不整页崩（ErrorBoundary 已有则保持；feature 内错误就地展示）
-- [ ] AskUserQuestion：提交中 loading；失败可再提交；关闭/跳过策略写清
-
-**画布**
-
-- [ ] 无页面：空态说明「生成后将显示在这里」而非死白
-- [ ] 页面加载/渲染失败：单页错误态，不影响其它页
-- [ ] 缩放/平移操作可恢复（如 fit）；极端缩放下不卡死
-
-**Skills / 设置**
-
-- [ ] 安装/卸载中有 pending 态；失败可重试
-- [ ] 设置保存成功/失败明确；非法配置拦在提交前
-
-**全局**
-
-- [ ] 网络断开或 server 未起：首屏可读提示（如何启动 `pnpm dev`），不是无限转圈
-- [ ] 移动端侧栏/画布开关不丢当前会话上下文
-
-### 11.4 嵌入里程碑（避免「以后再补」）
-
-| 里程碑 | 必须顺带交付的体验 |
-| --- | --- |
-| **M1** | `AppErrorBody` 契约；消灭主路径吞错；list/send/stop/delete 用户向 toast；持久化恢复后的「加载中」 |
-| **M2** | Agent 失败 / 停止 / SSE 断线事件稳定；`code → 文案` 映射集中一处（shared 或 web/shared） |
-| **M3** | 各 feature 空态 + 加载态 + 危险确认；按钮态收口；ErrorBoundary 按域保留 |
-
-### 11.5 明确不做（防范围膨胀）
-
-- 不上完整设计系统 / 组件库重写
-- 不上多语言框架（可硬编码中文友好文案）
-- 不追求与 kimi 像素级 UI 一致
-- 不做复杂 undo 栈（除非产品后续单独立项）；删除确认足够
-
-### 11.6 实施口令（给执行重构的 Agent / 人）
-
-> 每改一个接口或界面：**错误谁看见、空的时候看什么、忙的时候能不能点、坏的时候怎么恢复。**  
-> 四问都有答案再合入；只改目录结构不算完成。
+这些能力不能通过恢复旧 Page/version/restore 模型实现。

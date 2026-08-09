@@ -6,7 +6,7 @@ Walk a design and identify the reusable components hidden inside it; emit a comp
 
 ## Phase 1: Identify the surface
 
-Determine what to walk — a single design file, a multi-page flow, or a whole project. Read all relevant files and build a mental model of the visual vocabulary in use.
+Determine the surface explicitly in scope — a single design, a multi-page flow, or a supplied collection. Use the authorized task context to build a mental model of the visual vocabulary in use.
 
 ## Phase 2: Walk the design and inventory
 
@@ -45,8 +45,8 @@ Flag these as part of the deliverable — they're the work needed to turn the de
 - **Missing variants** — e.g., delete actions in the design but no destructive button
 - **Off-scale values** — spacing or sizes outside the established token scale; snap them
 
-## Phase 5: Emit and hand off
+## Phase 5: Present and hand off
 
-Write the inventory to a file (e.g., `component-inventory.md`), one section per component, structured as above — a doc the user can hand to a developer. Optionally render a "component library" page showing each component with its variants and states (the `design_canvas.jsx` starter works for the grid).
+Present the inventory in the format the user requested, one section per component and structured as above. Do not create an additional process or reasoning document unless the user explicitly asks for one. When a visual component-library view is part of the requested deliverable, show each component with its variants and states.
 
-Then suggest next steps: `design-system-extract` for tokens if not already done, building the library as real code, `polish-pass` on the components, or `make-tweakable` on the library. Summarize: components inventoried by category, inconsistencies and gaps flagged, output file path, recommended next step.
+Then suggest next steps: token extraction if not already done, building the library as real code, a polish review on the components, or making meaningful variants adjustable. Summarize: components inventoried by category, inconsistencies and gaps flagged, and the recommended next step.

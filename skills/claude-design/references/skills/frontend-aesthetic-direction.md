@@ -4,7 +4,7 @@ Establish an aesthetic direction (typography, color, density, mood, component st
 
 ## Phase 1: Confirm there's truly no existing context
 
-Double-check: no brand guide, no existing app or product to match, no reference site the user wants to mimic, no partial design system in the codebase. If any exist, **stop and use them** — aesthetic direction is for true greenfield. If the user has a brand and forgot to attach it, ask for it before proceeding.
+Determine from the current task context whether a brand guide, existing product, reference design, or partial design system is already available. Use only material explicitly supplied or authorized for this task; do not seek additional sources. If relevant context exists, **stop and use it** — aesthetic direction is for true greenfield. If the user says a brand exists but has not supplied it, ask before proceeding.
 
 ## Phase 2: Discover the intent
 
@@ -50,21 +50,19 @@ Real photography (Unsplash, brand, stock), professional illustration, icons from
 
 Quiet (transitions on state changes only, 200ms ease), expressive (entrance animations, scroll-driven reveals), or playful (springs, micro-interactions on hover). Commit to one mode — mixed motion feels unintentional.
 
-## Phase 4: Document the direction
+## Phase 4: State the direction
 
-Write the direction into the file — a comment block at the top of the source AND a visible "design system summary" in the rendered output, like a junior designer showing their thinking:
+Summarize the chosen direction for the user before applying it broadly:
 
-```
-/* Aesthetic direction:
- * Editorial / serious / spacious.
- * - Type: Tiempos Headline (display) + Söhne (body). Free alt: GT Sectra → Albert Sans.
- * - Color: cool-neutral. #FAFAFA bg / #1A1A1A text. Brand: oklch(55% 0.18 250) deep blue. No accent.
- * - Density: loose. 8px scale, generous padding.
- * - Radius: 4px. No shadow — borders only.
- * - Components: ghost buttons; filled for primary CTA only.
- * - Imagery: real photography, full-bleed.
- * - Motion: quiet. 200ms ease, no entrance animations.
- */
+```text
+Aesthetic direction: editorial, serious, spacious
+Type: Tiempos Headline (display) + Söhne (body); free alternative: Albert Sans
+Color: cool-neutral; #FAFAFA background, #1A1A1A text, deep-blue primary, no accent
+Density: loose; 8px scale and generous padding
+Radius and elevation: 4px, borders only
+Components: ghost by default; filled primary CTA
+Imagery: real photography, full-bleed
+Motion: quiet; 200ms state transitions, no entrance animation
 ```
 
 ## Phase 5: Apply, test, and keep consistent

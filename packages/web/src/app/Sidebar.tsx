@@ -263,7 +263,7 @@ function SessionMonogram({ session }: { session: ChatSession }) {
     const clean = session.title.trim().replace(/^[^\p{L}\p{N}]+/u, '')
     return (clean.charAt(0) || 'D').toUpperCase()
   }, [session.title])
-  const running = session.status === 'running'
+  const running = session.activity === 'running'
 
   return (
     <span
@@ -280,20 +280,17 @@ function SessionMonogram({ session }: { session: ChatSession }) {
 
 /** 会话状态徽章：busy 脉冲；失败红点；user_stop 不显示「出错」 */
 function SessionStatusBadge({ session }: { session: ChatSession }) {
-  if (session.status === 'running') {
+  if (session.activity === 'running') {
     return (
       <span className="text-[10px] font-medium text-[var(--color-accent-subtle-fg)]" aria-label="运行中">执行中</span>
     )
   }
-  if (session.status === 'error' || session.endedReason === 'watchdog'
-    || session.endedReason === 'api_error'
-    || session.endedReason === 'agent_error'
-    || session.endedReason === 'start_failed') {
+  if (session.lastResult?.outcome === 'error') {
     return (
       <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-state-danger-fg)]" aria-label="出错" />
     )
   }
-  // user_stop / shutdown / zombie_healed / success / idle → 无指示器
+  // Successful, stopped, and interrupted sessions have no error indicator.
   return null
 }
 

@@ -12,7 +12,7 @@ A design system reconstruction of **Nerv** — a futuristic, high-contrast monit
 
 - **Foundations** — dual-theme color tokens, three named font families, a single exported radius token of `26.4px`, a base spacing token of `4.48px`, and a subtle shadow system built around `0px 2px 6px`.
 - **Components** — 6 documented component families: Button, Card, Table, Chart, Navigation, and Sidebar.
-- **Sample UI** — component previews are present in `preview/`; the orchestration summary also declares a dashboard kit target for `ui_kits/dashboard/index.html`.
+- **Sample UI** — component previews and the dashboard kit are bundled in `preview/` and `ui_kits/dashboard/index.html`.
 
 ## CONTENT FUNDAMENTALS
 
@@ -57,7 +57,7 @@ Overall, the color vibe is not enterprise-neutral. It is dark neon editorial: ho
 
 Nerv uses **Geist** as the primary interface face through `--font-sans`, with the fallback stack `ui-sans-serif, sans-serif, system-ui`. Geist is a good fit for the brand because it keeps labels crisp and modern without introducing humanist softness. **Aleo** is exported as `--font-serif`, giving the system a controlled serif contrast that can be reserved for special numerics, editorial callouts, or intelligence-summary moments where the dashboard wants a slightly more authored tone. **Roboto Mono** is the dedicated technical face, clearly intended for code-like readouts, node IDs, numeric telemetry, or tabular values that benefit from fixed character rhythm.
 
-The available token package does not expose explicit typography scale tokens for size, weight, or line-height: `/workspace/.design_library/Nerv/css.json` shows empty `size`, `weight`, and `lineHeight` groups. That absence matters. It means the library defines family and tone, but not a complete typographic ramp. In practice, the copy samples and component set point to compact dashboard sizing rather than oversized display typography. Labels are short, metrics are expected to be high-contrast, and the mono face should be used selectively for precision moments rather than for full paragraphs.
+The available token package does not expose explicit typography scale tokens for size, weight, or line-height: `css.json` shows empty `size`, `weight`, and `lineHeight` groups. That absence matters. It means the library defines family and tone, but not a complete typographic ramp. In practice, the copy samples and component set point to compact dashboard sizing rather than oversized display typography. Labels are short, metrics are expected to be high-contrast, and the mono face should be used selectively for precision moments rather than for full paragraphs.
 
 For substitution, **Geist** can fall back to **Inter** when unavailable without materially changing the system's sharpness. **Aleo** can fall back to **Source Serif 4** or a comparable contemporary serif for isolated emphasis moments. **Roboto Mono** can fall back to **JetBrains Mono** or the generic `monospace` stack while preserving the intended technical cadence.
 
@@ -69,8 +69,8 @@ Because the token export contains only the base unit and derived aliases, spacin
 
 ### Radius
 
-- **`26.4px`** — the canonical exported radius token in `/workspace/.design_library/Nerv/css.json`; it defines the system's softened shell language across cards, buttons, and major panels.
-- **`13.2px`** — implementation helper exposed as `--radius-sm` in `/workspace/.design_library/Nerv/colors_and_type.css`; derived from the source token rather than exported independently.
+- **`26.4px`** — the canonical exported radius token in `css.json`; it defines the system's softened shell language across cards, buttons, and major panels.
+- **`13.2px`** — implementation helper exposed as `--radius-sm` in `colors_and_type.css`; derived from the source token rather than exported independently.
 - **`19.8px`** — implementation helper exposed as `--radius-md`; also derived, not a native source token.
 
 This radius strategy is what keeps Nerv from becoming purely brutalist. The colors are severe and the copy is terse, but the corners are notably rounded. That contrast creates a silhouette that feels futuristic rather than militaristic: hard data, soft edge geometry.
@@ -105,7 +105,7 @@ The philosophy is clear: elevation should clarify stacking order, not soften the
 
 ### Iconography
 
-- No icon assets are present in the current workspace snapshot, so the visual language has to be inferred from the dashboard tone rather than from a supplied icon set.
+- Bundled icon assets live under `assets/icons/`; use them when an icon is needed so the output stays aligned with the reconstructed source.
 - The brand supports sharp, technical iconography: line-based marks, compact status glyphs, and geometric wayfinding symbols will fit the system best.
 - Avoid playful rounded pictograms or overly detailed skeuomorphic icons; they would conflict with the terse copy and dense paneling.
 
@@ -133,13 +133,12 @@ The philosophy is clear: elevation should clarify stacking order, not soften the
 - `components/navigation.json` — top and section navigation patterns for dashboard wayfinding.
 - `components/sidebar.json` — sidebar-specific anatomy and active-state hierarchy.
 - `preview/` — component preview HTML pages for the documented families.
-- `ui_kits/dashboard/index.html` — declared dashboard kit target in the orchestration summary; not present in the current workspace snapshot.
-- `SKILL.md` — companion agent manifest in a full library build; not included in this task snapshot.
+- `ui_kits/dashboard/index.html` — bundled dashboard kit reference for layout, hierarchy, and density.
+- `SKILL.md` — bundled agent manifest with runtime usage rules.
 
 ## Caveats / known substitutions
 
 1. **Geist**, **Aleo**, and **Roboto Mono** may not be installed in every runtime environment. Substitute **Inter** for Geist, **Source Serif 4** for Aleo, and **JetBrains Mono** or `monospace` for Roboto Mono when necessary.
 2. **Component structures are partly inferred.** The source warning states: "Source file provided tokens only; component structures were inferred from the token system and dashboard scope."
 3. **Typography ramp data is incomplete.** The current token export does not include explicit size, weight, or line-height tokens, so only font-family intent can be documented with certainty.
-4. **Icon assets are missing.** No `assets/` icon package is present in the current workspace snapshot, so icon style guidance is inferred from the palette and product type rather than from source files.
-5. **The dashboard UI kit is declared but absent.** `ui_kits/dashboard/index.html` appears in the orchestration summary but is not present in `/workspace/.design_library/Nerv/` at the time of writing.
+4. **Icon assets are bundled under `assets/icons/`.** Prefer those files when an icon is needed so the output remains aligned with the reconstructed source; do not substitute a third-party icon CDN.

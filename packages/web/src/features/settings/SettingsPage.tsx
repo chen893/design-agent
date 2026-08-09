@@ -12,10 +12,9 @@ interface Props {
 const DEFAULT_SETTINGS: AppSettings = {
   model: 'sonnet',
   apiBaseUrl: '',
-  apiToken: '',
+  apiTokenConfigured: false,
   effortLevel: 'high',
   alwaysThinking: true,
-  apiTimeoutMs: '300000',
 }
 
 /** 与 design-system input 对齐：高度 / 内边距由 data-component 管，这里只补宽度 */
@@ -26,6 +25,8 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [showToken, setShowToken] = useState(false)
+  const [apiToken, setApiToken] = useState('')
+  const [clearApiToken, setClearApiToken] = useState(false)
   const dialogRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
 
@@ -33,7 +34,12 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
     if (!open) return
     setLoading(true)
     api.getSettings()
-      .then(setSettings)
+      .then((next) => {
+        setSettings(next)
+        setApiToken('')
+        setClearApiToken(false)
+        setShowToken(false)
+      })
       .catch(err => showToast('error', `加载配置失败: ${err.message}`))
       .finally(() => setLoading(false))
   }, [open])
@@ -81,7 +87,18 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
   async function handleSave() {
     setSaving(true)
     try {
-      await api.saveSettings(settings)
+      const replacement = apiToken.trim()
+      await api.saveSettings({
+        model: settings.model,
+        apiBaseUrl: settings.apiBaseUrl,
+        effortLevel: settings.effortLevel,
+        alwaysThinking: settings.alwaysThinking,
+        apiToken: clearApiToken
+          ? { action: 'clear' }
+          : replacement
+            ? { action: 'replace', value: replacement }
+            : { action: 'keep' },
+      })
       showToast('success', '配置已保存')
       handleClose()
     } catch (err) {
@@ -139,7 +156,10 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
               <Field label="模型" hint="Claude Code 内置 preset（sonnet / haiku / opus）">
                 <select
                   value={settings.model}
-                  onChange={(e) => setSettings(s => ({ ...s, model: e.target.value }))}
+                  onChange={(e) => setSettings(s => ({
+                    ...s,
+                    model: e.target.value as AppSettings['model'],
+                  }))}
                   aria-label="模型"
                   data-component="input"
                   className={controlClass}
@@ -153,7 +173,10 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
               <Field label="推理强度" hint="影响思考深度与耗时">
                 <select
                   value={settings.effortLevel}
-                  onChange={(e) => setSettings(s => ({ ...s, effortLevel: e.target.value }))}
+                  onChange={(e) => setSettings(s => ({
+                    ...s,
+                    effortLevel: e.target.value as AppSettings['effortLevel'],
+                  }))}
                   aria-label="推理强度"
                   data-component="input"
                   className={controlClass}
@@ -207,7 +230,14 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
                 />
               </Field>
 
-              <Field label="API Token" hint="用于调用模型服务的密钥">
+              <Field
+                label="API Token"
+                hint={clearApiToken
+                  ? '保存后清除已配置的 Token'
+                  : settings.apiTokenConfigured
+                    ? '已配置；留空会保留原 Token'
+                    : '尚未配置'}
+              >
                 <div className="relative">
                   <input
                     type={showToken ? 'text' : 'password'}
@@ -215,9 +245,12 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
                     autoComplete="off"
                     spellCheck={false}
                     aria-label="API Token"
-                    value={settings.apiToken}
-                    onChange={(e) => setSettings(s => ({ ...s, apiToken: e.target.value }))}
-                    placeholder="sk-…"
+                    value={apiToken}
+                    onChange={(e) => {
+                      setApiToken(e.target.value)
+                      setClearApiToken(false)
+                    }}
+                    placeholder={settings.apiTokenConfigured ? '已配置，输入新值以替换' : '输入 Token'}
                     data-component="input"
                     className={`${controlClass} settings-token-input`}
                   />
@@ -233,26 +266,20 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
                       : <Eye size={14} strokeWidth={1.75} aria-hidden="true" />}
                   </button>
                 </div>
+                {settings.apiTokenConfigured ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setApiToken('')
+                      setClearApiToken((value) => !value)
+                    }}
+                    className="mt-2 text-[12px] text-[var(--color-state-danger-fg)] hover:underline focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
+                  >
+                    {clearApiToken ? '保留已保存 Token' : '清除已保存 Token'}
+                  </button>
+                ) : null}
               </Field>
 
-              <Field label="API 超时（毫秒）" hint="建议 300000（5 分钟）">
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  name="apiTimeoutMs"
-                  autoComplete="off"
-                  aria-label="API 超时毫秒"
-                  min={10000}
-                  max={7200000}
-                  step={1000}
-                  spellCheck={false}
-                  value={settings.apiTimeoutMs}
-                  onChange={(e) => setSettings(s => ({ ...s, apiTimeoutMs: e.target.value }))}
-                  placeholder="300000"
-                  data-component="input"
-                  className={`${controlClass} tabular-nums`}
-                />
-              </Field>
             </div>
           )}
         </div>

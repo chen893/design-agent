@@ -59,7 +59,8 @@ Start with `library-consumption.json` when consuming this package from another p
 - Component contracts are medium-confidence implementation contracts for the current package. Validate against rendered previews before treating them as final design intent.
 - UI kit pages are visual showcases. Low `previewClassReuseRate` or `componentUsageBasis: "semantic-fallback"` means the page is weak component reuse evidence even when it is visually useful.
 - Legacy preview-shell CSS has been removed from the consumption contract. Preview-only layout helpers are inline in `preview/component-*.html`; stable atoms live in `components.css`.
-- Component sections in `components.css` mirror preview marker blocks. The extraction script is not shipped in this package, so do not claim a fresh regeneration unless the extraction path is available and verified.
+- Component sections in `components.css` mirror preview marker blocks. Treat this checked-in output as read-only during a design task; updates belong to the repository maintenance pipeline.
+- Showcase HTML may retain source-specific CSS selectors for visual fidelity. These selectors are internal presentation details, not runtime APIs, tool names, or permission instructions.
 
 ## Authoring Rules
 

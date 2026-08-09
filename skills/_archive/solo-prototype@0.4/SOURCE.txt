@@ -1,5 +1,0 @@
-Upstream: https://github.com/Trystan-SA/claude-design-system-prompt
-Integrated into solo-prototype@0.4 as:
-  references/system-prompt.md   ← claude/system-prompt.md (host-adapted)
-  references/skills/*.md        ← claude/skills/*.md (Sub-Agent → sequential)
-Canvas engineering (script/, templates/, file-specs/) from solo-prototype@0.3 lineage.

@@ -39,7 +39,6 @@ export interface ToolDisplay {
 export function getToolDisplay(toolName: string, input: Record<string, unknown>): ToolDisplay {
   const filePath = (input.file_path || input.filePath) as string | undefined
   const path = input.path as string | undefined
-  const command = (input.command || input.cmd) as string | undefined
   const pattern = input.pattern as string | undefined
   const include = input.include as string | undefined
   const description = input.description as string | undefined
@@ -97,14 +96,6 @@ export function getToolDisplay(toolName: string, input: Record<string, unknown>)
         subtitleFull: shortDisplayPath(path) || path,
         args: args.length ? args : undefined,
       }
-    }
-    case 'RunCommand':
-    case 'Bash': {
-      const cmd = (command || '').replace(/\/Users\/[^\s]+/g, (p) => {
-        const short = shortDisplayPath(p)
-        return short || p.split('/').slice(-2).join('/')
-      })
-      return { title: '命令', subtitle: cmd || undefined, subtitleFull: cmd || undefined }
     }
     case 'Skill':
       return { title: (input.name as string) || '技能' }

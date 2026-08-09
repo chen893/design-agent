@@ -30,6 +30,7 @@ export interface GenerateImageRequest {
   aspectRatio?: MiniMaxAspectRatio
   promptOptimizer?: boolean
   role?: string
+  signal?: AbortSignal
 }
 
 export interface GenerateImageResult {
@@ -69,13 +70,14 @@ export function resolveImageProviderId(env: NodeJS.ProcessEnv = process.env): Im
   return hasMiniMaxImageCredentials(env) ? 'minimax' : 'placeholder'
 }
 
-async function writePlaceholder(outputPath: string, prompt: string): Promise<GenerateImageResult> {
+async function writePlaceholder(outputPath: string, prompt: string, signal?: AbortSignal): Promise<GenerateImageResult> {
+  signal?.throwIfAborted()
   const { bytes, format } = loadPlaceholderBytes(outputPath)
   if (bytes.length < MIN_ASSET_BYTES) {
     throw new Error(`placeholder asset too small (${bytes.length}B); need ≥ ${MIN_ASSET_BYTES}B`)
   }
   await mkdir(dirname(outputPath), { recursive: true })
-  await writeFile(outputPath, bytes)
+  await writeFile(outputPath, bytes, { signal })
   console.warn(
     `[image-provider] placeholder (${format}, ${bytes.length}B) → ${outputPath}`
     + ` (set IMAGE_PROVIDER=minimax + MINIMAX_API_KEY in .env for real images; prompt=${prompt.slice(0, 80)})`,
@@ -100,7 +102,7 @@ export async function generateDesignImage(
   const provider = resolveImageProviderId(env)
 
   if (provider === 'placeholder') {
-    return writePlaceholder(req.outputPath, req.prompt)
+    return writePlaceholder(req.outputPath, req.prompt, req.signal)
   }
 
   if (provider === 'minimax') {
@@ -108,7 +110,7 @@ export async function generateDesignImage(
       console.error(
         '[image-provider] IMAGE_PROVIDER=minimax but MINIMAX_API_KEY is missing/empty in .env — falling back to placeholder',
       )
-      const ph = await writePlaceholder(req.outputPath, req.prompt)
+      const ph = await writePlaceholder(req.outputPath, req.prompt, req.signal)
       return {
         ...ph,
         note: 'IMAGE_PROVIDER=minimax but MINIMAX_API_KEY is not set in repo-root .env. Wrote placeholder. Uncomment/set MINIMAX_API_KEY and restart server.',
@@ -120,6 +122,7 @@ export async function generateDesignImage(
         outputPath: req.outputPath,
         aspectRatio: req.aspectRatio,
         promptOptimizer: req.promptOptimizer,
+        signal: req.signal,
       })
       return {
         outputPath: r.outputPath,
@@ -129,12 +132,13 @@ export async function generateDesignImage(
         requestId: r.requestId,
       }
     } catch (e) {
+      if (req.signal?.aborted) throw e
       const message = (e as Error).message || String(e)
       console.error('[image-provider] minimax failed, using placeholder:', message)
-      const ph = await writePlaceholder(req.outputPath, req.prompt)
+      const ph = await writePlaceholder(req.outputPath, req.prompt, req.signal)
       return { ...ph, note: `minimax failed: ${message}; wrote placeholder` }
     }
   }
 
-  return writePlaceholder(req.outputPath, req.prompt)
+  return writePlaceholder(req.outputPath, req.prompt, req.signal)
 }

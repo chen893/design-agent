@@ -3,7 +3,11 @@
  * No truncation of text/reasoning; UI may truncate for display.
  */
 import { randomUUID } from 'node:crypto'
-import type { Part, ToolPart, ToolState } from '@design-agent/shared'
+import type {
+  AgentPart,
+  AgentToolPart,
+  AgentToolState,
+} from '@design-agent/shared'
 
 /** 剥离模型偶发泄漏的 think 标记；清洗后为空则视为不可展示。 */
 export function sanitizeAgentVisibleText(text: string): string {
@@ -13,11 +17,20 @@ export function sanitizeAgentVisibleText(text: string): string {
     .trim()
 }
 
+/** Remove internal tool-retry guidance before it reaches persisted runtime state. */
+export function sanitizePublicToolError(text: string): string {
+  const withoutRuntimeGuidance = text.replace(
+    /<runtime-correction>[\s\S]*?<\/runtime-correction>/gi,
+    '',
+  )
+  return sanitizeAgentVisibleText(withoutRuntimeGuidance).slice(0, 2_000) || '工具执行失败'
+}
+
 export function buildTextPart(
   text: string,
   parentToolUseId?: string | null,
   id?: string,
-): Part | null {
+): AgentPart | null {
   const cleaned = sanitizeAgentVisibleText(text)
   if (!cleaned) return null
   return {
@@ -33,7 +46,7 @@ export function buildReasoningPart(
   parentToolUseId?: string | null,
   id?: string,
   timing?: { startedAt?: number; endedAt?: number },
-): Part | null {
+): AgentPart | null {
   const cleaned = sanitizeAgentVisibleText(thinking)
   if (!cleaned) return null
   return {
@@ -50,7 +63,7 @@ export function buildToolPart(
   block: Record<string, unknown>,
   parentToolUseId?: string | null,
   id?: string,
-): ToolPart {
+): AgentToolPart {
   const name = (block.name as string) || 'unknown'
   const input = (block.input as Record<string, unknown>) || {}
   const toolUseId = (block.id as string) || randomUUID()
@@ -113,24 +126,24 @@ export function resolveToolResultStatus(
 }
 
 export function applyToolResultToPart(
-  part: ToolPart,
+  part: AgentToolPart,
   block: Record<string, unknown>,
   isError: boolean,
-): ToolPart {
+): AgentToolPart {
   const resultText = extractToolResultText(block)
   const status = resolveToolResultStatus(part.name, isError, resultText)
   const output = extractToolResultOutput(block)
   const input = part.state.input
-  const state: ToolState =
+  const state: AgentToolState =
     status === 'error'
-      ? { status: 'error', input, error: resultText.slice(0, 2000) || '工具执行失败', output }
+      ? { status: 'error', input, error: sanitizePublicToolError(resultText) }
       : status === 'stopped'
         ? { status: 'stopped', input }
       : { status: 'completed', input, output }
   return { ...part, state }
 }
 
-export function withToolProgress(part: ToolPart, progress: string): ToolPart {
+export function withToolProgress(part: AgentToolPart, progress: string): AgentToolPart {
   const input = part.state.input
   if (part.state.status === 'completed' || part.state.status === 'error' || part.state.status === 'stopped') {
     return part

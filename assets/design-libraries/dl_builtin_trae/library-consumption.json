@@ -77,7 +77,7 @@
   "uikitConstraints": {
     "maxShellWidth": 1184,
     "fluidInnerComponents": true,
-    "warningForDownstream": "ui_kits/* are SHOWCASES capped at 1184px per design-library-creator skill spec. They render with whitespace on canvases > 1184px. For real product pages, follow downstreamScenarios.buildFullPageCustomCanvas."
+    "warningForDownstream": "ui_kits/* are SHOWCASES capped at 1184px by the bundled design-library contract. They render with whitespace on canvases > 1184px. For real product pages, follow downstreamScenarios.buildFullPageCustomCanvas."
   },
   "recommendedReadOrder": [
     "README.md (especially 'Downstream Consumption Guide' section)",

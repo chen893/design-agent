@@ -626,11 +626,9 @@
 }
 
 /* ═══════════════════════════════════════════════════════════════
-   Yuanli-Prefixed Aliases
-   solo-design 的 fill-html-head.mjs 在页面 body 中引用变量时
-   会自动添加 --yuanli- 前缀（如 var(--yuanli-color-sidebar)），
-   但 theme-vars 中定义的变量名无此前缀（如 --color-sidebar）。
-   以下别名确保两种引用方式都能正确解析。
+   Yuanli-Prefixed Semantic Aliases
+   Stable --yuanli- aliases provide portable semantic token names
+   for downstream consumers (for example, var(--yuanli-color-sidebar)).
    ═══════════════════════════════════════════════════════════════ */
 :root {
   /* ── Color Scales ── */

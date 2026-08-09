@@ -43,7 +43,7 @@
       ],
       "copyable": false,
       "purpose": "Page-level visual showcase and component-composition evidence.",
-      "downstreamRule": "Read UIKit pages for structure and product patterns, but do not copy the outer .uikit-shell/app-shell/solo shell as a production page template. Use component previews for reusable markup."
+      "downstreamRule": "Read UIKit pages for structure and product patterns, but do not copy the outer .uikit-shell/app-shell shell as a production page template. Use component previews for reusable markup."
     }
   },
   "iconUsage": {

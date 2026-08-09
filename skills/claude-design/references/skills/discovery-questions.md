@@ -28,23 +28,18 @@ Problem-specific examples:
 
 - **Deck:** audience and knowledge level; time budget / slide count; tone; speaker notes; existing source material?
 - **Landing page:** desired user action; primary persona; references admired or rejected; mobile-first or desktop-first?
-- **Prototype:** flow and screens; hi-fi or mid-fi; device frame; goal state; sample data?
+- **Prototype:** flow and screens; hi-fi or mid-fi; target device; goal state; sample data?
 - **Brand / aesthetic:** three adjectives; admired designs (and what specifically); off-limits; industry context?
 
 Size the round to the ambiguity: a genuinely open brief may warrant ~10 questions; a half-specified one may need only 3–4. Never pad the round to hit a number — a question whose answer wouldn't change what you build is noise.
 
 ## Phase 4: Format the question round
 
-Use the `questions_v2` tool — it renders native form components the user answers in a structured way. Per question:
+Ask the questions in one concise, structured round. Prefer clear options when the tradeoffs are known, include a freeform path for context that does not fit those options, and let the user delegate minor choices. Order questions from highest to lowest design impact and keep each prompt short.
 
-- **Prefer multiple choice**; always include "Explore a few options" and "Decide for me" as escape hatches, plus "Other" for open-ended fallback
-- **SVG options** for visual choices (layout, icon style, color swatch, mood); **sliders** for numeric ranges (generous bounds); **file-pickers** for assets; **freeform** for genuinely open questions
+## Phase 5: Confirm and proceed
 
-Order most-important-first — the form streams in, and the user can start answering before the rest loads. Keep titles short; subtitles are optional clarifications.
-
-## Phase 5: End the turn, then confirm
-
-`questions_v2` does not return an answer immediately — after calling it, **end your turn**. Don't anticipate answers and proceed. When answers come back, read all of them, then:
+When answers arrive, consider them together before proceeding:
 
 - Briefly recap the choices that most affect the design
 - Note answers you'd push back on (gently — the user is the manager)

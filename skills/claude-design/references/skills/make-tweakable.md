@@ -10,7 +10,7 @@ Confirm with the user — or propose and check — which aspects to expose: colo
 
 ## Phase 2: Design the tweak panel
 
-The panel lives inside the prototype, floating (typically bottom-right), semi-transparent with a subtle border, titled **"Tweaks"** to match the toolbar toggle. Use the right control per value type: color picker for colors; dropdown or button group for fonts and variants; slider with sensible min/max for numbers; toggle for booleans; text input for copy. Keep controls compact — a narrow stacked column beats a sprawling panel.
+The panel lives inside the page, floating (typically bottom-right), semi-transparent with a subtle border, and titled **"Tweaks"**. Include a compact page control to show or hide it. Use the right control per value type: color picker for colors; dropdown or button group for fonts and variants; slider with sensible min/max for numbers; toggle for booleans; text input for copy. Keep controls compact — a narrow stacked column beats a sprawling panel.
 
 ## Phase 3: Wire up the live updates
 
@@ -22,42 +22,33 @@ document.documentElement.style.setProperty('--tweak-primary', newColor);
 
 For non-CSS values (copy, layout variants, feature flags), use JS state with re-render or DOM manipulation.
 
-## Phase 4: Implement the host protocol
+## Phase 4: Keep the controls self-contained
 
-The host environment exposes a toolbar toggle for the tweak panel. **Order matters** — if you announce availability before the listener exists, the host's activate message lands on nothing and the toggle silently does nothing:
+Use ordinary page event handlers to open and close the panel and update values. Store tweak values in one state object so reset, import, or export behavior can be added without coupling the controls to the rest of the page.
 
-1. **Register a `message` listener on `window` first:**
-   - `{type: '__activate_edit_mode'}` → show the Tweaks panel
-   - `{type: '__deactivate_edit_mode'}` → hide it
-2. **Then announce availability:**
-   ```js
-   window.parent.postMessage({type: '__edit_mode_available'}, '*')
-   ```
-3. **When a value changes, persist it** by posting back (partial updates are fine — only included keys are merged):
-   ```js
-   window.parent.postMessage({type: '__edit_mode_set_keys', edits: {primaryColor: '#FF6600'}}, '*')
-   ```
+## Phase 5: Persist values locally
 
-## Phase 5: Persist defaults on disk
-
-Wrap tweakable defaults in comment markers so the host can rewrite them:
+Define plain defaults and persist user changes with local page storage when reload persistence is useful:
 
 ```js
-const TWEAK_DEFAULTS = /*EDITMODE-BEGIN*/{
+const TWEAK_DEFAULTS = {
   "primaryColor": "#D97757",
   "fontSize": 16,
   "dark": false
-}/*EDITMODE-END*/;
+};
+
+const savedTweaks = JSON.parse(localStorage.getItem('design-tweaks') || 'null');
+const tweaks = {...TWEAK_DEFAULTS, ...savedTweaks};
 ```
 
-The block between markers **must be valid JSON** (double-quoted keys and strings), and there must be exactly one such block, inside an inline `<script>` in the root HTML file. The host merges edits into it and writes the file back, so changes survive reload.
+Persist after each meaningful change, and provide a reset action that restores `TWEAK_DEFAULTS`. Keep persistence optional when the prototype should start clean each time.
 
 ## Phase 6: Hide the controls when off
 
-With Tweaks toggled off, the panel is entirely hidden — not dimmed, not collapsed to a corner. This is non-negotiable: any visible edit-mode chrome makes the design look unfinished.
+With Tweaks turned off, the panel is entirely hidden — not dimmed or collapsed to a corner. The small show control may remain only when the user needs to reopen it; omit all tweak chrome from presentation or export modes.
 
 ## Phase 7: Verify and summarize
 
-In the preview: toggle the panel on/off via the toolbar; change each tweak and confirm it updates live; reload and confirm values persist; check the design reads as a finished artifact with the panel off.
+Toggle the panel with its page control; change each tweak and confirm it updates live; reload and confirm values persist when enabled; reset to defaults; check the design reads as a finished artifact with the panel off.
 
 Summarize: tweaks exposed and their value types, defaults, tweaks considered but excluded (and why), whether the set covers the user's exploration axes.

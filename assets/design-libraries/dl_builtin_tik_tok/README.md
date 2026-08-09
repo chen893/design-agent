@@ -7,35 +7,35 @@ name: "TikTok Design System"
 A design system reconstruction of **TikTok** — a social video platform built around short-form, creator-led media.
 The system is purpose-built for immersive mobile feed UI, lightweight web discovery cards, and editorial campaign surfaces that still feel native to the product.
 
-> "The sound of now, the look of tomorrow." — source copy from `/data/user/work/tiktok/orchestration-summary.json`
+> "The sound of now, the look of tomorrow." — source copy from the generation brief (source metadata is not bundled)
 
 ## Source
 
-- **Specification bundle:** structured-spec source captured in `orchestration-summary.json`, `css.json`, `components/index.json`, six component JSON files, six preview HTML files, and `ui_kits/app/index.html`
+- **Specification bundle:** structured-spec source captured during generation, with the bundled projections in `css.json`, `components/index.json`, six component JSON files, six preview HTML files, and `ui_kits/app/index.html`
 - **Artifact scope:** 16 generated artifacts covering foundations, component previews, component analysis, and one app UI kit
 - **Brand owner:** TikTok
 
 ## What this design system covers
 
 - **Foundations** — source token names such as `--tk-red`, `--tk-cyan`, `--video-bg`, `--font-display`, and `--font-sans`, plus semantic aliases like `--primary` and `--secondary`. All live in `colors_and_type.css` (`:root` = light, `.dark` = dark) and are mirrored in `css.json`.
-- **Icons** — 40 line SVGs in `/icons` (`stroke="currentColor"`, 2px stroke). This is the single icon source; the UI kit and components inline from here.
+- **Icons** — 40 line SVGs in `assets/icons/` (`stroke="currentColor"`, 2px stroke). This is the single icon source; the UI kit and components inline from here.
 - **Components** — 6 documented patterns spanning mobile navigation, action rails, content stacks, web video cards, and editorial covers
 - **Sample previews & UI kit** — 6 preview files in `preview/` and one interactive app prototype in `ui_kits/app/index.html`
 
 ### How to consume it
 
-This system can be used two ways, both built on the same foundation (`/icons` + `colors_and_type.css`):
+This system can be used two ways, both built on the same foundation (`assets/icons/` + `colors_and_type.css`):
 
 1. **By scene** — pick a scene archetype and follow its surface + component recipe.
 2. **By UI kit / components** — reuse the previews, component specs, and full app kit.
 
 | Scene archetype | Default surface (token) | Components | Reference |
 | :-- | :-- | :-- | :-- |
-| **Mobile feed** (short-video) | `--video-bg` `#0F0F12` | Mobile Top Tab / Right Rail / Bottom Info / Bottom Nav | `ui_kits/app/index.html`, `preview/{top-tab,right-rail,bottom-info,bottom-nav}.html` |
-| **Web discovery** | `--background` (`#FAFAFA` / `#0B0B10`) | Web Video Card + sidebar + trending rail | `preview/video-card.html` |
-| **Editorial** | black-on-white / white-on-black | Editorial Mag Cover | `preview/editorial-cover.html` |
+| **Mobile feed** (short-video) | `--video-bg` `#0F0F12` | Mobile Top Tab / Right Rail / Bottom Info / Bottom Nav | `ui_kits/app/index.html`, `preview/component-{top-tab,right-rail,bottom-info,bottom-nav}.html` |
+| **Web discovery** | `--background` (`#FAFAFA` / `#0B0B10`) | Web Video Card + sidebar + trending rail | `preview/component-video-card.html` |
+| **Editorial** | black-on-white / white-on-black | Editorial Mag Cover | `preview/component-editorial-cover.html` |
 
-Every preview links `colors_and_type.css` for color/type and pulls glyphs from `/icons`. To restyle the brand, edit the token in `colors_and_type.css` (the visual token editor in `linshi/` reads and writes back to this file); to change an icon, reference a different file in `/icons`.
+Every preview links `colors_and_type.css` for color/type and pulls glyphs from `assets/icons/`. The bundled library is read-only at runtime; copy the token file into the output project before changing it, and reference a different file in `assets/icons/` to swap an icon.
 
 ## CONTENT FUNDAMENTALS
 
@@ -114,7 +114,7 @@ There is no exported shadow token family in `css.json`, and the design language 
 
 ### Iconography
 
-- Icons ship as 40 line SVGs in `/icons` (e.g. `heart.svg`, `house.svg`, `circle-play.svg`, `user.svg`, `message-circle-more.svg`, `send-horizontal.svg`, `star.svg`), each with a 2px stroke and `stroke="currentColor"` so they inherit color from context.
+- Icons ship as 40 line SVGs in `assets/icons/` (e.g. `heart.svg`, `house.svg`, `circle-play.svg`, `user.svg`, `message-circle-more.svg`, `send-horizontal.svg`, `star.svg`), each with a 2px stroke and `stroke="currentColor"` so they inherit color from context.
 - The UI kit and component previews inline glyphs from this folder; do not substitute a different icon set or use textual stand-ins.
 - Size by use: inline 14-16, navigation 20-24, action rail 28-32, hero 40+.
 - Red is reserved for the heart/like emphasis, not for decorating every actionable icon.
@@ -122,19 +122,19 @@ There is no exported shadow token family in `css.json`, and the design language 
 
 ## Component Patterns
 
-- **Mobile Top Tab** — `preview/top-tab.html` and `components/mobile-top-tab.json`: three text-only tabs with a `1px` underline keep navigation almost invisible over video.
-- **Mobile Right Rail** — `preview/right-rail.html` and `components/mobile-right-rail.json`: avatar, engagement actions, and music disc stack vertically with `28-32px` icon sizing and a `20px` rhythm.
-- **Mobile Bottom Info** — `preview/bottom-info.html` and `components/mobile-bottom-info.json`: captions, hashtags, and audio metadata occupy a bottom-safe block that leaves room for the right rail.
-- **Mobile Bottom Nav** — `preview/bottom-nav.html` and `components/mobile-bottom-nav.json`: the five-item black bar centers the signature publish control with red-cyan offset layers.
-- **Web Video Card** — `preview/video-card.html` and `components/web-video-card.json`: a `9:16` shell with minimal overlays keeps metadata compact and media-first.
-- **Editorial Mag Cover** — `preview/editorial-cover.html` and `components/editorial-mag-cover.json`: a `4:3` editorial composition uses mono metadata, compressed display type, and highly selective accent words.
+- **Mobile Top Tab** — `preview/component-top-tab.html` and `components/top-tab.json`: three text-only tabs with a `1px` underline keep navigation almost invisible over video.
+- **Mobile Right Rail** — `preview/component-right-rail.html` and `components/right-rail.json`: avatar, engagement actions, and music disc stack vertically with `28-32px` icon sizing and a `20px` rhythm.
+- **Mobile Bottom Info** — `preview/component-bottom-info.html` and `components/bottom-info.json`: captions, hashtags, and audio metadata occupy a bottom-safe block that leaves room for the right rail.
+- **Mobile Bottom Nav** — `preview/component-bottom-nav.html` and `components/bottom-nav.json`: the five-item black bar centers the signature publish control with red-cyan offset layers.
+- **Web Video Card** — `preview/component-video-card.html` and `components/video-card.json`: a `9:16` shell with minimal overlays keeps metadata compact and media-first.
+- **Editorial Mag Cover** — `preview/component-editorial-cover.html` and `components/editorial-cover.json`: a `4:3` editorial composition uses mono metadata, compressed display type, and highly selective accent words.
 
 ## Index
 
 - `README.md` — this document
 - `colors_and_type.css` — combined CSS variables for color, typography, semantic surfaces, and descriptive type metrics
 - `css.json` — programmatic token export for colors, font families, and semantic roles
-- `icons/` — 40 line SVG icons (`stroke="currentColor"`) used by the UI kit and components
+- `assets/icons/` — 40 line SVG icons (`stroke="currentColor"`) used by the UI kit and components
 - `components/index.json` — component registry plus cross-component patterns
 - `components/*.json` — six per-component analysis files
 - `preview/` — six HTML previews for component inspection
@@ -147,5 +147,5 @@ There is no exported shadow token family in `css.json`, and the design language 
 3. **Source token naming is preserved intentionally.** `--tk-red`, `--tk-cyan`, and `--video-bg` should remain the preferred documentation names for brand identity, even though `--primary` and `--secondary` exist as semantic aliases.
 4. **Radius, spacing, and several size tokens remain partly descriptive rather than fully atomic.** The canonical spacing rhythm (`4, 8, 12, 16, 24, 32, 48, 64`) and radius logic (`2, 6, 8, 12, pill`) come from the structured summary; reusable CSS radius tokens are now available in `colors_and_type.css`, with `shell` constrained to UI kit framing.
 5. **Typography sizes and weights include range values.** Tokens such as `600-700`, `28-32`, `18-20`, and `14-15` are preserved as written instead of being falsely normalized into single hard values.
-6. **Icons are line-style SVGs in `/icons`.** The library ships 40 glyphs with `stroke="currentColor"` and a 2px stroke; the UI kit and previews inline real SVGs from this folder rather than textual stand-ins.
+6. **Icons are line-style SVGs in `assets/icons/`.** The library ships 40 glyphs with `stroke="currentColor"` and a 2px stroke; the UI kit and previews inline real SVGs from this folder rather than textual stand-ins.
 7. **No foundation shadow token set is exported.** Elevation behavior is therefore documented from the generated artifacts as a border-first, shadow-minimal system instead of a multi-level shadow scale.

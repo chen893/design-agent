@@ -17,13 +17,10 @@ export type ToolFailureDecision =
   | { action: 'stop'; count: number; reason: string }
 
 interface FailureRecord {
-  failureKey: string
-  callKey: string
-  toolName: string
+  operationKey: string
+  failedCallKeys: Set<string>
   count: number
   deniedCount: number
-  lastToolUseId: string
-  lastAt: number
   safeSummary: string
   stableReason: StableFailureReason
   lastErrorSummary: string
@@ -34,51 +31,66 @@ export interface ToolFailureGuardOptions {
   guideAt?: number
   denyAt?: number
   stopAt?: number
-  totalFailureLimit?: number
-  maxRecords?: number
+  maxTrackedOperations?: number
 }
 
 const DEFAULTS = {
   guideAt: 2,
   denyAt: 2,
   stopAt: 5,
-  totalFailureLimit: 12,
-  maxRecords: 256,
+  maxTrackedOperations: 128,
 } as const
+
+const OPERATION_TARGET_KEYS = [
+  'file_path',
+  'output_path',
+  'project',
+  'project_name',
+  'skill_id',
+  'taskId',
+] as const
 
 function stableJson(value: unknown): string {
   if (value === null || typeof value !== 'object') {
-    if (typeof value === 'string') {
-      return JSON.stringify(value.replace(/\s+/g, ' ').trim().slice(0, 2_048))
-    }
-    return JSON.stringify(value)
+    return JSON.stringify(value) ?? 'null'
   }
-  if (Array.isArray(value)) return `[${value.slice(0, 50).map(stableJson).join(',')}]`
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`
   const entries = Object.entries(value as Record<string, unknown>)
     .sort(([a], [b]) => a.localeCompare(b))
-    .slice(0, 50)
     .map(([key, child]) => `${JSON.stringify(key)}:${stableJson(child)}`)
   return `{${entries.join(',')}}`
 }
 
-function relevantInput(toolName: string, input: Record<string, unknown>): unknown {
-  const pick = (...keys: string[]) => Object.fromEntries(
-    keys.filter((key) => key in input).map((key) => [key, input[key]]),
-  )
-  if (toolName === 'Read' || toolName === 'Write') return pick('file_path')
-  if (toolName === 'Edit') return pick('file_path', 'old_string')
-  if (toolName === 'Grep') return pick('path', 'pattern')
-  if (toolName === 'Glob') return pick('path', 'pattern')
-  if (toolName === 'Bash') return pick('command')
-  return input
-}
-
 function digest(value: string): string {
-  return createHash('sha256').update(value).digest('hex').slice(0, 24)
+  return createHash('sha256').update(value).digest('hex')
 }
 
 export function computeToolCallKey(toolName: string, input: Record<string, unknown>): string {
-  return digest(`${toolName}:${stableJson(relevantInput(toolName, input))}`)
+  return digest(`${toolName}:${stableJson(input)}`)
+}
+
+function normalizedOperationValue(value: unknown): unknown {
+  return typeof value === 'string'
+    ? value.trim().replace(/\\/g, '/')
+    : value
+}
+
+/** Group retries by the resource or operation they affect, not incidental payload bytes. */
+export function computeToolOperationKey(
+  toolName: string,
+  input: Record<string, unknown>,
+): string {
+  const identity: Record<string, unknown> = {}
+  for (const key of OPERATION_TARGET_KEYS) {
+    if (input[key] !== undefined) identity[key] = normalizedOperationValue(input[key])
+  }
+
+  if (input.path !== undefined) identity.path = normalizedOperationValue(input.path)
+  if ((toolName === 'Glob' || toolName === 'Grep') && input.pattern !== undefined) {
+    identity.pattern = normalizedOperationValue(input.pattern)
+  }
+  if (Object.keys(identity).length === 0) return computeToolCallKey(toolName, input)
+  return digest(`${toolName}:${stableJson(identity)}`)
 }
 
 export function normalizeStableFailureReason(error: string): StableFailureReason {
@@ -100,7 +112,7 @@ function safeErrorSummary(error: string): string {
   return error.replace(/\s+/g, ' ').trim().slice(0, 300) || '未提供错误详情'
 }
 
-function correctionContext(record: FailureRecord): string {
+function correctionContext(record: FailureRecord, conclusion?: string): string {
   const nextStep: Record<StableFailureReason, string> = {
     path_not_found: '使用已有工具结果中的确切路径；如果目标应由本轮创建，先完成对应前置写入。',
     path_denied: '改用当前 workspace、当前 Skill 或已授权设计库中的路径；不要通过别名或路径变体重试。',
@@ -110,9 +122,12 @@ function correctionContext(record: FailureRecord): string {
     unknown: '根据错误正文改变相关输入、目标或执行方法；下一次调用必须与本次有实质差异。',
   }
   return [
+    '<runtime-correction>',
     `${record.safeSummary} 已以相同原因失败 ${record.count} 次。`,
     `最近错误：${record.lastErrorSummary}`,
     `下一步：${nextStep[record.stableReason]}`,
+    ...(conclusion ? [conclusion] : []),
+    '</runtime-correction>',
   ].join('\n')
 }
 
@@ -121,56 +136,48 @@ export class ToolFailureGuard {
   private readonly guideAt: number
   private readonly denyAt: number
   private readonly stopAt: number
-  private readonly totalFailureLimit: number
-  private readonly maxRecords: number
-  private readonly records = new Map<string, FailureRecord>()
+  private readonly maxTrackedOperations: number
   private readonly terminalToolUseIds = new Set<string>()
-  private totalFailures = 0
-  private stopped = false
+  private readonly failuresByOperation = new Map<string, FailureRecord>()
+  private stopDecision: Extract<ToolFailureDecision, { action: 'stop' }> | undefined
 
   constructor(options: ToolFailureGuardOptions = {}) {
     this.mode = options.mode ?? 'enforce'
     this.guideAt = options.guideAt ?? DEFAULTS.guideAt
     this.denyAt = options.denyAt ?? DEFAULTS.denyAt
     this.stopAt = options.stopAt ?? DEFAULTS.stopAt
-    this.totalFailureLimit = options.totalFailureLimit ?? DEFAULTS.totalFailureLimit
-    this.maxRecords = options.maxRecords ?? DEFAULTS.maxRecords
+    this.maxTrackedOperations = options.maxTrackedOperations ?? DEFAULTS.maxTrackedOperations
   }
 
   beforeUse(toolName: string, input: Record<string, unknown>, toolUseId: string): ToolFailureDecision {
     if (this.mode !== 'enforce') return { action: 'allow' }
-    if (this.stopped || this.totalFailures >= this.totalFailureLimit) {
-      this.stopped = true
-      return {
-        action: 'stop',
-        count: this.totalFailures,
-        reason: `工具已累计失败 ${this.totalFailures} 次，已停止本轮执行。请检查目标和前置条件后再继续。`,
-      }
-    }
+    if (this.stopDecision) return this.stopDecision
 
     const callKey = computeToolCallKey(toolName, input)
-    const record = this.mostRepeatedRecord(callKey)
-    if (!record || record.count < this.denyAt) return { action: 'allow' }
+    const operationKey = computeToolOperationKey(toolName, input)
+    const record = this.failuresByOperation.get(operationKey)
+    if (
+      !record
+      || record.count < this.denyAt
+      || !record.failedCallKeys.has(callKey)
+    ) return { action: 'allow' }
 
     const attempt = record.count + record.deniedCount + 1
     record.deniedCount += 1
-    record.lastToolUseId = toolUseId
-    record.lastAt = Date.now()
-    this.totalFailures += 1
     this.terminalToolUseIds.add(toolUseId)
 
-    if (attempt >= this.stopAt || this.totalFailures >= this.totalFailureLimit) {
-      this.stopped = true
-      return {
+    if (attempt >= this.stopAt) {
+      this.stopDecision = {
         action: 'stop',
         count: attempt,
-        reason: `${correctionContext(record)}\n相同调用已累计尝试 ${attempt} 次，已停止本轮执行。`,
+        reason: correctionContext(record, `相同调用已累计尝试 ${attempt} 次，已停止本轮执行。`),
       }
+      return this.stopDecision
     }
     return {
       action: 'deny',
       count: attempt,
-      reason: `${correctionContext(record)}\n相同调用已累计尝试 ${attempt} 次，本次不再执行。`,
+      reason: correctionContext(record, `相同调用已累计尝试 ${attempt} 次，本次不再执行。`),
     }
   }
 
@@ -185,42 +192,37 @@ export class ToolFailureGuard {
     this.terminalToolUseIds.add(args.toolUseId)
 
     const callKey = computeToolCallKey(args.toolName, args.input)
+    const operationKey = computeToolOperationKey(args.toolName, args.input)
     const stableReason = normalizeStableFailureReason(args.error)
-    const failureKey = digest(`${callKey}:${args.kind}:${stableReason}`)
-    const existing = this.records.get(failureKey)
+    const existing = this.failuresByOperation.get(operationKey)
     const record: FailureRecord = existing ?? {
-      failureKey,
-      callKey,
-      toolName: args.toolName,
+      operationKey,
+      failedCallKeys: new Set<string>(),
       count: 0,
       deniedCount: 0,
-      lastToolUseId: args.toolUseId,
-      lastAt: Date.now(),
       safeSummary: safeToolSummary(args.toolName, args.input),
       stableReason,
       lastErrorSummary: safeErrorSummary(args.error),
     }
+    record.failedCallKeys.add(callKey)
     record.count += 1
-    record.lastToolUseId = args.toolUseId
-    record.lastAt = Date.now()
+    record.stableReason = stableReason
     record.lastErrorSummary = safeErrorSummary(args.error)
-    this.records.delete(failureKey)
-    this.records.set(failureKey, record)
-    this.totalFailures += 1
-    this.evictOldestRecords()
+    this.remember(record)
 
-    if (this.mode === 'enforce' && this.totalFailures >= this.totalFailureLimit) {
-      this.stopped = true
-      return {
+    const attempts = record.count + record.deniedCount
+    if (this.mode === 'enforce' && attempts >= this.stopAt) {
+      this.stopDecision = {
         action: 'stop',
-        count: this.totalFailures,
-        reason: `工具已累计失败 ${this.totalFailures} 次，已停止本轮执行。`,
+        count: attempts,
+        reason: correctionContext(record, `同一操作已累计失败 ${attempts} 次，已停止本轮执行。`),
       }
+      return this.stopDecision
     }
-    if (this.mode === 'enforce' && record.count >= this.guideAt) {
+    if (this.mode === 'enforce' && attempts >= this.guideAt) {
       return {
         action: 'guide',
-        count: record.count,
+        count: attempts,
         context: correctionContext(record),
       }
     }
@@ -228,42 +230,33 @@ export class ToolFailureGuard {
   }
 
   recordSuccess(toolName: string, input: Record<string, unknown>, toolUseId: string): void {
-    if (this.terminalToolUseIds.has(toolUseId)) return
     this.terminalToolUseIds.add(toolUseId)
-    const callKey = computeToolCallKey(toolName, input)
-    for (const [failureKey, record] of this.records) {
-      if (record.callKey === callKey) this.records.delete(failureKey)
-    }
+    this.failuresByOperation.delete(computeToolOperationKey(toolName, input))
   }
 
   get failureCount(): number {
-    return this.totalFailures
+    let highest = 0
+    for (const record of this.failuresByOperation.values()) {
+      highest = Math.max(highest, record.count + record.deniedCount)
+    }
+    return highest
   }
 
   get isStopped(): boolean {
-    return this.stopped
+    return this.stopDecision !== undefined
   }
 
   hasObservedToolUse(toolUseId: string): boolean {
     return this.terminalToolUseIds.has(toolUseId)
   }
 
-  private mostRepeatedRecord(callKey: string): FailureRecord | undefined {
-    let selected: FailureRecord | undefined
-    for (const record of this.records.values()) {
-      if (record.callKey !== callKey) continue
-      if (!selected || record.count + record.deniedCount > selected.count + selected.deniedCount) {
-        selected = record
-      }
+  private remember(record: FailureRecord): void {
+    if (this.failuresByOperation.has(record.operationKey)) {
+      this.failuresByOperation.delete(record.operationKey)
+    } else if (this.failuresByOperation.size >= this.maxTrackedOperations) {
+      const oldest = this.failuresByOperation.keys().next().value as string | undefined
+      if (oldest) this.failuresByOperation.delete(oldest)
     }
-    return selected
-  }
-
-  private evictOldestRecords(): void {
-    while (this.records.size > this.maxRecords) {
-      const oldest = this.records.keys().next().value as string | undefined
-      if (!oldest) break
-      this.records.delete(oldest)
-    }
+    this.failuresByOperation.set(record.operationKey, record)
   }
 }

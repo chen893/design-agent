@@ -1,5 +1,4 @@
-import type { ChatSession, EndedReason } from '../../types'
-import { isFailureEndedReason } from '../../types'
+import type { ChatSession } from '../../types'
 
 type BannerTone = 'neutral' | 'warning' | 'danger' | null
 
@@ -8,41 +7,40 @@ function bannerForSession(session: ChatSession | null): {
   title: string
   detail?: string
 } | null {
-  if (!session || session.status === 'running') return null
-  const reason = session.endedReason as EndedReason | undefined
-  if (!reason || reason === 'success') return null
+  if (!session || session.activity === 'running') return null
+  const result = session.lastResult
+  if (!result || result.outcome === 'ok') return null
 
-  const rawDetail = session.endedMessage?.trim()
+  const rawMessage = result.message?.trim()
   const detailOr = (title: string, fallback?: string) => {
-    const d = rawDetail || fallback
-    if (!d || d === title) return undefined
-    return d
+    const detail = rawMessage || fallback
+    return !detail || detail === title ? undefined : detail
   }
 
-  if (reason === 'user_stop') {
-    // 标题已足够；避免「已停止」+「已停止执行」叠文
+  if (result.reason === 'user_stop') {
     return { tone: 'neutral', title: '已停止' }
   }
-  if (reason === 'shutdown') {
+  if (
+    result.reason === 'shutdown'
+    || result.reason === 'superseded'
+    || result.reason === 'interrupted'
+  ) {
     return {
       tone: 'warning',
       title: '运行被中断',
-      detail: detailOr('运行被中断', '服务关闭时任务未完成'),
+      detail: detailOr('运行被中断', '任务尚未完成'),
     }
   }
-  if (reason === 'zombie_healed') {
+  if (result.reason === 'tool_loop') {
     return {
-      tone: 'warning',
-      title: '上次异常中断',
-      detail: detailOr('上次异常中断', '服务重启后已恢复为空闲'),
+      tone: 'danger',
+      title: rawMessage || '同一工具操作连续失败，本轮已停止',
     }
   }
-  if (isFailureEndedReason(reason)) {
-    const title = reason === 'watchdog'
+  if (result.outcome === 'error') {
+    const title = result.reason === 'watchdog'
       ? '长时间无进展已停止'
-      : reason === 'tool_loop'
-        ? '工具连续失败，已停止'
-        : '执行失败'
+      : '执行失败'
     return {
       tone: 'danger',
       title,
@@ -62,17 +60,14 @@ export function SessionStatusBanner({
   session,
   onDismiss,
   onRetry,
-  onCompose,
 }: {
   session: ChatSession | null
   onDismiss?: () => void
   onRetry?: () => void
-  onCompose?: () => void
 }) {
   const banner = bannerForSession(session)
-  if (!banner || !banner.tone) return null
-  const needsAdjustedInput = session?.endedReason === 'tool_loop'
-  const action = needsAdjustedInput ? onCompose : onRetry
+  if (!banner?.tone) return null
+  const action = session?.recovery ? onRetry : undefined
 
   return (
     <div
@@ -86,13 +81,13 @@ export function SessionStatusBanner({
         ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-3">
-        {banner.tone === 'danger' && action ? (
+        {action ? (
           <button
             type="button"
             onClick={action}
             className="text-[12px] text-[var(--color-text-base)] underline-offset-2 hover:underline"
           >
-            {needsAdjustedInput ? '输入调整' : '继续完成'}
+            继续完成
           </button>
         ) : null}
         {onDismiss ? (

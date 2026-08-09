@@ -1,6 +1,6 @@
 # Nimbus Core Design System
 
-> Dark-first product design system (core subset — 24 components covering both UI Kits). Tokens authored verbatim from the project root `colors_and_type.css`; component/UI-Kit references derived from the `previews/` HTML pages.
+> Dark-first product design system (core subset — 24 components covering both UI Kits). Tokens authored verbatim from the project root `colors_and_type.css`; component/UI-Kit references derived from the `preview/` HTML pages.
 
 ## Library Layout
 
@@ -37,7 +37,7 @@
     └── dev-explorer/index.html
 ```
 
-> `components.css` is **regenerated** by `design-library-creator/scripts/extract-components-css.mjs`, which scans every `preview/component-*.html` for the CSS between `/* @component-css-start */` and `/* @component-css-end */` markers inside its `<style>` block and aggregates the result. Each preview HTML self-contains its own preview-page chrome (reset, body padding, `.pv-*`) in a `<style>` block above the marker so it never leaks into `components.css`. Shared utilities (`.row`, `.col`, `.grid-*`, `.stack-*`, `.h1/.h2/.h3`, `.eyebrow`, `.text-secondary/.text-tertiary`, `.ds-tooltip`, `.ds-popover`, `.ds-empty`, `.ds-code`, `.mono`/`.num`, `.ds-hero-title`, `.ds-section-title`) live inside `preview/component-atoms.html` and are picked up by the extractor along with the other components. Edit component CSS in the preview HTML, then re-run the script — never edit `components.css` directly.
+> `components.css` is checked-in generated output. Treat it as read-only during a design session: consume it alongside the token file and do not edit it or attempt to run a library-generation script from this runtime. Shared utilities (`.row`, `.col`, `.grid-*`, `.stack-*`, `.h1/.h2/.h3`, `.eyebrow`, `.text-secondary/.text-tertiary`, `.ds-tooltip`, `.ds-popover`, `.ds-empty`, `.ds-code`, `.mono`/`.num`, `.ds-hero-title`, `.ds-section-title`) are included through `preview/component-atoms.html`.
 
 ## Brand Essentials
 
@@ -98,7 +98,7 @@ Tokens preserve their source naming verbatim. There are no portable aliases — 
 | dashboard | KPI stats + recent-activity table |
 | dev-explorer | IDE shell: title-bar + activity-bar + explorer + editor + chat + status bar |
 
-Each UI Kit is a single, self-contained interactive React 18 `index.html` that links `../../colors_and_type.css` and `../../components.css`, renders icons via `../../assets/icons/*.svg`, and writes a sibling `quality-report.json`. The shell is capped at `max-width: 1184px` per design-library-creator skill spec — UI Kits are showcases, not real-canvas page templates (see README → "Downstream Consumption Guide").
+Each UI Kit is a single, self-contained interactive React 18 `index.html` that links `../../colors_and_type.css` and `../../components.css`, renders icons via `../../assets/icons/*.svg`, and writes a sibling `quality-report.json`. The shell is capped at `max-width: 1184px` per the bundled design-library showcase contract — UI Kits are showcases, not real-canvas page templates (see README → "Downstream Consumption Guide").
 
 ## Icons
 
@@ -116,10 +116,8 @@ Bundled SVG icons live at `assets/icons/` (115 files). Optional runtime sprite r
 
 - Token-only previews (`colors`, `typography`, `spacing`, `radius`) — by user request, foundational previews are NOT included; they are represented purely by `colors_and_type.css` + `css.json`.
 - Auto-derived light theme — source tokens are dark-only (`/* @dark-only */`).
-- React UI Kit interactivity — UI Kits ship as static HTML showcases, matching the source `previews/` structure.
+- React UI Kit interactivity — UI Kits ship as static HTML showcases, matching the source `preview/` structure.
 
-## Conversation Continuity
+## Maintenance Boundary
 
-- Add components: `expand-components`
-- Refine tokens or rename groups: `refine-library`
-- Generate an additional kit (e.g., mobile / marketing site): `generate-additional-kit`
+The bundled library is a read-only reference for the current Agent runtime. Adding components, refining tokens, or generating another UI kit requires the repository's separate maintenance pipeline; no authoring commands or workflows are exposed in this session.

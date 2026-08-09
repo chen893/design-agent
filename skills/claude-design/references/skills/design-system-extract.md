@@ -1,10 +1,10 @@
 # Design System Extract: Pull Tokens from Sources
 
-Extract design tokens (color, typography, spacing, radii, shadow) from a brand reference, codebase, or screenshots, and emit a structured tokens file. Use this when starting design work that should match an existing visual language. Once tokens exist, future designs reference them — keeping the system consistent without re-asking the user for values.
+Extract design tokens (color, typography, spacing, radii, shadow) from source material explicitly supplied or authorized in the current task, and emit a structured tokens file. Use this when starting design work that should match an existing visual language. Once tokens exist, future designs reference them — keeping the system consistent without re-asking the user for values.
 
 ## Phase 1: Identify sources
 
-The user may provide a codebase (read theme files: `theme.ts`, `tokens.css`, `_variables.scss`, `tailwind.config.js`, design system source), a live site or screenshots, a brand guide (PDF, Figma, doc), or an existing UI kit project. If unspecified, ask — invented tokens defeat the point.
+Use only source material explicitly supplied or authorized in the current task, such as token or theme definitions, rendered references, a brand guide, or an existing UI kit. Do not seek or inspect additional sources on your own. If the provided material is insufficient, ask — invented tokens defeat the point.
 
 ## Phase 2: Extract by category
 

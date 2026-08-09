@@ -1,6 +1,6 @@
 # Nimbus Core
 
-A dark-first design system distilled from the existing `previews/` folder — **core subset (24 components)** retained to cover both UI Kits (`dashboard`, `dev-explorer`) plus settings panels. The canonical token source is `colors_and_type.css` (+ `css.json`).
+A dark-first design system distilled from the existing `preview/` folder — **core subset (24 components)** retained to cover both UI Kits (`dashboard`, `dev-explorer`) plus settings panels. The canonical token source is `colors_and_type.css` (+ `css.json`).
 
 ## Open the Showcases
 
@@ -22,8 +22,8 @@ All HTML files reference `colors_and_type.css` via relative paths and run as sta
 - `components/` — 24 component slugs (`{slug}.json` + a shared `index.json`). Each contract carries `category`, `tokensConsumed`, `domAnatomy`, and `provenance`.
 - `preview/` — 24 component preview pages (`component-{slug}.html`). Each page (a) self-contains its preview-page chrome (reset, body padding, `.pv-*`) above the `@component-css-start` marker so it never leaks downstream, (b) embeds the canonical CSS for its `.ds-*` classes inside `<style>` between `/* @component-css-start */` and `/* @component-css-end */` markers, and (c) loads JetBrains Mono via a `<link rel="stylesheet" href="https://fonts.googleapis.com/...">` in `<head>`. The `component-atoms.html` preview ships the **shared utilities/atoms** (`.row`, `.col`, `.grid-*`, `.stack-*`, `.h1/.h2/.h3`, `.eyebrow`, `.text-secondary/.text-tertiary`, `.ds-tooltip`, `.ds-popover`, `.ds-empty`, `.ds-code`, `.mono`/`.num`, `.ds-hero-title`, `.ds-section-title`) — these are picked up into `components.css` like any other component.
 - `ui_kits/` — 2 page-level showcases (`dashboard`, `dev-explorer`), each as a single interactive React 18 `index.html` with a sibling `quality-report.json`.
-- `components.css` — aggregated component class definitions, **auto-generated** from the marker blocks above by `design-library-creator/scripts/extract-components-css.mjs`. Do not edit by hand — regenerate after editing the corresponding `preview/component-*.html` file.
-- `uikit-plan.json` — component whitelist (2 core + 22 support) and slot assignments derived from `components/index.json` via `generate-uikit-plan.mjs`.
+- `components.css` — checked-in generated component class definitions. Treat it as read-only during a design session; use it together with the corresponding `preview/component-*.html` files.
+- `uikit-plan.json` — component whitelist (2 core + 22 support) and slot assignments derived from `components/index.json`.
 - `library-consumption.json` — recommended downstream read order for agents consuming this library.
 - `assets/icons/` — 115 bundled SVG icons.
 - `icons.js` — optional inline icon-sprite renderer.
@@ -45,14 +45,14 @@ All HTML files reference `colors_and_type.css` via relative paths and run as sta
 
 ## Naming Convention
 
-Tokens **preserve the source naming verbatim** — there are no `--color-*` portable aliases. Components consume `var(--bg-*)`, `var(--text-*)`, `var(--status-*-*)` directly. Do not rename, scale-up, or invent values; if a missing variant is needed, run `refine-library` to extend the source first.
+Tokens **preserve the source naming verbatim** — there are no `--color-*` portable aliases. Components consume `var(--bg-*)`, `var(--text-*)`, `var(--status-*-*)` directly. Do not rename, scale-up, or invent values. The bundled token files are read-only references; token changes belong in the downstream project or the repository maintenance pipeline.
 
 ## Generation Notes
 
-- HTML structures from the original `previews/` files were preserved unchanged. Only the two `<link>` paths (and one `<script>` path for `icons.js`) were rewritten to point at the library root.
+- HTML structures from the original `preview/` files were preserved unchanged. Only the two `<link>` paths (and one `<script>` path for `icons.js`) were rewritten to point at the library root.
 - `data.html` was split into three component files (`avatar.html`, `tag.html`, `table.html`) per the agreed classification.
 - Foundational token-preview pages (`colors`, `typography`, `spacing`, `radius`) are intentionally **not** present — they are represented by `colors_and_type.css` + `css.json` only.
-- UI Kits ship as interactive React 18 single-file showcases (`<script type="text/babel">` + Babel Standalone CDN), capped at `max-width: 1184px` per design-library-creator skill spec.
+- UI Kits ship as interactive React 18 single-file showcases (`<script type="text/babel">` + Babel Standalone CDN), capped at `max-width: 1184px` per the bundled design-library showcase contract.
 
 ## Downstream Consumption Guide (重要)
 
@@ -68,7 +68,7 @@ Tokens **preserve the source naming verbatim** — there are no `--color-*` port
 
 ### UIKit 是 Showcase，不是 Page Template
 
-UIKit 受 design-library-creator skill 硬约束：`max-width: 1184px` + 不允许 `transform: scale`。它是**给设计师看产品长什么样的样品**，不是给开发抄到 1920/2560 真实画布的母版。直接 copy 会导致两侧大片留白。
+UIKit 受设计库展示契约约束：`max-width: 1184px` + 不允许 `transform: scale`。它是**给设计师看产品长什么样的样品**，不是给开发抄到 1920/2560 真实画布的母版。直接 copy 会导致两侧大片留白。
 
 ### 正确的下游消费流程
 
@@ -108,8 +108,6 @@ UIKit 受 design-library-creator skill 硬约束：`max-width: 1184px` + 不允�
 
 Bundled SVG icons live at `assets/icons/` (115 files). Optional runtime sprite renderer at `icons.js`.
 
-## Next Steps
+## Maintenance Boundary
 
-- Refine or extend tokens → `refine-library` workflow.
-- Add new components → `expand-components` workflow.
-- Spin up an additional kit type → `generate-additional-kit` workflow.
+The bundled library is a read-only reference for the current Agent runtime. Token refinement, component additions, and new UI kits require the repository's separate maintenance pipeline; no authoring commands or workflows are exposed in this session.

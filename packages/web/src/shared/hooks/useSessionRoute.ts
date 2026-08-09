@@ -2,6 +2,17 @@ import { useCallback, useEffect, useRef } from 'react'
 import { api, ApiError } from '../api/client'
 import type { ChatSession } from '../../types'
 import { errorToastMessage } from '../lib/errors'
+import { boundedExponentialDelay } from '../lib/retry'
+
+export type SessionRouteFailureAction = 'not_found' | 'retry'
+
+export function sessionRouteFailureAction(error: unknown): SessionRouteFailureAction {
+  return error instanceof ApiError && error.status === 404 ? 'not_found' : 'retry'
+}
+
+export function sessionRouteRetryDelay(attempt: number): number {
+  return boundedExponentialDelay(attempt)
+}
 
 /**
  * 基于 hash 的会话路由：#\/session\/:id
@@ -24,7 +35,17 @@ export function useSessionRoute(opts: {
   useEffect(() => {
     if (isDemo) return
 
-    const loadSessionFromHash = () => {
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    let retryAttempt = 0
+
+    const clearRetry = () => {
+      if (retryTimer) clearTimeout(retryTimer)
+      retryTimer = undefined
+    }
+
+    const loadSessionFromHash = (isRetry = false) => {
+      clearRetry()
+      if (!isRetry) retryAttempt = 0
       const generation = ++routeLoadRef.current
       const match = window.location.hash.match(/^#\/session\/(.+)$/)
       if (!match) {
@@ -35,25 +56,44 @@ export function useSessionRoute(opts: {
       api.getSession(sid)
         .then(s => {
           if (generation !== routeLoadRef.current) return
+          retryAttempt = 0
           setCurrentSession(s)
         })
         .catch((err) => {
           if (generation !== routeLoadRef.current) return
-          window.history.replaceState(null, '', window.location.pathname)
-          setCurrentSession(null)
-          if (!(err instanceof ApiError && err.status === 404)) {
+          if (sessionRouteFailureAction(err) === 'not_found') {
+            window.history.replaceState(null, '', window.location.pathname)
+            setCurrentSession(null)
+            retryAttempt = 0
+            return
+          }
+          if (retryAttempt === 0) {
             showToast('error', errorToastMessage(err, '加载会话失败'))
           }
+          const expectedHash = window.location.hash
+          const delay = sessionRouteRetryDelay(retryAttempt)
+          retryAttempt += 1
+          retryTimer = setTimeout(() => {
+            retryTimer = undefined
+            if (
+              generation !== routeLoadRef.current
+              || window.location.hash !== expectedHash
+            ) return
+            loadSessionFromHash(true)
+          }, delay)
         })
     }
 
-    loadSessionFromHash()
+    const handleRouteChange = () => loadSessionFromHash()
+
+    handleRouteChange()
     // 同时监听 popstate 和 hashchange，确保手动修改 URL hash 也能触发同步
-    window.addEventListener('popstate', loadSessionFromHash)
-    window.addEventListener('hashchange', loadSessionFromHash)
+    window.addEventListener('popstate', handleRouteChange)
+    window.addEventListener('hashchange', handleRouteChange)
     return () => {
-      window.removeEventListener('popstate', loadSessionFromHash)
-      window.removeEventListener('hashchange', loadSessionFromHash)
+      clearRetry()
+      window.removeEventListener('popstate', handleRouteChange)
+      window.removeEventListener('hashchange', handleRouteChange)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

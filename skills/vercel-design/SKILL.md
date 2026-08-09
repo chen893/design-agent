@@ -1,6 +1,10 @@
 ---
 name: vercel-design
 description: Design and build official Vercel-authored report and decision websites using Vercel's published brand guidelines, Geist typography, monochrome light/dark themes, evidence-led data storytelling, calculators, comparisons, responsive layouts, and accessible interaction. Use for Vercel-style reports, proposals, briefs, benchmarks, ROI or pricing calculators, performance analysis, and bespoke decision pages delivered on the local Design Agent canvas.
+project-assets:
+  - source: project-assets/vercel-brand.css
+    path: assets/vercel-brand.css
+    href: ../assets/vercel-brand.css
 ---
 
 # Vercel Design
@@ -11,15 +15,14 @@ Create precise, restrained, evidence-led Vercel-authored pages. The official ref
 
 1. Read `references/vercel-brand-guidelines.md` completely before designing.
 2. Inspect the user's supplied facts, formulas, units, sources, constraints, and existing brand assets.
-3. Reuse `assets/vercel-brand.css` unchanged in the implementation. Do not read,
-   rewrite, inline, or approximate its contents.
-4. `mcp__host__create_design_project` installs the stylesheet automatically and
-   returns it in `installedAssets`. Do not use Bash, Read, Grep, or Glob to copy,
-   inspect, rediscover, or verify the asset.
-5. Use the returned `href` (`../assets/vercel-brand.css`) on every page; never use
-   CSS `@import` or substitute a remote URL.
+3. Use the bundled foundation from `project-assets/` through the platform-provided project resource
+   metadata. Do not read, rewrite, inline, copy, rediscover, or approximate its contents.
+4. Link the resolved project-relative stylesheet URL once per page. Never assume an output path,
+   use CSS `@import`, or substitute a remote URL.
+5. If the project resource metadata does not contain the foundation, continue with semantic,
+   minimally styled content and report the missing resource; do not reconstruct it.
 6. Build the page-specific composition using the published `vbg-*` API and a custom namespace for page-owned selectors.
-7. Inspect desktop, mobile, light, and dark rendering.
+7. Review source-level responsiveness, light/dark parity, semantics, and interaction states.
 
 ## Theme Rules
 
@@ -50,3 +53,13 @@ Confirm that:
 3. Page-specific CSS does not override published `vbg-*` primitives.
 4. Desktop and narrow layouts do not overflow or shrink text into illegibility.
 5. Light and dark themes preserve equivalent hierarchy and contrast.
+
+Browser rendering, console/network health, and interaction paths are Host QA evidence. When browser
+capabilities are unavailable, record them as pending instead of claiming they were inspected.
+
+## Specialty Fallback
+
+Keep this Skill selected for the whole task. When the request is not a report or decision page, carry
+forward the evidence-led hierarchy, restrained typography, honest facts, responsive structure, and
+accessible controls without forcing report-specific composition. Do not switch Design Skills or turn
+an operational workflow into a marketing page.

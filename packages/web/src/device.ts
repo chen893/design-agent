@@ -3,7 +3,7 @@
  *
  * 职责（SRP）：集中管理预览设备类型、逻辑像素尺寸、优先端文案与卡片定形。
  */
-import type { DesignDeviceType } from '@design-agent/shared'
+import type { DesignDeviceType, DesignPreviewFrame } from '@design-agent/shared'
 
 export type DeviceType = 'desktop' | 'tablet' | 'mobile'
 
@@ -65,8 +65,9 @@ export function resolvePreviewSize(
 export function frameKindFor(
   viewport: PreviewViewport,
   projectDeviceType?: DesignDeviceType,
+  previewFrame: DesignPreviewFrame = 'host',
 ): 'phone' | 'laptop' | 'tablet' | 'plain' {
-  if (viewport.kind === 'custom') return 'plain'
+  if (viewport.kind === 'custom' || previewFrame === 'none') return 'plain'
   if (viewport.device === 'mobile') return 'phone'
   if (viewport.device === 'tablet') return 'tablet'
   if (projectDeviceType === 'freeSize') return 'plain'

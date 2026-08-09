@@ -24,7 +24,7 @@ description: //
 >
 > 2. **组件使用**：所有组件从 `preview/component-{slug}.html` **原样复制** HTML 插入（包括所有 class 名、内联 SVG、DOM 结构），仅改文字和数据
 >
-> 3. **Dispatch 规则（面向调度层）**：生成任何页面时，dispatch 指令中**必须**写 `Read ui_kits/{type}/index.html`（或 `Read ui_kits/list-page/index.html` 取骨架），让 Sub-Agent 自行读取文件。**禁止**在 dispatch 文本中描述/转述模板结构代替文件读取——无论页面多复杂，Sub-Agent 都必须直接 Read 原始文件获取完整 HTML。
+> 3. **文件读取规则（单 Agent）**：需要模板时，当前 Agent 直接使用 Read 读取 `ui_kits/{type}/index.html`（无匹配时读取最接近的现有模板）。不要依赖未提供的调度机制，也不要用提示文本转述模板结构代替读取原始文件。
 >
 > **判断标准**：生成代码中每个组件的 CSS class 名必须与 preview / UI Kit 中**完全一致**。写出了 preview 中不存在的 class 名 = 实现失败。
 >

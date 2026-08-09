@@ -4,11 +4,11 @@ Build a working interactive prototype — clickable, navigable, with real state 
 
 ## Phase 1: Discovery
 
-Confirm before building: **the flow** (screens, entry point, goal state — map it as a list); **fidelity** (hi-fi or mid-fi); **device frame** (desktop browser, iOS, Android, macOS window); **variations** (one flow or several to compare); **brand / design system** (always confirm — if none, invoke `frontend-aesthetic-direction` first); **sample data** (real-looking content, no Lorem ipsum).
+Confirm before building: **the flow** (screens, entry point, goal state — map it as a list); **fidelity** (hi-fi or mid-fi); **target device** (desktop browser, iOS, Android, macOS); **variations** (one flow or several to compare); **brand / design system** (always confirm — if none, invoke `frontend-aesthetic-direction` first); **sample data** (real-looking content, no Lorem ipsum).
 
 ## Phase 2: Map screens and state
 
-Write the flow down before building, and drop it into the file as a comment block so the user can see the plan:
+Map the flow and state before building:
 
 ```
 Screens:
@@ -27,7 +27,7 @@ State:
 
 For each screen: mount it in the DOM (display toggling or React state within a single page); hi-fi visuals matching the design system — real components, not generic boxes; plausible real content (actual names, product copy, numbers); one primary CTA per screen, secondary actions smaller and de-emphasized.
 
-Use the right device frame via `copy_starter_component`: `ios_frame.jsx`, `android_frame.jsx`, `macos_window.jsx`, or `browser_window.jsx`. The frame stays fixed; the prototype lives inside it.
+Build the actual viewport content for the target device. The preview Host owns physical phone, tablet, and browser shells, so do not draw another outer device frame inside a normal prototype page. A device mockup belongs inside the HTML only when the deliverable itself is a presentation board rather than the product screen.
 
 ## Phase 4: Wire up interactions
 

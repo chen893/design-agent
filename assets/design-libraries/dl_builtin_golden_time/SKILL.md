@@ -8,10 +8,10 @@ Use this design library when generating interfaces, components, or page layouts 
 
 Prioritize these artifacts in this order:
 
-1. `/data/user/work/goldentime/orchestration-summary.json`
-2. `/data/user/work/goldentime/available-variables.json`
-3. `/workspace/.design_library/goldentime/css.json`
-4. `/workspace/.design_library/goldentime/components/index.json`
+1. `colors_and_type.css`
+2. `css.json`
+3. `components/index.json`
+4. The relevant `components/*.json`, `preview/*.html`, and `ui_kits/dashboard/index.html`
 
 ## Required constraints
 
@@ -35,22 +35,22 @@ Goldentime should feel like a premium operations workspace for memberships, acco
 
 The generated artifact set for this library is complete and should be treated as available:
 
-- `/workspace/.design_library/goldentime/colors_and_type.css`
-- `/workspace/.design_library/goldentime/css.json`
-- `/workspace/.design_library/goldentime/components/index.json`
-- `/workspace/.design_library/goldentime/components/button.json`
-- `/workspace/.design_library/goldentime/components/card.json`
-- `/workspace/.design_library/goldentime/components/input.json`
-- `/workspace/.design_library/goldentime/components/sidebar-navigation.json`
-- `/workspace/.design_library/goldentime/components/data-table.json`
-- `/workspace/.design_library/goldentime/components/chart-panel.json`
-- `/workspace/.design_library/goldentime/preview/component-button.html`
-- `/workspace/.design_library/goldentime/preview/component-card.html`
-- `/workspace/.design_library/goldentime/preview/component-input.html`
-- `/workspace/.design_library/goldentime/preview/component-sidebar-navigation.html`
-- `/workspace/.design_library/goldentime/preview/component-data-table.html`
-- `/workspace/.design_library/goldentime/preview/component-chart-panel.html`
-- `/workspace/.design_library/goldentime/ui_kits/dashboard/index.html`
+- `colors_and_type.css`
+- `css.json`
+- `components/index.json`
+- `components/button.json`
+- `components/card.json`
+- `components/input.json`
+- `components/sidebar-navigation.json`
+- `components/data-table.json`
+- `components/chart-panel.json`
+- `preview/component-button.html`
+- `preview/component-card.html`
+- `preview/component-input.html`
+- `preview/component-sidebar-navigation.html`
+- `preview/component-data-table.html`
+- `preview/component-chart-panel.html`
+- `ui_kits/dashboard/index.html`
 
 ## Design foundation
 
@@ -64,7 +64,7 @@ The generated artifact set for this library is complete and should be treated as
 
 ### Token highlights
 
-Use tokens from `/workspace/.design_library/goldentime/colors_and_type.css` and `/workspace/.design_library/goldentime/css.json`.
+Use tokens from `colors_and_type.css` and `css.json`.
 
 - Background surfaces: `--background`, `--card`, `--popover`
 - Text: `--foreground`, `--card-foreground`, `--popover-foreground`, `--muted-foreground`
@@ -96,11 +96,11 @@ Composition should feel generous. Leave breathing room around titles, metrics, l
 
 ## Component system
 
-Use `/workspace/.design_library/goldentime/components/index.json` as the catalog entry point.
+Use `components/index.json` as the catalog entry point.
 
 ### Button
 
-File: `/workspace/.design_library/goldentime/components/button.json`
+File: `components/button.json`
 
 - Role: primary action control
 - Variants: primary, secondary, ghost, destructive
@@ -112,7 +112,7 @@ File: `/workspace/.design_library/goldentime/components/button.json`
 
 ### Card
 
-File: `/workspace/.design_library/goldentime/components/card.json`
+File: `components/card.json`
 
 - Role: premium dashboard container
 - Best for: metrics, narratives, queue items, compact workflows
@@ -123,7 +123,7 @@ File: `/workspace/.design_library/goldentime/components/card.json`
 
 ### Input
 
-File: `/workspace/.design_library/goldentime/components/input.json`
+File: `components/input.json`
 
 - Role: search, filter, and text entry
 - Best for: dashboard search, profile fields, settings forms
@@ -134,7 +134,7 @@ File: `/workspace/.design_library/goldentime/components/input.json`
 
 ### Sidebar Navigation
 
-File: `/workspace/.design_library/goldentime/components/sidebar-navigation.json`
+File: `components/sidebar-navigation.json`
 
 - Role: persistent workspace navigation shell
 - Best for: overview, analytics, reports, clients, settings
@@ -145,7 +145,7 @@ File: `/workspace/.design_library/goldentime/components/sidebar-navigation.json`
 
 ### Data Table
 
-File: `/workspace/.design_library/goldentime/components/data-table.json`
+File: `components/data-table.json`
 
 - Role: structured record review surface
 - Best for: renewals, memberships, accounts, operational data
@@ -156,7 +156,7 @@ File: `/workspace/.design_library/goldentime/components/data-table.json`
 
 ### Chart Panel
 
-File: `/workspace/.design_library/goldentime/components/chart-panel.json`
+File: `components/chart-panel.json`
 
 - Role: narrative analytics module
 - Best for: executive summaries, trends, comparisons, performance readouts
@@ -167,7 +167,7 @@ File: `/workspace/.design_library/goldentime/components/chart-panel.json`
 
 ## Recommended composition patterns
 
-Reference the complete UI kit at `/workspace/.design_library/goldentime/ui_kits/dashboard/index.html`.
+Reference the complete UI kit at `ui_kits/dashboard/index.html`.
 
 Preferred patterns:
 
@@ -246,8 +246,8 @@ Before finalizing any Goldentime output, confirm that:
 
 When building a new Goldentime screen:
 
-1. Load `/workspace/.design_library/goldentime/colors_and_type.css`.
-2. Review `/workspace/.design_library/goldentime/components/index.json`.
+1. Load `colors_and_type.css`.
+2. Review `components/index.json`.
 3. Choose from button, card, input, sidebar-navigation, data-table, and chart-panel before creating any new pattern.
-4. Follow the layout and copy tone from `/workspace/.design_library/goldentime/ui_kits/dashboard/index.html`.
+4. Follow the layout and copy tone from `ui_kits/dashboard/index.html`.
 5. Keep every interface in English and grounded in premium dashboard workflows.

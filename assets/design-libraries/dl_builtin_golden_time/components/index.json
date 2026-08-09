@@ -7,15 +7,15 @@
     "dashboard"
   ],
   "sourceTokens": {
-    "css": "/workspace/.design_library/goldentime/colors_and_type.css",
-    "json": "/workspace/.design_library/goldentime/css.json"
+    "css": "colors_and_type.css",
+    "json": "css.json"
   },
   "components": [
     {
       "id": "button",
       "slug": "button",
       "name": "Button",
-      "file": "/workspace/.design_library/goldentime/components/button.json",
+      "file": "components/button.json",
       "category": "action",
       "summary": "A softly rounded editorial button for primary calls to action, supporting calm secondary emphasis and deliberate destructive actions."
     },
@@ -23,7 +23,7 @@
       "id": "card",
       "slug": "card",
       "name": "Card",
-      "file": "/workspace/.design_library/goldentime/components/card.json",
+      "file": "components/card.json",
       "category": "container",
       "summary": "A premium dashboard surface for metrics, narratives, and compact workflows, using warm neutral contrast and spacious internal rhythm."
     },
@@ -31,7 +31,7 @@
       "id": "input",
       "slug": "input",
       "name": "Input",
-      "file": "/workspace/.design_library/goldentime/components/input.json",
+      "file": "components/input.json",
       "category": "form",
       "summary": "A refined text-entry field designed for filters, search, and profile settings with quiet borders and clear focus feedback."
     },
@@ -39,7 +39,7 @@
       "id": "sidebar-navigation",
       "slug": "sidebar-navigation",
       "name": "Sidebar Navigation",
-      "file": "/workspace/.design_library/goldentime/components/sidebar-navigation.json",
+      "file": "components/sidebar-navigation.json",
       "category": "navigation",
       "summary": "A persistent navigation rail that frames dashboard sections with understated hierarchy, tactile active states, and premium account context."
     },
@@ -47,7 +47,7 @@
       "id": "data-table",
       "slug": "data-table",
       "name": "Data Table",
-      "file": "/workspace/.design_library/goldentime/components/data-table.json",
+      "file": "components/data-table.json",
       "category": "data-display",
       "summary": "A warm-toned analytical table for operational dashboards, balancing legibility, sorting clarity, and restrained row emphasis."
     },
@@ -55,7 +55,7 @@
       "id": "chart-panel",
       "slug": "chart-panel",
       "name": "Chart Panel",
-      "file": "/workspace/.design_library/goldentime/components/chart-panel.json",
+      "file": "components/chart-panel.json",
       "category": "data-visualization",
       "summary": "A narrative chart container that pairs headline metrics, chart legends, and contextual notes inside a premium editorial frame."
     }

@@ -1,6 +1,6 @@
 ---
 name: design-taste-frontend
-description: 为落地页、作品集、品牌页和视觉重设计提供抗模板化的前端设计方法。用于生成或改造可直接预览的单页 HTML；以原生 HTML/CSS/JavaScript 为默认，只允许通过浏览器 CDN 引入已验证依赖，不使用 npm、React、Next.js、JSX/TSX 或构建步骤。不适用于密集仪表盘、数据表和多步骤产品流程。
+description: 为落地页、作品集、品牌页和视觉重设计提供抗模板化的前端设计方法。用于生成或改造可直接预览的单页 HTML；以原生 HTML/CSS/JavaScript 为默认，只允许通过浏览器 CDN 引入固定版本依赖，不使用 npm、React、Next.js、JSX/TSX 或构建步骤。遇到密集仪表盘、数据表或多步骤流程时使用本 Skill 的任务优先降级策略。
 ---
 
 # Design Taste Frontend：单页 HTML 版
@@ -59,7 +59,8 @@ description: 为落地页、作品集、品牌页和视觉重设计提供抗模�
 2. 不使用 React、Next.js、Vue、Svelte、JSX、TSX、Server Components、npm 包导入或裸模块说明符。
 3. 默认使用原生 CSS 与 Web APIs。简单 reveal 用 `IntersectionObserver`，状态用 DOM 事件与属性，动画优先 CSS / Web Animations API。
 4. 第三方库只能通过 `<link>`、普通 `<script>` 或浏览器可解析的 ESM CDN URL 引入。固定精确版本，不使用 `latest`。
-5. 引入前验证 URL 可达、Content-Type 正确、浏览器无需转译、传递依赖可解析，并确认许可适合当前用途。
+5. 引入前从可信发行说明确认浏览器产物、精确版本和许可；实际 URL、Content-Type、
+   CORS 与模块解析由 Host 浏览器 QA 验证。
 6. 依赖若没有可靠的浏览器 CDN 产物，改用原生实现；原生实现代价过高时，删除或简化该效果。不要把 npm 用法伪装成 CDN 方案。
 7. CDN 失败不能让正文、导航或主 CTA 消失。关键内容先以静态 HTML 呈现，再渐进增强。
 8. 一页尽量不超过一个 UI/样式系统、一个图标族和一个高级动画库。
@@ -138,14 +139,14 @@ description: 为落地页、作品集、品牌页和视觉重设计提供抗模�
 
 默认按 typography、spacing、color calibration、motion、hero recomposition、full block replacement 的顺序逐步现代化。未经用户明确同意，不改 URL、导航标签、表单字段、logo、法律文案和追踪标识。
 
-## 9. 交付前检查
+## 9. Agent 交付检查
 
 逐项确认，不满足就继续修复：
 
 - Design Read、三个旋钮和视觉基础已明确。
 - 没有 npm/build/framework 依赖；所有第三方资源通过已验证且固定版本的 CDN 加载。
-- CDN 被阻断时仍能阅读内容、使用导航和触发主 CTA。
-- Hero、导航、按钮和文字在桌面与 390px 窄屏不溢出、不重叠、不裁切。
+- 核心内容和主操作不依赖 CDN 脚本首次执行才出现。
+- 源码包含窄屏重排、长文本约束和 reduced-motion 回退。
 - 主题、accent、圆角和图标族全页一致。
 - CTA 意图不重复，按钮标签桌面不换行，对比度满足 WCAG AA。
 - Eyebrow 数量不超过 `ceil(sectionCount / 3)`，没有 section 编号式 eyebrow。
@@ -154,8 +155,20 @@ description: 为落地页、作品集、品牌页和视觉重设计提供抗模�
 - 动画有理由、有 reduced-motion 回退，只改变 transform / opacity。
 - 语义结构、键盘顺序、focus-visible、表单标签、图片 alt 均完整。
 - 图片预留尺寸；首屏资源不过重；无明显 CLS、横向滚动或主线程长任务。
-- 页面可在静态预览环境运行，控制台没有错误，外部资源请求全部成功。
+- 没有裸模块、构建时语法或显然无法由浏览器直接解析的依赖。
 
-## 不适用范围
+没有浏览器能力时到此停止源码审查，并明确记录“Host 浏览器 QA 待完成”。不得声称已经
+检查 viewport、键盘行为、console、network 或 CDN failure。
 
-密集 dashboard、复杂数据表、多步骤 wizard、代码编辑器、实时协作 UI 和原生移动端不属于本 skill。若任务包含这些界面，只对其 marketing、about、onboarding 或 empty-state 等视觉页面使用本方法；产品核心应选择适合原生 HTML 的专门方案。
+## Host 浏览器 QA（平台验收，不由 Agent 自证）
+
+Host QA 在产物生成后验证代表性桌面与窄屏、键盘路径、reduced motion、console、network、
+横向 overflow、资源失败降级和关键交互。QA 结果属于外部验收证据，不通过修改本 Skill
+提示词或要求 Agent 自报完成来替代。
+
+## Specialty fallback
+
+始终保持本 Skill 被选中。遇到密集 dashboard、复杂数据表、多步骤 wizard、代码编辑器、
+实时协作 UI 或原生移动端时，不切换 Skill、不只做 marketing 外壳：降低 variance 和 motion，
+提高 density，优先扫描效率、状态、表单语义、错误恢复和核心任务路径。无法在单页 HTML 中
+真实承载的原生能力使用诚实的 Web 等价实现，并在交付中说明限制。

@@ -5,20 +5,20 @@
  */
 import {
   existsSync,
-  lstatSync,
   mkdirSync,
+  lstatSync,
   readdirSync,
   readFileSync,
-  readlinkSync,
   rmSync,
-  symlinkSync,
-  unlinkSync,
   writeFileSync,
+  renameSync,
+  statSync,
+  realpathSync,
 } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { DesignSkillInfo } from '@design-agent/shared'
 import {
-  PROJECT_SKILLS_DIR,
   SKILLS_DIR,
   ensureDataRoot,
   getDataRoot,
@@ -41,7 +41,6 @@ export type BuiltinDesignSkillDef = {
   label: string
   summary: string
   examplePrompt: string
-  projectAssets?: readonly DesignSkillProjectAsset[]
 }
 
 export type DesignSkillProjectAsset = {
@@ -96,11 +95,6 @@ export const BUILTIN_DESIGN_SKILLS: readonly BuiltinDesignSkillDef[] = [
     label: 'Vercel Design',
     summary: '官方 Vercel 品牌与报告设计规范；Geist、黑白主题、数据叙事与决策页',
     examplePrompt: '按 Vercel 官方设计系统做一份响应式性能分析报告页',
-    projectAssets: [{
-      source: 'assets/vercel-brand.css',
-      path: 'assets/vercel-brand.css',
-      href: '../assets/vercel-brand.css',
-    }],
   },
 ] as const
 
@@ -119,22 +113,57 @@ function truncateSummary(text: string, max = 72): string {
 
 /** 用户 skillId：字母数字/下划线/连字符；不可占用内置 id */
 const USER_SKILL_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i
+const MAX_SKILL_RESOURCE_COUNT = 128
+const MAX_SKILL_FILE_BYTES = 1024 * 1024
+const MAX_SKILL_BUNDLE_BYTES = 4 * 1024 * 1024
+const SKILL_RESOURCE_ROOTS = new Set(['references', 'assets', 'project-assets'])
+const MAX_CONTEXT_VIEW_FILE_COUNT = 512
+const MAX_CONTEXT_VIEW_BUNDLE_BYTES = 16 * 1024 * 1024
+const CONTEXT_VIEW_EXCLUDED_ROOT_ENTRIES = new Set([
+  'agents',
+  'project-assets',
+  'script',
+  'SOURCE.txt',
+])
+
+function validRelativePath(value: string): boolean {
+  if (!value || value.startsWith('/') || value.includes('\\')) return false
+  return value.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..')
+}
+
+function isContained(root: string, target: string): boolean {
+  const rel = relative(root, target)
+  return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..')
+}
+
+function validateSkillBundle(
+  skillMd: string,
+  resources: Array<[string, string]>,
+): string | undefined {
+  if (resources.length > MAX_SKILL_RESOURCE_COUNT) {
+    return `Skill 资源不能超过 ${MAX_SKILL_RESOURCE_COUNT} 个文件`
+  }
+  let totalBytes = Buffer.byteLength(skillMd, 'utf8')
+  if (totalBytes > MAX_SKILL_FILE_BYTES) return 'SKILL.md 文件过大'
+
+  for (const [path, content] of resources) {
+    if (!validRelativePath(path) || !SKILL_RESOURCE_ROOTS.has(path.split('/')[0]!)) {
+      return `非法 Skill 资源路径: ${path}`
+    }
+    const bytes = Buffer.byteLength(content, 'utf8')
+    if (bytes > MAX_SKILL_FILE_BYTES) return `Skill 资源文件过大: ${path}`
+    totalBytes += bytes
+  }
+  if (totalBytes > MAX_SKILL_BUNDLE_BYTES) return 'Skill 资源总大小超出限制'
+  return undefined
+}
 
 export type ResolvedDesignSkill = {
   id: string
   dir: string
   versionLabel: string
   source: 'builtin' | 'user'
-  scriptDir: string | null
   projectAssets: readonly DesignSkillProjectAsset[]
-}
-
-export function designSkillPluginName(skillId: string): string {
-  return `design-agent-${skillId}`
-}
-
-export function qualifiedDesignSkillName(skillId: string): string {
-  return `${designSkillPluginName(skillId)}:${skillId}`
 }
 
 export function getBuiltinDesignSkillDef(id: string): BuiltinDesignSkillDef | undefined {
@@ -166,48 +195,63 @@ function listPresentBuiltins(): BuiltinDesignSkillDef[] {
   return BUILTIN_DESIGN_SKILLS.filter((s) => builtinDirForId(s.id) != null)
 }
 
-/**
- * 校验 / 归一化设计 Skill id。非法或不存在则回退默认。
- */
-export function sanitizeDesignSkillId(id: string | undefined | null): string {
-  if (!id?.trim()) return DEFAULT_DESIGN_SKILL_ID
-  const trimmed = id.trim()
-
-  if (isBuiltinDesignSkillId(trimmed)) {
-    return builtinDirForId(trimmed) ? trimmed : DEFAULT_DESIGN_SKILL_ID
-  }
-
-  if (!isValidUserDesignSkillId(trimmed)) return DEFAULT_DESIGN_SKILL_ID
-  const userDir = join(getUserDesignSkillsRoot(), trimmed)
-  if (!existsSync(join(userDir, 'SKILL.md'))) return DEFAULT_DESIGN_SKILL_ID
-  return trimmed
-}
-
 export function resolveDesignSkill(id: string | undefined | null): ResolvedDesignSkill {
-  const safe = sanitizeDesignSkillId(id)
-  if (isBuiltinDesignSkillId(safe)) {
-    const def = getBuiltinDesignSkillDef(safe)!
-    const dir = builtinDirForId(safe)!
-    const scriptDir = join(dir, 'script')
+  const selectedId = selectedDesignSkillId(id)
+  if (isBuiltinDesignSkillId(selectedId)) {
+    const dir = builtinDirForId(selectedId)
+    if (!dir) throw new Error(`Design Skill is not installed: ${selectedId}`)
     return {
-      id: safe,
+      id: selectedId,
       dir,
       versionLabel: '',
       source: 'builtin',
-      scriptDir: existsSync(scriptDir) ? scriptDir : null,
-      projectAssets: def.projectAssets ?? [],
+      projectAssets: readProjectAssets(dir),
     }
   }
-  const dir = join(getUserDesignSkillsRoot(), safe)
-  const scriptDir = join(dir, 'script')
+  const dir = userDesignSkillDir(selectedId)
+  if (!dir) throw new Error(`Design Skill is not installed: ${selectedId}`)
   return {
-    id: safe,
+    id: selectedId,
     dir,
     versionLabel: '',
     source: 'user',
-    scriptDir: existsSync(scriptDir) ? scriptDir : null,
-    projectAssets: [],
+    projectAssets: readProjectAssets(dir),
   }
+}
+
+function selectedDesignSkillId(id: string | undefined | null): string {
+  if (id == null) return DEFAULT_DESIGN_SKILL_ID
+  const selectedId = id.trim()
+  if (!selectedId) throw new Error('Design Skill id cannot be empty')
+  if (!isValidDesignSkillId(selectedId)) {
+    throw new Error(`Invalid Design Skill id: ${selectedId}`)
+  }
+  return selectedId
+}
+
+function userDesignSkillDir(id: string): string | undefined {
+  const dir = join(getUserDesignSkillsRoot(), id)
+  const skillMdPath = join(dir, 'SKILL.md')
+  if (!existsSync(skillMdPath)) return undefined
+  try {
+    if (!lstatSync(dir).isDirectory() || !lstatSync(skillMdPath).isFile()) return undefined
+  } catch {
+    return undefined
+  }
+  return dir
+}
+
+function readProjectAssets(skillDir: string): DesignSkillProjectAsset[] {
+  const metadata = parseSkillMd(readFileSync(join(skillDir, 'SKILL.md'), 'utf-8'))
+  return metadata.projectAssets.map((asset) => {
+    const skillRoot = realpathSync(skillDir)
+    const sourcePath = join(skillRoot, asset.source)
+    const sourceReal = realpathSync(sourcePath)
+    if (!isContained(skillRoot, sourceReal) || !statSync(sourceReal).isFile()) {
+      throw new Error(`Project asset is not a regular file inside ${skillDir}: ${asset.source}`)
+    }
+    return asset
+  })
 }
 
 function readSkillMeta(skillDir: string, fallbackId: string): { name: string; description: string } {
@@ -237,10 +281,10 @@ export function listDesignSkills(): DesignSkillInfo[] {
       description: meta.description || def.summary,
       label: def.label,
       summary: def.summary,
-      path: dir,
       source: 'builtin',
       examplePrompt: def.examplePrompt,
       selectable: true,
+      isDefault: def.id === DEFAULT_DESIGN_SKILL_ID,
     })
   }
 
@@ -264,22 +308,32 @@ export function listDesignSkills(): DesignSkillInfo[] {
       description: meta.description,
       label: meta.name || id,
       summary,
-      path: dir,
       source: 'user',
       selectable: true,
+      isDefault: false,
     })
   }
   return out
+}
+
+/** Resolve every currently selectable Skill; skip a bundle that became invalid after listing. */
+export function listResolvedDesignSkills(): ResolvedDesignSkill[] {
+  const resolved: ResolvedDesignSkill[] = []
+  for (const skill of listDesignSkills()) {
+    try {
+      resolved.push(resolveDesignSkill(skill.id))
+    } catch {
+      // A malformed optional Skill must not prevent the active Skill from running.
+    }
+  }
+  return resolved
 }
 
 export type InstallDesignSkillResult =
   | { ok: true; path: string }
   | { ok: false; error: string }
 
-/**
- * 安装用户设计 Skill 到 `.data/design-skills/<id>/`，并 symlink 到 `.claude/skills/<id>`。
- * 供 Agent（host tool）调用；UI 不提供全文粘贴入口。
- */
+/** Install a declarative user Design Skill bundle for later isolated loading. */
 export function installUserDesignSkill(opts: {
   skillId: string
   skillMd: string
@@ -295,7 +349,12 @@ export function installUserDesignSkill(opts: {
   if (!opts.skillMd.trim()) {
     return { ok: false, error: 'SKILL.md 内容不能为空' }
   }
-  const metadata = parseSkillMd(opts.skillMd)
+  let metadata
+  try {
+    metadata = parseSkillMd(opts.skillMd)
+  } catch (error) {
+    return { ok: false, error: `SKILL.md frontmatter 无效: ${(error as Error).message}` }
+  }
   if (!metadata.name || !metadata.description) {
     return { ok: false, error: 'SKILL.md frontmatter 须包含 name 和 description' }
   }
@@ -303,128 +362,161 @@ export function installUserDesignSkill(opts: {
     return { ok: false, error: 'SKILL.md frontmatter.name 必须与 skillId 一致' }
   }
 
+  const resources = Object.entries(opts.resources ?? {})
+  const validationError = validateSkillBundle(opts.skillMd, resources)
+  if (validationError) return { ok: false, error: validationError }
+
   const root = getUserDesignSkillsRoot()
   mkdirSync(root, { recursive: true })
   const skillDir = join(root, skillId)
   if (existsSync(skillDir)) {
-    rmSync(skillDir, { recursive: true, force: true })
+    return { ok: false, error: `设计 Skill 已存在: ${skillId}` }
   }
-  mkdirSync(skillDir, { recursive: true })
-  writeFileSync(join(skillDir, 'SKILL.md'), opts.skillMd, 'utf-8')
-
-  if (opts.resources) {
-    for (const [relPath, content] of Object.entries(opts.resources)) {
-      if (relPath.includes('..') || relPath.startsWith('/') || relPath.includes('\\')) {
-        continue
-      }
-      const target = join(skillDir, relPath)
-      if (!target.startsWith(skillDir + sep) && target !== skillDir) continue
+  const stagingDir = join(root, `.${skillId}.${randomUUID()}.staging`)
+  try {
+    mkdirSync(stagingDir, { recursive: false })
+    writeFileSync(join(stagingDir, 'SKILL.md'), opts.skillMd, 'utf-8')
+    for (const [relPath, content] of resources) {
+      const target = join(stagingDir, relPath)
       mkdirSync(dirname(target), { recursive: true })
       writeFileSync(target, content, 'utf-8')
     }
+    readProjectAssets(stagingDir)
+    renameSync(stagingDir, skillDir)
+  } catch (error) {
+    rmSync(stagingDir, { recursive: true, force: true })
+    return { ok: false, error: `安装 Design Skill 失败: ${(error as Error).message}` }
   }
-
-  ensureDesignSkillDiscoverable(skillId, skillDir)
   return { ok: true, path: skillDir }
 }
 
-export function uninstallUserDesignSkill(skillId: string): InstallDesignSkillResult {
+export type UninstallDesignSkillResult =
+  | { ok: true; path: string }
+  | {
+      ok: false
+      reason: 'builtin' | 'invalid_id' | 'not_installed'
+      error: string
+    }
+
+export function uninstallUserDesignSkill(skillId: string): UninstallDesignSkillResult {
   const id = skillId.trim()
   if (isBuiltinDesignSkillId(id)) {
-    return { ok: false, error: '不能卸载内置设计 Skill' }
+    return { ok: false, reason: 'builtin', error: '不能卸载内置设计 Skill' }
   }
-  if (!isValidUserDesignSkillId(id)) return { ok: false, error: '非法 skillId' }
+  if (!isValidUserDesignSkillId(id)) {
+    return { ok: false, reason: 'invalid_id', error: '非法 skillId' }
+  }
   const skillDir = join(getUserDesignSkillsRoot(), id)
-  if (!existsSync(skillDir)) return { ok: false, error: `设计 Skill 未安装: ${id}` }
-  rmSync(skillDir, { recursive: true, force: true })
-  const link = join(PROJECT_SKILLS_DIR, id)
-  try {
-    if (existsSync(link) || lstatSync(link).isSymbolicLink()) {
-      unlinkSync(link)
-    }
-  } catch {
-    // ignore missing link
+  if (!existsSync(skillDir)) {
+    return { ok: false, reason: 'not_installed', error: `设计 Skill 未安装: ${id}` }
   }
+  rmSync(skillDir, { recursive: true, force: true })
   return { ok: true, path: skillDir }
 }
 
-/** 确保 SDK 能在 `.claude/skills/<id>` 发现该设计 Skill */
-export function ensureDesignSkillDiscoverable(skillId: string, skillDir: string): void {
-  mkdirSync(PROJECT_SKILLS_DIR, { recursive: true })
-  const linkPath = join(PROJECT_SKILLS_DIR, skillId)
-  const desiredRel = relative(PROJECT_SKILLS_DIR, resolve(skillDir))
-  try {
-    const st = lstatSync(linkPath)
-    if (st.isSymbolicLink()) {
-      const cur = readlinkSync(linkPath)
-      if (cur === desiredRel) return
-      unlinkSync(linkPath)
-    } else {
-      rmSync(linkPath, { recursive: true, force: true })
-    }
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code
-    if (code !== 'ENOENT') throw err
-  }
-  symlinkSync(desiredRel, linkPath)
-}
-
-/** 运行前：内置 / 用户 skill 均确保可发现 */
+/** Resolve the selected Skill without publishing it into repository-level discovery. */
 export function prepareDesignSkillForRun(designSkillId: string | undefined | null): ResolvedDesignSkill {
-  const resolved = resolveDesignSkill(designSkillId)
-  ensureDesignSkillDiscoverable(resolved.id, resolved.dir)
-  return resolved
+  return resolveDesignSkill(designSkillId)
 }
 
 /**
- * Build an isolated local plugin that exposes exactly one Design Skill.
- * This lets SDK sessions use settingSources: [] without inheriting the repo CLAUDE.md.
+ * Build an immutable read-only context snapshot for exactly one Design Skill.
+ * Host-owned project assets, scripts and hidden metadata are deliberately omitted.
+ * The snapshot is an additional read root, not an SDK plugin or discovery source.
  */
-export function prepareDesignSkillPlugin(skill: ResolvedDesignSkill): string {
+export function prepareDesignSkillContextView(skill: ResolvedDesignSkill): string {
   ensureDataRoot()
-  const pluginDir = join(getDataRoot(), 'runtime-plugins', skill.id)
-  const manifestDir = join(pluginDir, '.claude-plugin')
-  const pluginSkillsDir = join(pluginDir, 'skills')
-  mkdirSync(manifestDir, { recursive: true })
-  mkdirSync(pluginSkillsDir, { recursive: true })
-  writeFileSync(
-    join(manifestDir, 'plugin.json'),
-    JSON.stringify({
-      name: designSkillPluginName(skill.id),
-      version: '1.0.0',
-      description: `Isolated runtime loader for ${skill.id}`,
-    }, null, 2) + '\n',
-    'utf-8',
-  )
-
-  const linkPath = join(pluginSkillsDir, skill.id)
-  const desiredTarget = resolve(skill.dir)
-  try {
-    const st = lstatSync(linkPath)
-    if (st.isSymbolicLink() && readlinkSync(linkPath) === desiredTarget) return pluginDir
-    if (st.isSymbolicLink()) unlinkSync(linkPath)
-    else rmSync(linkPath, { recursive: true, force: true })
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+  const files = collectContextViewFiles(skill.dir)
+  const fingerprint = contextViewFingerprint(files)
+  const viewsRoot = join(getDataRoot(), 'runtime-skill-contexts')
+  const viewDir = join(viewsRoot, `${skill.id}-${fingerprint}`)
+  if (existsSync(join(viewDir, 'SKILL.md'))) {
+    const existingFingerprint = contextViewFingerprint(
+      collectContextViewFiles(viewDir, { rejectExcludedEntries: true }),
+    )
+    if (existingFingerprint !== fingerprint) {
+      throw new Error(`Design Skill context view failed integrity validation: ${skill.id}`)
+    }
+    return viewDir
   }
-  symlinkSync(desiredTarget, linkPath)
-  return pluginDir
+
+  mkdirSync(viewsRoot, { recursive: true })
+  const stagingDir = join(viewsRoot, `.${skill.id}.${fingerprint}.${randomUUID()}.staging`)
+  try {
+    mkdirSync(stagingDir, { recursive: true })
+    for (const file of files) {
+      const destination = join(stagingDir, file.relativePath)
+      mkdirSync(dirname(destination), { recursive: true })
+      writeFileSync(destination, file.content)
+    }
+    renameSync(stagingDir, viewDir)
+  } catch (error) {
+    rmSync(stagingDir, { recursive: true, force: true })
+    if (!existsSync(join(viewDir, 'SKILL.md'))) throw error
+  }
+  return viewDir
 }
 
-/** 在会话 workspace 写入当前设计 Skill 指针（仅供 Host 调试，模型不可读写 `.da`）。 */
-export function writeActiveSkillPointer(workspacePath: string, skill: ResolvedDesignSkill): void {
-  const daDir = join(workspacePath, '.da')
-  mkdirSync(daDir, { recursive: true })
-  writeFileSync(
-    join(daDir, 'active-skill.json'),
-    `${JSON.stringify({
-      id: skill.id,
-      path: skill.dir,
-      source: skill.source,
-      writtenAt: new Date().toISOString(),
-    }, null, 2)}\n`,
-    'utf-8',
-  )
+interface ContextViewFile {
+  relativePath: string
+  content: Buffer
+}
+
+function collectContextViewFiles(
+  skillDir: string,
+  options: { rejectExcludedEntries?: boolean } = {},
+): ContextViewFile[] {
+  const root = realpathSync(skillDir)
+  const files: ContextViewFile[] = []
+  let totalBytes = 0
+
+  const visit = (directory: string, relativeDirectory = ''): void => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const relativePath = relativeDirectory ? join(relativeDirectory, entry.name) : entry.name
+      const rootEntry = relativePath.split(sep)[0]!
+      if (CONTEXT_VIEW_EXCLUDED_ROOT_ENTRIES.has(rootEntry) || entry.name.startsWith('.')) {
+        if (options.rejectExcludedEntries) {
+          throw new Error(`Design Skill context view contains a forbidden entry: ${relativePath}`)
+        }
+        continue
+      }
+      const sourcePath = join(directory, entry.name)
+      if (entry.isSymbolicLink()) {
+        throw new Error(`Design Skill context resources cannot contain symlinks: ${relativePath}`)
+      }
+      if (entry.isDirectory()) {
+        visit(sourcePath, relativePath)
+        continue
+      }
+      if (!entry.isFile()) continue
+      const content = readFileSync(sourcePath)
+      totalBytes += content.byteLength
+      files.push({ relativePath, content })
+      if (
+        files.length > MAX_CONTEXT_VIEW_FILE_COUNT
+        || totalBytes > MAX_CONTEXT_VIEW_BUNDLE_BYTES
+      ) {
+        throw new Error('Design Skill context view exceeds runtime resource limits')
+      }
+    }
+  }
+
+  visit(root)
+  if (!files.some((file) => file.relativePath === 'SKILL.md')) {
+    throw new Error(`Design Skill is missing SKILL.md: ${skillDir}`)
+  }
+  return files.sort((left, right) => left.relativePath.localeCompare(right.relativePath))
+}
+
+function contextViewFingerprint(files: readonly ContextViewFile[]): string {
+  const hash = createHash('sha256')
+  for (const file of files) {
+    hash.update(file.relativePath)
+    hash.update('\0')
+    hash.update(file.content)
+    hash.update('\0')
+  }
+  return hash.digest('hex')
 }
 
 /** 默认内置 id（命名注册表） */

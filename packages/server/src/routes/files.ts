@@ -1,8 +1,18 @@
 import { Router } from 'express'
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join, extname } from 'node:path'
-import { getSession, resolveWorkspacePath } from '@design-agent/agent-core'
+import { canvasPageIdFromHtmlPath, resolveWorkspacePath } from '@design-agent/agent-core'
 import { appError } from '@design-agent/shared'
+import {
+  canvasArtifactStore,
+  runtimeStore,
+} from '../runtime-context.js'
+import { UNTRUSTED_LOCAL_HTML_CONTENT_SECURITY_POLICY } from '../workspace-http-policy.js'
+import {
+  injectPreviewNavigationBridge,
+  isIframeDocumentRequest,
+} from '../preview-navigation-bridge.js'
+import { runtimeConfig } from '../runtime-config.js'
 
 export const router = Router()
 
@@ -32,8 +42,8 @@ const MIME: Record<string, string> = {
  * 静态资源：/api/sessions/:id/workspace/*path
  * 供 iframe <base> 指向，使相对路径的 CSS/JS/图片能正确加载
  */
-router.get('/sessions/:id/workspace/*', async (req, res) => {
-  const session = await getSession(req.params.id)
+router.get('/sessions/:id/workspace/*', (req, res) => {
+  const session = runtimeStore.getSessionRecord(req.params.id)
   if (!session) return res.status(404).json({ error: appError('SESSION_NOT_FOUND') })
 
   // Express 5 splat: params may expose wildcard as "" array or "0"
@@ -44,7 +54,7 @@ router.get('/sessions/:id/workspace/*', async (req, res) => {
   const fromUrl = req.path.replace(/^\/sessions\/[^/]+\/workspace\/?/, '')
   const resolvedRel = relPath || fromUrl
   const resolved = resolveWorkspacePath(session.workspacePath, resolvedRel, { mustExist: true })
-  if (!resolved.ok) return res.status(400).json({ error: appError('VALIDATION', 'Invalid path', resolved.error) })
+  if (!resolved.ok) return res.status(400).json({ error: appError('VALIDATION', '文件路径无效') })
   const targetPath = resolved.path
 
   try {
@@ -54,79 +64,120 @@ router.get('/sessions/:id/workspace/*', async (req, res) => {
     }
     const ext = extname(targetPath).toLowerCase()
     const mime = MIME[ext] || 'application/octet-stream'
+    res.set('X-Content-Type-Options', 'nosniff')
+    if (ext === '.html') {
+      // Workspace HTML is Agent-authored and untrusted. The response-level
+      // sandbox also applies when the user opens the page as a top-level tab.
+      res.set('Content-Security-Policy', UNTRUSTED_LOCAL_HTML_CONTENT_SECURITY_POLICY)
+    }
     res.type(mime).send(readFileSync(targetPath))
   } catch (e) {
-    res.status(500).json({ error: appError('INTERNAL', String(e)) })
+    console.error('[files] workspace file read failed:', e)
+    res.status(500).json({ error: appError('INTERNAL', '读取工作区文件失败') })
+  }
+})
+
+router.get('/sessions/:id/canvas/frames/:frameId/snapshots/:revision/content/*', (req, res) => {
+  const session = runtimeStore.getSessionRecord(req.params.id)
+  if (!session) return res.status(404).json({ error: appError('SESSION_NOT_FOUND') })
+  const frame = runtimeStore.getCanvasFrame(session.id, String(req.params.frameId ?? ''))
+  if (
+    !frame
+    || frame.status !== 'done'
+    || frame.snapshotRevision !== String(req.params.revision ?? '')
+  ) {
+    return res.status(404).json({ error: appError('NOT_FOUND', 'Frame 不存在') })
+  }
+  const rawParams = req.params as unknown as Record<string, string | string[]>
+  const splat = rawParams['0'] ?? rawParams['']
+  const fromParam = Array.isArray(splat) ? splat.join('/') : String(splat ?? '')
+  const fromUrl = req.path.replace(
+    /^\/sessions\/[^/]+\/canvas\/frames\/[^/]+\/snapshots\/[^/]+\/content\/?/,
+    '',
+  )
+  const relativePath = fromParam || fromUrl
+  try {
+    const content = canvasArtifactStore.readFile(
+      session,
+      canvasPageIdFromHtmlPath(frame.path),
+      String(req.params.revision ?? ''),
+      relativePath,
+    )
+    if (!content) return res.status(404).json({ error: appError('NOT_FOUND', '设计稿内容不存在') })
+    const ext = extname(relativePath).toLowerCase()
+    res.set('X-Content-Type-Options', 'nosniff')
+    if (ext === '.html') {
+      res.set('Content-Security-Policy', UNTRUSTED_LOCAL_HTML_CONTENT_SECURITY_POLICY)
+    }
+    const responseContent = ext === '.html' && isIframeDocumentRequest(req.get('Sec-Fetch-Dest'))
+      ? injectPreviewNavigationBridge(content, {
+          frameId: frame.frameId,
+          revision: String(req.params.revision ?? ''),
+        })
+      : content
+    res.type(MIME[ext] || 'application/octet-stream').send(responseContent)
+  } catch (error) {
+    console.error('[files] canvas revision read failed:', error)
+    res.status(400).json({ error: appError('VALIDATION', '版本文件路径无效') })
   }
 })
 
 // ===== 文件浏览 =====
 
-router.get('/sessions/:id/files', async (req, res) => {
-  const session = await getSession(req.params.id)
+router.get('/sessions/:id/files', (req, res) => {
+  const session = runtimeStore.getSessionRecord(req.params.id)
   if (!session) return res.status(404).json({ error: appError('SESSION_NOT_FOUND') })
 
-  const reqPath = (req.query.path as string) || '/workspace'
-  const resolved = resolveWorkspacePath(session.workspacePath, reqPath)
-  if (!resolved.ok) return res.status(400).json({ error: appError('VALIDATION', 'Invalid path', resolved.error) })
-  const targetPath = resolved.path
-
   try {
-    if (!existsSync(targetPath)) return res.json([])
-    if (lstatSync(targetPath).isSymbolicLink()) {
+    if (!existsSync(session.workspacePath)) return res.json({ files: [], truncated: false })
+    if (lstatSync(session.workspacePath).isSymbolicLink()) {
       return res.status(400).json({ error: appError('VALIDATION', 'Symlink paths are not allowed') })
     }
-    res.json(walkFiles(targetPath, reqPath))
+    res.json(walkFiles(session.workspacePath, {
+      maxFiles: runtimeConfig.workspaceFileLimit,
+      maxDepth: runtimeConfig.workspaceTraversalDepth,
+    }))
   } catch (e) {
-    res.status(500).json({ error: appError('INTERNAL', String(e)) })
-  }
-})
-
-router.get('/sessions/:id/files/read', async (req, res) => {
-  const session = await getSession(req.params.id)
-  if (!session) return res.status(404).json({ error: appError('SESSION_NOT_FOUND') })
-
-  const reqPath = req.query.path as string
-  if (!reqPath) return res.status(400).json({ error: appError('VALIDATION', 'path required') })
-
-  const resolved = resolveWorkspacePath(session.workspacePath, reqPath, { mustExist: true })
-  if (!resolved.ok) return res.status(400).json({ error: appError('VALIDATION', 'Invalid path', resolved.error) })
-  const targetPath = resolved.path
-
-  try {
-    const stat = lstatSync(targetPath)
-    if (stat.isSymbolicLink() || !stat.isFile()) {
-      return res.status(404).json({ error: appError('NOT_FOUND', 'File not found') })
-    }
-    const content = readFileSync(targetPath, 'utf-8')
-    res.type('text/plain').send(content)
-  } catch (e) {
-    res.status(500).json({ error: appError('INTERNAL', String(e)) })
+    console.error('[files] workspace listing failed:', e)
+    res.status(500).json({ error: appError('INTERNAL', '读取文件列表失败') })
   }
 })
 
 // ===== 文件树遍历 =====
 
-/**
- * 递归列出所有文件（相对路径，前缀 /workspace/）
- */
-function walkFiles(dir: string, reqPath: string): string[] {
-  const items: string[] = []
-  const prefix = reqPath === '/workspace' ? '' : reqPath.replace('/workspace/', '')
-  walk(dir, prefix, items)
-  return items
+function walkFiles(
+  dir: string,
+  limits: { maxFiles: number; maxDepth: number },
+): { files: string[]; truncated: boolean } {
+  const result = { files: [] as string[], truncated: false }
+  walk(dir, '', 0, limits, result)
+  return result
 }
 
-function walk(dir: string, prefix: string, items: string[]): void {
-  for (const entry of readdirSync(dir)) {
+function walk(
+  dir: string,
+  prefix: string,
+  depth: number,
+  limits: { maxFiles: number; maxDepth: number },
+  result: { files: string[]; truncated: boolean },
+): void {
+  for (const entry of readdirSync(dir).sort()) {
+    if (result.files.length >= limits.maxFiles) {
+      result.truncated = true
+      return
+    }
     const full = join(dir, entry)
     const rel = prefix ? `${prefix}/${entry}` : entry
     const stat = lstatSync(full)
     if (stat.isSymbolicLink()) continue
     if (stat.isDirectory()) {
-      walk(full, rel, items)
+      if (depth >= limits.maxDepth) {
+        result.truncated = true
+        continue
+      }
+      walk(full, rel, depth + 1, limits, result)
     } else {
-      items.push('/workspace/' + rel)
+      result.files.push('/workspace/' + rel)
     }
   }
 }

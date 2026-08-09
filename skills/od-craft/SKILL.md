@@ -1,6 +1,6 @@
 ---
 name: od-craft
-description: Anti-slop frontend craft from Open Design taste + frontend-design. Infer a Design Read, set variance/motion/density dials, ship distinctive landing pages and product UI that avoid AI templates. Use for premium landing, portfolio, redesign, production-feel HTML prototypes. Not for dense multi-step dashboards unless asked.
+description: Anti-slop frontend craft from Open Design taste + frontend-design. Infer a Design Read, set variance/motion/density dials, and ship distinctive landing pages or product UI that avoid AI templates. Use for premium landing, portfolio, redesign, production-feel HTML prototypes, and dense workflows that need its task-first fallback.
 ---
 
 # od-craft（OD 品位）
@@ -62,3 +62,10 @@ OD 原文里的 React/RSC/官方 DS 包安装指引只用于理解视觉语言�
 1. Design Read + dials 已声明（对用户可见一句即可）
 2. 无明显 AI-slop；移动端与桌面可用
 3. 完成摘要（用户语言）
+
+## Specialty fallback
+
+始终保持本 Skill 被选中。面对密集后台、复杂表格或多步骤任务时，不切换 Skill，也不沿用
+落地页构图：降低 variance/motion、提高 density，以扫描、比较、批量操作、状态和错误恢复
+为先，同时保留克制而明确的视觉记忆点。浏览器能力不可用时只完成源码审查，将 viewport、
+键盘、console、network 和交互路径列为 Host QA，不声称已验证。

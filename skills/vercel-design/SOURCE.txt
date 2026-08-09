@@ -8,7 +8,7 @@ Both endpoints returned identical content:
 
 Published foundation:
   https://vercel.com/geist/vercel-brand.css
-  assets/vercel-brand.css (byte-identical local copy)
+  project-assets/vercel-brand.css (byte-identical local copy; installed by Host)
   sha256 8ad94ba0750ecea6c9464ff9267c972c22dab68d2aa934ac88f13aa2e8c797b7
 
 Local adaptation:

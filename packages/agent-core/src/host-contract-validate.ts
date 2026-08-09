@@ -1,8 +1,8 @@
 /**
  * Host Contract 确定性校验（计算型反馈，不靠模型自觉）。
  */
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { basename, join, relative } from 'node:path'
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   extractHostPageNodes,
   isHtmlContentReady,
@@ -40,11 +40,23 @@ function findDesignFiles(projectDir: string): string[] {
   }
 }
 
-function preferredDesignPath(projectDir: string): string | null {
-  const expected = join(projectDir, `${basename(projectDir)}.design`)
-  if (existsSync(expected)) return expected
-  const all = findDesignFiles(projectDir)
-  return all[0] ?? null
+function resolveContainedFile(projectDir: string, relativePath: string): string | null {
+  const root = resolve(projectDir)
+  const target = resolve(root, relativePath)
+  const rel = relative(root, target)
+  if (isAbsolute(relativePath) || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    return null
+  }
+  try {
+    if (lstatSync(target).isSymbolicLink() || !lstatSync(target).isFile()) return null
+    const rootReal = realpathSync(root)
+    const targetReal = realpathSync(target)
+    const realRel = relative(rootReal, targetReal)
+    if (realRel === '..' || realRel.startsWith(`..${sep}`) || isAbsolute(realRel)) return null
+    return target
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -69,7 +81,7 @@ export function validateHostContract(projectDir: string): HostContractReport {
         code: 'PROJECT_MISSING',
         path: projectDir,
         message: 'Project directory does not exist',
-        hint: 'Call create_design_project first',
+        hint: 'Declare Canvas generation intent before validating a target project',
       }],
     }
   }
@@ -104,9 +116,11 @@ export function validateHostContract(projectDir: string): HostContractReport {
       level: 'error',
       code: 'DESIGN_MISSING',
       message: 'No .design file in project root',
-      hint: 'Expected {project}/{project}.design — call create_design_project',
+      hint: 'Expected the platform-prepared {project}/{project}.design document',
     })
   } else {
+    const expectedName = `${basename(projectDir)}.design`
+    const expectedPath = join(projectDir, expectedName)
     if (designFiles.length > 1) {
       issues.push({
         level: 'warning',
@@ -116,16 +130,28 @@ export function validateHostContract(projectDir: string): HostContractReport {
       })
     }
 
-    designPath = preferredDesignPath(projectDir) ?? designFiles[0]!
-    const expectedName = `${basename(projectDir)}.design`
-    if (basename(designPath) !== expectedName) {
+    if (!existsSync(expectedPath)) {
       issues.push({
-        level: 'warning',
+        level: 'error',
         code: 'DESIGN_NAME_MISMATCH',
-        path: relative(projectDir, designPath),
-        message: `.design basename should match project folder (${expectedName})`,
+        path: designFiles.map((path) => basename(path)).join(', '),
+        message: `.design basename must match project folder (${expectedName})`,
       })
+      return { ok: false, projectDir, pageCount, readyPageCount, issues }
     }
+    designPath = expectedPath
+
+    const containedDesignPath = resolveContainedFile(projectDir, relative(projectDir, designPath))
+    if (!containedDesignPath) {
+      issues.push({
+        level: 'error',
+        code: 'DESIGN_PATH_INVALID',
+        path: relative(projectDir, designPath),
+        message: '.design must be a regular file inside the project',
+      })
+      return { ok: false, projectDir, designPath, pageCount, readyPageCount, issues }
+    }
+    designPath = containedDesignPath
 
     let raw: unknown
     try {
@@ -196,13 +222,13 @@ export function validateHostContract(projectDir: string): HostContractReport {
           })
         }
 
-        const htmlPath = join(projectDir, page.devMetadata.htmlSrc)
-        if (!existsSync(htmlPath)) {
+        const htmlPath = resolveContainedFile(projectDir, page.devMetadata.htmlSrc)
+        if (!htmlPath) {
           issues.push({
             level: 'error',
-            code: 'HTML_MISSING',
+            code: 'HTML_PATH_INVALID',
             path: page.devMetadata.htmlSrc,
-            message: `htmlSrc file missing for ${page.id}`,
+            message: `htmlSrc must resolve to a regular file inside the project (${page.id})`,
           })
           continue
         }

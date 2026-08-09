@@ -1,75 +1,39 @@
 # 自主选型细则
 
-配合 `styles-mapping.json` 使用。目标：**不询问用户，稳定选出一套最贴切的风格。**
+配合 `styles-mapping.json` 使用。目标是从多个可观察信号选择风格，避免把产品品类或单个
+关键词当成路由键。
 
-## 决策顺序
+## 1. 建立任务合同
 
-```
-用户点名风格？ → 映射到 prompts/*.md → 结束
-     ↓ 否
-recommendations[产品类型] 有命中？ → 取列表第一项（或按明暗偏好微调）→ 结束
-     ↓ 否
-userIntentToStyle[气质词] 有命中？ → 取第一项 → 结束
-     ↓ 否
-用 SKILL.md 默认启发式表 → 结束
-```
+先记录会真正改变设计的信号：主要用户与任务、使用频率、信息密度、错误代价、内容类型、
+品牌角色、信任要求、设备、已有资产、明暗/动效偏好和明确参考。缺失信号只有在会产生
+实质分叉时才询问；其余用透明假设继续。
 
-## 产品类型 → 推荐（与 JSON 对齐，取首项为默认）
+## 2. 生成候选
 
-| 产品 | 首选 | 备选 |
-|------|------|------|
-| SaaS / 创业工具 | ModernDark | Saas, Professional |
-| 电商 | Luxury | Professional, ModernDark |
-| 作品集 | Swiss | Neo-brutalism, Sketch |
-| 博客 / 媒体 | Newsprint | HumanistLiterary, Swiss |
-| 仪表盘 / 后台 | ModernDark | Material, Enterprise, Fluent2 |
-| 落地页 | ModernDark | Neo-brutalism, Saas |
-| 移动 App | Material | Neumorphism, FlatDesign |
-| 开发者工具 | TerminalCLI | ModernDark, MinimalDrak |
-| Crypto | Web3 | Cyberpunk |
-| 创意机构 | Neo-brutalism | Maximalism, Sketch |
-| 健康 / wellness | Botanical | Organic, Claymorphism |
-| 企业官网 | Enterprise | Professional, Fluent2 |
-| 教育 | Academia | Professional |
-| 文档站 | HumanistLiterary | Professional, Swiss |
-| 对话式 AI | HumanistLiterary | — |
+- 用户点名时，用风格的 `id`、`name`、`keywords` 解析，不靠额外别名表。
+- 未点名时，比较每个风格自己的 `vibe`、`bestFor`、`keywords` 与任务合同。
+- 保留 2-4 个能覆盖主要信号的候选。品类命中只算一条弱证据。
+- 不读取候选的完整 prompt；目录元数据足够完成初筛。
 
-## 明暗微调
+## 3. 冲突消解
 
-- 用户要 **dark** 且候选含 ModernDark / MinimalDrak / Cyberpunk / TerminalCLI / Web3 → 优先这些
-- 用户要 **light / 明亮 / 清爽** → 避开纯 Dark 默认；改 Saas、Swiss、FlatDesign、Professional、Botanical
-- 无偏好：按产品推荐，不强行 dark
+对每个候选分别写出“支持信号”和“冲突信号”，并按以下顺序淘汰：
 
-## 气质词速查
+1. 会损害核心任务、可读性、可访问性或高代价操作的候选。
+2. 需要虚构品牌事实、内容或视觉资产才能成立的候选。
+3. 只匹配品类刻板印象、却与使用频率、密度或品牌角色冲突的候选。
+4. 无法在当前媒介与资源条件下诚实实现其标志特征的候选。
 
-| 词 | 指向 |
-|----|------|
-| modern | ModernDark, Saas, Material |
-| minimal / clean | Swiss, FlatDesign, Monochrome |
-| professional / corporate | Professional, Enterprise, Fluent2 |
-| creative / bold | Neo-brutalism, BoldTypography, Maximalism |
-| playful / fun | PlayfulGeometric, Claymorphism |
-| luxury / premium | Luxury, ArtDeco |
-| tech / developer | TerminalCLI, ModernDark |
-| nature / eco | Botanical, Organic |
-| retro / nostalgic | Retro, Vaporwave |
-| futuristic | Cyberpunk, Web3 |
-| editorial / literary | Newsprint, HumanistLiterary, BoldTypography |
+并列时选对核心任务更稳健、冲突更少的一项，不固定选择目录顺序第一项。用户明确的主题、
+品牌和无障碍要求属于约束，不是最后一步的“微调”。
 
-## 避免误选
+## 4. 选定与实现
 
-| 场景 | 不要选 | 原因 |
-|------|--------|------|
-| 银行/医疗/政务 | Neo-brutalism, Vaporwave, Maximalism | 信任成本高 |
-| 密集数据后台 | Sketch, ArtDeco, Kinetic | 装饰压过信息 |
-| 儿童/亲子 | Cyberpunk, TerminalCLI, Industrial | 气质冲突 |
-| 严肃新闻 | Claymorphism, PlayfulGeometric | 不够可信 |
-| 无障碍优先的企业应用 | 低对比 Monochrome 极端稿、纯霓虹 Cyberpunk | 对比与动效风险 |
+只输出一行选择与基于任务合同的理由，然后读取选中风格的完整 prompt。实现时让品牌系统、
+真实内容和任务可用性覆盖 prompt 中不适合当前场景的组件示例；不要混入第二套风格来修补。
 
-## 输出约定
+## 5. 无精确匹配
 
-选型完成后只说一行，例如：
-
-`选用设计风格：Botanical（理由：健康类消费 App + 自然亲和，避免医疗冷感）`
-
-然后立刻 `Read prompts/Botanical.md` 并实现。
+没有候选完整满足任务时，保留冲突最少的一项作为原则来源，降低装饰强度并以语义层级、
+响应式、可访问性和诚实内容完成。保持本 Skill，不切换到其他 Design Skill。

@@ -1,29 +1,41 @@
 import { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo, memo, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Send, Loader2, Square, Check, ChevronDown, ChevronUp, X, Copy, ArrowDown, Monitor, Palette, Sparkles, Plus } from 'lucide-react'
-import type { ChatSession, Message, AskUserQuestionItem, DesignLibrary, DesignSkillInfo } from '../../types'
+import { Send, Loader2, Square, Check, ChevronDown, ChevronUp, X, Copy, ArrowDown, Monitor, Layers, Palette, Sparkles, Plus } from 'lucide-react'
+import type {
+  AskUserQuestionItem,
+  CanvasFrame,
+  CanvasSection,
+  ChatSession,
+  DesignLibrary,
+  DesignSkillInfo,
+  Message,
+  PendingQuestion,
+  QuestionAnswer,
+  ActiveRunStatus,
+} from '../../types'
 import { messagePreviewText } from '../../types'
 import { AssistantTurn } from './message'
-import { ComposerEditor, clearComposer, parseComposerMarkup, serializeComposer } from './ComposerEditor'
+import { ComposerEditor, clearComposer, serializeComposer } from './ComposerEditor'
 import { SessionStatusBanner } from './SessionStatusBanner'
-import { retryInterruptedSession } from './sessionRecovery'
+import { resolveActiveDesignSkill, storedDesignSkillId } from '../skills/designSkillSelection'
 import { BrandMark } from '../../shared/ui/BrandMark'
-import { DEFAULT_DESIGN_SKILL_ID } from '../skills/createSkillDraft'
+import { RunStatusBar } from './RunStatusBar'
+import type { RuntimeConnection } from './run-status-presentation'
 
 /** AskUserQuestion「其他/自定义」选项占位（提交时替换为自由文本） */
 const CUSTOM_OPTION = '__custom__'
 
-export type ComposerAttachment = {
-  pageId: string
+export type CanvasSelectionItem = {
+  kind: 'frame' | 'section'
+  id: string
   title: string
-  path: string
 }
 
 interface Props {
   session: ChatSession | null
   messages: Message[]
   messagesLoading?: boolean
-  pendingQuestion: { messageId: string; questions: AskUserQuestionItem[] } | null
+  pendingQuestion: PendingQuestion | null
   libraries: DesignLibrary[]
   selectedLibrary?: string
   onSelectLibrary: (id: string | undefined) => void
@@ -32,25 +44,38 @@ interface Props {
   onSelectDesignSkill?: (id: string | undefined) => void
   /** 预填「创建自定义 Skill」草稿 */
   onCreateDesignSkill?: () => void
-  onSend: (text: string, resourcePack?: string) => void | Promise<void>
+  onSend: (
+    text: string,
+    resourcePack?: string,
+    taskKind?: 'skill_authoring',
+  ) => void | Promise<void>
+  onRecover: () => void | Promise<void>
   onStop: () => void
-  onAnswer: (answers: string[]) => Promise<void> | void
+  onAnswer: (answers: QuestionAnswer[]) => Promise<void> | void
+  onCancelQuestion: () => Promise<void> | void
   sending: boolean
   stopping?: boolean
-  /** 画布「添加到对话」：插入输入框内联 chip */
-  pendingPageInsert?: ComposerAttachment | null
-  onPendingPageInsertConsumed?: () => void
+  runStatus?: ActiveRunStatus | null
+  runtimeConnection?: RuntimeConnection
+  canvasFrames?: CanvasFrame[]
+  canvasSections?: CanvasSection[]
+  canvasSelection?: readonly CanvasSelectionItem[]
+  onRemoveCanvasSelection?: (selection: CanvasSelectionItem) => void
   pendingDraftText?: string | null
   onPendingDraftConsumed?: () => void
+  taskKind?: 'skill_authoring' | null
+  onTaskKindConsumed?: () => void
 }
 
 export function Workspace({
   session, messages, messagesLoading = false, pendingQuestion,
   libraries, selectedLibrary, onSelectLibrary,
   designSkills = [], selectedDesignSkill, onSelectDesignSkill, onCreateDesignSkill,
-  onSend, onStop, onAnswer, sending, stopping,
-  pendingPageInsert, onPendingPageInsertConsumed,
+  onSend, onRecover, onStop, onAnswer, onCancelQuestion, sending, stopping,
+  runStatus = null, runtimeConnection = 'connected',
+  canvasFrames = [], canvasSections = [], canvasSelection = [], onRemoveCanvasSelection,
   pendingDraftText, onPendingDraftConsumed,
+  taskKind, onTaskKindConsumed,
 }: Props) {
   const [composerEmpty, setComposerEmpty] = useState(true)
   const [questionAnswers, setQuestionAnswers] = useState<string[][]>([])
@@ -59,19 +84,26 @@ export function Workspace({
   const [showPacks, setShowPacks] = useState(false)
   const [bannerDismissedKey, setBannerDismissedKey] = useState<string | null>(null)
   const editorRef = useRef<HTMLDivElement | null>(null)
+  const taskKindSessionRef = useRef(session?.id)
 
   const bannerKey = session
-    ? `${session.id}:${session.endedReason ?? ''}:${session.endedAt ?? 0}`
+    ? `${session.id}:${session.lastResult?.reason ?? ''}:${session.lastResult?.completedAt ?? 0}`
     : null
   const showStatusBanner = Boolean(bannerKey && bannerKey !== bannerDismissedKey)
 
   useEffect(() => {
     if (pendingQuestion) {
-      setQuestionAnswers(pendingQuestion.questions.map(() => []))
-      setCustomTexts(pendingQuestion.questions.map(() => ''))
+      setQuestionAnswers(pendingQuestion.items.map(() => []))
+      setCustomTexts(pendingQuestion.items.map(() => ''))
       setAnswering(false)
     }
   }, [pendingQuestion])
+
+  useEffect(() => {
+    if (taskKindSessionRef.current === session?.id) return
+    taskKindSessionRef.current = session?.id
+    onTaskKindConsumed?.()
+  }, [session?.id, onTaskKindConsumed])
 
   async function handleSubmit() {
     const el = editorRef.current
@@ -79,44 +111,35 @@ export function Workspace({
     const text = serializeComposer(el)
     if (!text) return
     try {
-      await onSend(text, selectedLibrary)
+      await onSend(text, selectedLibrary, taskKind ?? undefined)
       clearComposer(el)
       setComposerEmpty(true)
+      onTaskKindConsumed?.()
     } catch {
       // 发送失败保留输入
     }
   }
 
-  function focusComposer() {
-    setBannerDismissedKey(bannerKey)
-    requestAnimationFrame(() => {
-      editorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      editorRef.current?.focus()
-    })
-  }
-
   async function handleRetry() {
     if (!session || sending) return
-    await retryInterruptedSession({
-      session,
-      messages,
-      resourcePack: selectedLibrary,
-      onDismiss: () => setBannerDismissedKey(bannerKey),
-      onFailure: () => setBannerDismissedKey(null),
-      onSend,
-    })
+    setBannerDismissedKey(bannerKey)
+    try {
+      await onRecover()
+    } catch {
+      setBannerDismissedKey(null)
+    }
   }
 
   async function handleSubmitAnswers() {
     if (!pendingQuestion || answering) return
-    const answers = pendingQuestion.questions.map((q, i) => {
+    const answers = pendingQuestion.items.map((q, i) => {
       const selected = questionAnswers[i] || []
       const mapped = selected.map((label) =>
         label === CUSTOM_OPTION ? (customTexts[i] || '').trim() : label,
       ).filter(Boolean)
-      return q.multiSelect ? mapped.join(', ') : (mapped[0] || '')
+      return { itemId: q.id, values: q.multiSelect ? mapped : mapped.slice(0, 1) }
     })
-    if (answers.some(a => !a)) return
+    if (answers.some(answer => answer.values.length === 0)) return
     setAnswering(true)
     try {
       await onAnswer(answers)
@@ -127,12 +150,11 @@ export function Workspace({
     }
   }
 
-  /** 取消 = 提交空答案 → agent deny AskUserQuestion（与 SDK canUseTool 约定一致） */
   async function handleCancelAnswers() {
     if (!pendingQuestion || answering) return
     setAnswering(true)
     try {
-      await onAnswer(pendingQuestion.questions.map(() => ''))
+      await onCancelQuestion()
       setQuestionAnswers([])
       setCustomTexts([])
     } catch {
@@ -169,7 +191,7 @@ export function Workspace({
       next[questionIndex] = text
       return next
     })
-    const multi = pendingQuestion?.questions[questionIndex]?.multiSelect ?? false
+    const multi = pendingQuestion?.items[questionIndex]?.multiSelect ?? false
     setQuestionAnswers(prev => {
       const next = [...prev]
       const current = next[questionIndex] || []
@@ -186,11 +208,15 @@ export function Workspace({
     })
   }
 
-  const isRunning = session?.status === 'running'
+  const isRunning = session?.activity === 'running'
   const isWelcome = messages.length === 0 && !pendingQuestion && !messagesLoading
   const selectedLib = libraries.find(l => l.id === selectedLibrary)
+  const canvasTitleById = useMemo(() => new Map([
+    ...canvasFrames.map((frame) => [frame.frameId, frame.title] as const),
+    ...canvasSections.map((section) => [section.sectionId, section.title] as const),
+  ]), [canvasFrames, canvasSections])
   const allQuestionsAnswered = pendingQuestion
-    ? pendingQuestion.questions.every((_, i) => {
+    ? pendingQuestion.items.every((_, i) => {
         const custom = (customTexts[i] || '').trim()
         if (custom) return true
         const selected = questionAnswers[i] || []
@@ -202,7 +228,7 @@ export function Workspace({
       })
     : false
 
-  const canSend = !composerEmpty && !(sending && !isRunning)
+  const canSend = !composerEmpty && !sending
 
   const queuedFollowUps = useMemo(
     () => messages.filter((m): m is Extract<Message, { role: 'user' }> =>
@@ -219,10 +245,23 @@ export function Workspace({
       data-component="composer-shell"
       className="overflow-visible"
     >
+      {canvasSelection.length > 0 ? (
+        <div className="flex flex-wrap gap-1.5 px-3 pt-3" aria-label="已选择的画布上下文">
+          {canvasSelection.map((selection) => (
+            <span key={`${selection.kind}:${selection.id}`} className="flex h-7 max-w-full items-center gap-1.5 border border-[var(--color-border-base)] bg-[var(--color-bg-layer-1)] px-2 text-[11px] text-[var(--color-text-muted)]">
+              {selection.kind === 'section' ? <Layers size={12} /> : <Monitor size={12} />}
+              <span className="max-w-48 truncate">{selection.title}</span>
+              {onRemoveCanvasSelection ? (
+                <button type="button" onClick={() => onRemoveCanvasSelection(selection)} className="flex h-5 w-5 items-center justify-center text-[var(--color-text-faint)] hover:text-[var(--color-text-base)]" title={`移除 ${selection.title}`} aria-label={`移除 ${selection.title}`}>
+                  <X size={11} />
+                </button>
+              ) : null}
+            </span>
+          ))}
+        </div>
+      ) : null}
       <ComposerEditor
         editorRef={editorRef}
-        pendingInsert={pendingPageInsert}
-        onPendingInsertConsumed={onPendingPageInsertConsumed}
         pendingDraftText={pendingDraftText}
         onPendingDraftConsumed={onPendingDraftConsumed}
         disabled={sending && !isRunning}
@@ -233,7 +272,10 @@ export function Workspace({
               ? '继续输入，将排队发送…'
               : '描述你要设计的页面，例如：设计一个 SaaS 产品着陆页…'
         }
-        onEmptyChange={setComposerEmpty}
+        onEmptyChange={(empty) => {
+          setComposerEmpty(empty)
+          if (empty && taskKind) onTaskKindConsumed?.()
+        }}
         onSubmit={handleSubmit}
       />
       <div className="flex items-center justify-between px-3 pb-3">
@@ -292,20 +334,24 @@ export function Workspace({
     <main data-component="panel" className="flex h-full w-full flex-col overflow-hidden bg-[var(--color-bg-base)]">
       <div className="relative flex flex-1 flex-col overflow-hidden">
         {isRunning && <div className="agent-progress-bar" aria-hidden="true" />}
+        {isRunning || runtimeConnection !== 'connected' ? (
+          <RunStatusBar runStatus={runStatus} runtimeConnection={runtimeConnection} />
+        ) : null}
 
         {showStatusBanner ? (
           <SessionStatusBanner
             session={session}
             onDismiss={() => setBannerDismissedKey(bannerKey)}
             onRetry={() => { void handleRetry() }}
-            onCompose={focusComposer}
           />
         ) : null}
 
         {isWelcome ? (
           <WelcomeState
             composer={composerBox}
-            onPick={(t) => onSend(t, selectedLibrary)}
+            onPick={(text) => {
+              void Promise.resolve(onSend(text, selectedLibrary)).catch(() => {})
+            }}
             disabled={sending || isRunning}
           />
         ) : (
@@ -318,6 +364,7 @@ export function Workspace({
               <ChatContent
                 messages={timelineMessages}
                 isRunning={isRunning}
+                canvasTitleById={canvasTitleById}
               />
             )}
             <div className="px-4 pb-4 pt-2 sm:px-6">
@@ -325,7 +372,7 @@ export function Workspace({
                 {pendingQuestion && (
                   <div className="ask-user-dock">
                     <QuestionsPanel
-                      questions={pendingQuestion.questions}
+                      questions={pendingQuestion.items}
                       answers={questionAnswers}
                       customTexts={customTexts}
                       onSelect={selectAnswer}
@@ -453,9 +500,9 @@ function DesignSkillChip({
   onSelect: (id: string | undefined) => void
   onCreate?: () => void
 }) {
-  const activeId = selectedId || DEFAULT_DESIGN_SKILL_ID
-  const active = skills.find((s) => s.id === activeId) || skills[0]
-  const isDefault = activeId === DEFAULT_DESIGN_SKILL_ID
+  const active = resolveActiveDesignSkill(skills, selectedId)
+  const activeId = active?.id
+  const isDefault = active?.isDefault ?? true
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const [menuPos, setMenuPos] = useState<{ bottom: number; left: number } | null>(null)
@@ -465,7 +512,7 @@ function DesignSkillChip({
 
   const triggerLabel = isDefault
     ? '设计 Skill'
-    : (active?.label || active?.version || active?.name || activeId)
+    : (active?.label || active?.version || active?.name || '设计 Skill')
 
   const updateMenuPos = useCallback(() => {
     const el = triggerRef.current
@@ -512,7 +559,9 @@ function DesignSkillChip({
   }, [open])
 
   function pick(id: string) {
-    onSelect(id === DEFAULT_DESIGN_SKILL_ID ? undefined : id)
+    const skill = skills.find((candidate) => candidate.id === id)
+    if (!skill?.selectable) return
+    onSelect(storedDesignSkillId(skill))
     setOpen(false)
   }
 
@@ -538,6 +587,8 @@ function DesignSkillChip({
               type="button"
               role="option"
               aria-selected={selected}
+              aria-disabled={!s.selectable}
+              disabled={!s.selectable}
               onClick={() => pick(s.id)}
               className={`flex w-full flex-col gap-0.5 rounded-[var(--radius-sm)] px-2 py-1.5 text-left ${
                 selected
@@ -571,6 +622,8 @@ function DesignSkillChip({
                   type="button"
                   role="option"
                   aria-selected={selected}
+                  aria-disabled={!s.selectable}
+                  disabled={!s.selectable}
                   onClick={() => pick(s.id)}
                   className={`flex w-full flex-col gap-0.5 rounded-[var(--radius-sm)] px-2 py-1.5 text-left ${
                     selected
@@ -917,9 +970,10 @@ function WelcomeState({ composer, onPick, disabled }: {
 // 消息流区域 — 智能滚动 + 统一左对齐消息布局
 // ════════════════════════════════════════════════════════════════════════════
 
-function ChatContent({ messages, isRunning }: {
+function ChatContent({ messages, isRunning, canvasTitleById }: {
   messages: Message[]
   isRunning: boolean
+  canvasTitleById: ReadonlyMap<string, string>
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const [showScrollBtn, setShowScrollBtn] = useState(false)
@@ -975,6 +1029,7 @@ function ChatContent({ messages, isRunning }: {
                 key={m.id}
                 message={m}
                 streaming={isLastAssistant && isRunning}
+                canvasTitleById={canvasTitleById}
               />
             )
           })}
@@ -999,18 +1054,14 @@ function ChatContent({ messages, isRunning }: {
 }
 
 // memo：流式期间 messages 数组高频重建，未变化的消息（含昂贵的 markdown 渲染）不重复渲染
-const MessageRow = memo(function MessageRow({ message, streaming }: {
+const MessageRow = memo(function MessageRow({ message, streaming, canvasTitleById }: {
   message: Message
   streaming?: boolean
+  canvasTitleById: ReadonlyMap<string, string>
 }) {
   const isUser = message.role === 'user'
   const [copied, setCopied] = useState(false)
   const preview = useMemo(() => messagePreviewText(message), [message])
-  // user 消息的 chip 标记解析（正则）只在消息变化时重算
-  const markupParts = useMemo(
-    () => (message.role === 'user' ? parseComposerMarkup(message.text) : null),
-    [message],
-  )
 
   async function handleCopy() {
     try {
@@ -1040,17 +1091,25 @@ const MessageRow = memo(function MessageRow({ message, streaming }: {
               </div>
             )}
             <div data-slot="user-message-text">
-              {(markupParts ?? []).map((p, i) =>
-                p.type === 'page' ? (
-                  <span key={`${p.path}-${i}`} className="composer-page-chip-inline" title={p.path}>
-                    <Monitor size={11} aria-hidden="true" />
-                    {p.title}
-                  </span>
-                ) : (
-                  <span key={i}>{p.value}</span>
-                ),
-              )}
+              {message.text}
             </div>
+            {message.canvasAttachments?.length ? (
+              <div className="mt-2 flex flex-wrap justify-end gap-1.5" aria-label="本轮画布上下文">
+                {message.canvasAttachments.map((attachment) => {
+                  const id = attachment.kind === 'canvas_section'
+                    ? attachment.sectionId
+                    : attachment.frameId
+                  const title = canvasTitleById.get(id)
+                    ?? (attachment.kind === 'canvas_section' ? 'Section' : 'Frame')
+                  return (
+                    <span key={`${attachment.kind}:${id}`} className="flex h-6 max-w-48 items-center gap-1 border border-[var(--color-border-base)] px-2 text-[10px] text-[var(--color-text-faint)]" title={title}>
+                      {attachment.kind === 'canvas_section' ? <Layers size={10} /> : <Monitor size={10} />}
+                      <span className="truncate">{title}</span>
+                    </span>
+                  )
+                })}
+              </div>
+            ) : null}
             <div data-slot="user-message-copy-wrapper">
               <button
                 onClick={handleCopy}
@@ -1327,6 +1386,8 @@ function QuestionsPanel({
         <span data-slot="ask-user-other-label">其他</span>
         <input
           ref={otherInputRef}
+          id={`ask-user-other-${current}`}
+          name="ask-user-other"
           data-slot="ask-user-other-input"
           type="text"
           value={customText}

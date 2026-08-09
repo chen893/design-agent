@@ -28,8 +28,8 @@ export function TopBar({
   onToggleLeftPanel, onToggleRightPanel,
   demoMode = false,
 }: Props) {
-  const isRunning = session?.status === 'running'
-  const isError = session?.status === 'error'
+  const isRunning = session?.activity === 'running'
+  const isError = session?.lastResult?.outcome === 'error'
 
   return (
     <header className="relative z-30 flex h-12 shrink-0 items-center gap-2 border-b border-[var(--color-border-muted)] bg-[var(--color-bg-base)]/85 px-2.5 backdrop-blur-md sm:px-3.5">
@@ -70,7 +70,7 @@ export function TopBar({
             </h1>
             {isRunning && (
               <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--color-accent-subtle-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-accent-subtle-fg)]">
-                <Loader2 size={10} className="animate-spin" aria-hidden="true" />
+                <Loader2 size={10} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
                 执行中
               </span>
             )}
@@ -114,8 +114,8 @@ export function TopBar({
           data-variant="ghost-muted"
           data-size="large"
           className={`relative ${rightPanelOpen ? 'lg:text-[var(--color-text-base)]' : 'lg:text-[var(--color-text-faint)]'}`}
-          title="预览画布 (⌘J)"
-          aria-label={rightPanelOpen ? '收起预览画布' : '展开预览画布'}
+          title="画布 (⌘J)"
+          aria-label={rightPanelOpen ? '收起画布' : '展开画布'}
           aria-expanded={rightPanelOpen}
         >
           <PanelRight size={15} aria-hidden="true" />

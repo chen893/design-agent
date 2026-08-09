@@ -6,19 +6,42 @@
  */
 import { z } from 'zod'
 
+export const HOST_CONTRACT_LIMITS = {
+  slugCharacters: 64,
+  pageIdCharacters: 128,
+  pageTitleCharacters: 200,
+  projectDisplayNameCharacters: 200,
+  htmlSourceCharacters: 256,
+  pagesPerProject: 500,
+  projectAssets: 128,
+} as const
+
 /** 与 .design config.deviceType / canvas SSE 对齐 */
 export const DesignDeviceTypeSchema = z.enum(['desktop', 'tablet', 'mobile', 'freeSize'])
 export type DesignDeviceType = z.infer<typeof DesignDeviceTypeSchema>
 
+/** 页面内容与 Host 设备外壳的所有权。 */
+export const DesignPreviewFrameSchema = z.enum(['host', 'none'])
+export type DesignPreviewFrame = z.infer<typeof DesignPreviewFrameSchema>
+
+export const DesignPagePreviewSchema = z
+  .object({
+    deviceType: DesignDeviceTypeSchema.optional(),
+    frame: DesignPreviewFrameSchema.optional(),
+  })
+  .strict()
+export type DesignPagePreview = z.infer<typeof DesignPagePreviewSchema>
+
 /** 页面节点：平台实际消费 id + htmlSrc（其余字段 skill 自由） */
 export const DesignPageNodeHostSchema = z
   .object({
-    id: z.string().min(1),
+    id: z.string().min(1).max(HOST_CONTRACT_LIMITS.pageIdCharacters),
     type: z.literal('page'),
-    title: z.string().optional(),
+    title: z.string().max(HOST_CONTRACT_LIMITS.pageTitleCharacters).optional(),
     devMetadata: z
       .object({
-        htmlSrc: z.string().min(1),
+        htmlSrc: z.string().min(1).max(HOST_CONTRACT_LIMITS.htmlSourceCharacters),
+        preview: DesignPagePreviewSchema.optional(),
       })
       .passthrough(),
   })
@@ -29,11 +52,13 @@ export type DesignPageNodeHost = z.infer<typeof DesignPageNodeHostSchema>
 /** .design 文件：平台最小子集（passthrough 保留 skill 扩展字段） */
 export const DesignFileHostSchema = z
   .object({
-    data: z.array(z.unknown()).min(1),
+    data: z.array(z.unknown()).min(1).max(HOST_CONTRACT_LIMITS.pagesPerProject),
     config: z
       .object({
         deviceType: DesignDeviceTypeSchema.optional(),
-        projectName: z.string().optional(),
+        projectName: z.string()
+          .max(HOST_CONTRACT_LIMITS.projectDisplayNameCharacters)
+          .optional(),
       })
       .passthrough()
       .optional(),
@@ -45,6 +70,8 @@ export type DesignFileHost = z.infer<typeof DesignFileHostSchema>
 /** kebab-case 项目 / 页面 slug */
 export const KebabSlugSchema = z
   .string()
+  .min(1)
+  .max(HOST_CONTRACT_LIMITS.slugCharacters)
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'expected kebab-case slug')
 
 /** pageId 约定：page-{slug} */

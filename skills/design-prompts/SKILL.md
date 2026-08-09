@@ -3,7 +3,7 @@ name: design-prompts
 description: Autonomously selects and applies a distinctive design style from the designprompts.dev catalog (32 production-ready systems). Use when building, designing, restyling, or prototyping frontend UI, landing pages, dashboards, or visual systems — especially when the user did not name a style. Trigger on UI/UX, frontend, landing page, prototype, 设计风格, 视觉风格.
 ---
 
-# design-prompts（自主选型）
+# design-prompts（多信号自主选型）
 
 基于 [designprompts.dev](https://www.designprompts.dev/) 的设计系统库。**人不手动挑风格；agent 根据产品语境自主选定一套，读完整 prompt，再按该系统实现。**
 
@@ -14,7 +14,7 @@ description: Autonomously selects and applies a distinctive design style from th
 3. **一次只用一套风格**，全项目保持一致。
 4. 用户点名风格 → 映射到对应文件，仍要 Read 全文。
 5. 选定后用**一行**告知：`选用设计风格：<Name>（理由：…）`，然后直接实现。
-6. **最小读取**：只加载完成当前选型所需的资料。SKILL.md 已能确定风格时，直接 Read 对应 prompt；不要再读完整映射表或重复索引。
+6. **最小读取**：只加载完成当前选型所需的资料；不要为了确认已经读过的信息重复加载索引。
 
 ## 工作流
 
@@ -27,25 +27,18 @@ description: Autonomously selects and applies a distinctive design style from th
 | 明暗偏好 | dark / 夜间 → 优先 Dark 系 |
 | 形态 | 落地页、后台、移动 App、文档站 |
 
-### 2. 自主选型（按优先级）
+### 2. 自主选型
 
-先使用本文件中的别名和默认启发式完成选型。只有本文件无法消除歧义时才读取 `selection-guide.md`；只有需要查询本文件未列出的名称或候选关系时才读取 `styles-mapping.json`。
+读取 `styles-mapping.json` 中每个风格自身的 `keywords`、`vibe`、`bestFor` 和限制，按
+`selection-guide.md` 做多信号比较。产品品类只能生成候选，不能直接决定风格；至少同时
+考虑主要任务、使用频率、信息密度、错误代价、品牌角色、受众、内容形态、明暗偏好和
+用户提供的参考。
 
-1. 用户点名 → 映射（见下方别名）
-2. 产品语境或气质可由默认启发式确定 → 直接选定
-3. 仍有多个合理候选 → 读取 `selection-guide.md`
-4. 仍需完整索引 → 再读取 `styles-mapping.json`
-
-| 情境 | 默认风格 |
-|------|----------|
-| 通用 SaaS / 工具落地页 | `ModernDark.md` |
-| 企业后台 / B2B | `Enterprise.md` |
-| 消费级移动工具 | `Saas.md` 或 `Material.md` |
-| 作品集 / 创意品牌 | `Neo-brutalism.md` 或 `Swiss.md` |
-| 阅读 / 内容 / 文档 | `HumanistLiterary.md` 或 `Newsprint.md` |
-| 开发者 CLI / infra | `TerminalCLI.md` |
-| 健康 / 自然 | `Botanical.md` |
-| 加密 / Web3 | `Web3.md` |
+1. 用户点名风格时，按 `id`、`name` 和 `keywords` 解析候选。
+2. 未点名时，选出 2-4 个能解释全部主要信号的候选。
+3. 明确每个候选支持和冲突的信号，淘汰会损害核心任务的候选。
+4. 选择冲突最少且能形成清晰设计判断的一项；并列时选择对核心任务更稳健的一项。
+5. Read 选中风格的完整 prompt 后再实现，不读取未选候选的完整 prompt。
 
 ### 3. 加载风格 → 落地
 
@@ -58,22 +51,12 @@ description: Autonomously selects and applies a distinctive design style from th
 
 已有 design system 或用户选定设计库 → 用选定风格**强化气质**，冲突时以品牌/库为准，风格作表达层。
 
-## 常见别名 → 文件
+## Specialty fallback
 
-| 用户说法 | 文件 |
-|----------|------|
-| brutalist, neo-brutalism, 新粗野 | `Neo-brutalism.md` |
-| modern dark, linear, vercel-like | `ModernDark.md` |
-| swiss, international typographic | `Swiss.md` |
-| material, material you | `Material.md` |
-| terminal, CLI, hacker | `TerminalCLI.md` |
-| cyberpunk, neon | `Cyberpunk.md` |
-| saas, startup clean | `Saas.md` |
-| newspaper, editorial print | `Newsprint.md` |
-| clay, claymorphism | `Claymorphism.md` |
-| neumorphic, soft UI | `Neumorphism.md` |
-
-本表没有覆盖的名称才查 `styles-mapping.json`；不要为了确认已知映射而读取完整索引。
+始终保持本 Skill 被选中。若目录中没有完全匹配的风格，不切换到其他 Design Skill，也不
+强套最接近的品类模板；选择冲突最少的视觉原则，降低装饰强度，以语义结构、任务层级、
+可访问性、响应式和诚实内容完成。浏览器能力不可用时只做源码复核，并把渲染/交互检查
+标为 Host QA 待完成，不得声称已经验证。
 
 ## 质量标准
 

@@ -10,13 +10,13 @@ If the user gave enough context (e.g., "make a 5-slide deck for engineering all-
 
 ## Phase 2: Plan the layout system
 
-Before building any slide, commit to a layout system and vocalize it in a comment block at the top of the file. A typical deck has 4–6 layout types: cover/title, section header (full-bleed color or image), content slide (headline + chart/image/list), quote/pull-out, comparison/two-column, closing/CTA. For each: background treatment, headline size and position, body content area, footer (page number, brand mark, none).
+Before building any slide, commit to a layout system. A typical deck has 4–6 layout types: cover/title, section header (full-bleed color or image), content slide (headline + chart/image/list), quote/pull-out, comparison/two-column, closing/CTA. For each, define the background treatment, headline size and position, body content area, and footer (page number, brand mark, or none).
 
 Limit the deck to **1–2 background colors**; section headers may break to a third, no more.
 
 ## Phase 3: Build the deck shell
 
-Use the deck-shell starter (`copy_starter_component` with `kind: "deck_stage.js"`) — it handles scaling/letterboxing, keyboard and tap navigation, the slide counter, localStorage persistence, print-to-PDF, and `data-om-validate` tagging. Each slide is a direct child `<section>` of `<deck-stage>`.
+Build a self-contained deck shell that preserves the chosen slide aspect ratio and letterboxes cleanly at any viewport size. Include keyboard and tap navigation, a slide counter, optional local persistence, and print styles. Represent each slide as a semantic `<section>` in reading order.
 
 Give each slide a `data-screen-label` so the user can reference it by name when commenting (`<section data-screen-label="01 Title">`). **Labels are 1-indexed** to match the slide counter the user sees.
 
@@ -40,4 +40,4 @@ When asked: add a `<script type="application/json" id="speaker-notes">` array in
 
 Walk the deck top to bottom in the preview: scaling at multiple viewport sizes, counter increments correctly, keyboard nav (arrows, space) works, nothing overflows slide bounds, type meets the 24px+ minimum, contrast passes WCAG (invoke `accessibility-audit` for thoroughness).
 
-For end-of-turn delivery, surface the final HTML file and call the verifier subagent for the thorough pass. Summarize briefly: caveats (e.g., placeholder imagery still needed), next steps (e.g., real charts to swap in), and decisions the user should sign off on.
+For delivery, summarize briefly: caveats (e.g., placeholder imagery still needed), next steps (e.g., real charts to swap in), and decisions the user should sign off on.

@@ -26,7 +26,7 @@
     "chartPoints": 12
   },
   "notes": [
-    "Compatibility repaired for current design-library-creator validator.",
+    "Compatibility verified for the bundled design-library contract.",
     "Component/UIKit rules repaired for CSS-column audit.",
     "quality-report coreComponentsUsed aligned with data-component attribution."
   ]

@@ -12,7 +12,6 @@ import { fileURLToPath } from 'node:url'
  *   <repo>/
  *     packages/agent-core/src/paths.ts  ← here
  *     skills/<builtin-design-skill>/
- *     skills/_archive/                  (legacy; never active)
  *     .data/sessions/...
  */
 
@@ -27,13 +26,9 @@ export const ASSETS_DIR = join(REPO_ROOT, 'assets')
 /** bundled 设计系统库的物理位置（仓库内、可 git 共享） */
 export const BUNDLED_DESIGN_LIBRARIES_DIR = join(ASSETS_DIR, 'design-libraries')
 
-/** Project-level .claude (SDK settings / installed skills). Still local-only / gitignored. */
+/** Project-level SDK settings and Provider-owned conversation data. */
 export const PROJECT_CLAUDE_DIR = join(REPO_ROOT, '.claude')
-export const PROJECT_SKILLS_DIR = join(PROJECT_CLAUDE_DIR, 'skills')
 export const PROJECT_SETTINGS_PATH = join(PROJECT_CLAUDE_DIR, 'settings.json')
-
-/** Alias kept for callers that used PROJECT_ROOT */
-export const PROJECT_ROOT = REPO_ROOT
 
 export function getDataRoot(): string {
   const fromEnv = process.env.DESIGN_AGENT_DATA_ROOT
@@ -57,13 +52,6 @@ export function getUserDesignSkillsRoot(): string {
   return join(getDataRoot(), 'design-skills')
 }
 
-/** @deprecated prefer getDataRoot() — value snapshot at first access for compat */
-export const DATA_ROOT = getDataRoot()
-/** @deprecated prefer getSessionsRoot() */
-export const SESSIONS_ROOT = getSessionsRoot()
-/** @deprecated prefer getDesignLibrariesRoot() */
-export const DESIGN_LIBRARIES_ROOT = getDesignLibrariesRoot()
-
 export function ensureDataRoot(): void {
   // 注意：getDesignLibrariesRoot() 可能指向仓库 bundled assets（git 共享），
   // 这里不自动 mkdir，避免意外在仓库里创建空目录。bundled 缺失即视为环境问题。
@@ -76,7 +64,6 @@ export function ensureDataRoot(): void {
   if (!existsSync(getDesignLibrariesRoot())) {
     console.warn(`[paths] design libraries root missing: ${getDesignLibrariesRoot()}`)
   }
-  // Design Skill symlink 在 prepareDesignSkillForRun 时按当前会话建立。
 }
 
 export function sessionDir(sessionId: string): string {
@@ -94,11 +81,3 @@ export function ensureSessionWorkspace(sessionId: string): string {
   }
   return p
 }
-
-/** @deprecated use ensureDataRoot */
-export function ensureWorkspaceRoot(): void {
-  ensureDataRoot()
-}
-
-/** @deprecated use getSessionsRoot / sessionWorkspacePath */
-export const WORKSPACE_ROOT = SESSIONS_ROOT

@@ -1,46 +1,69 @@
 import { Router } from 'express'
 import {
+  isValidUserDesignSkillId,
   listDesignSkills,
-  installUserDesignSkill,
   uninstallUserDesignSkill,
+  type UninstallDesignSkillResult,
 } from '@design-agent/agent-core'
-import { appError } from '@design-agent/shared'
+import { appError, type DesignSkillInfo } from '@design-agent/shared'
+import {
+  findDesignSkillReferences,
+  type DesignSkillReferenceStore,
+} from '../design-skill-usage.js'
 
-export const router = Router()
+export interface SkillsRouterDependencies {
+  store: DesignSkillReferenceStore
+  listSkills?: () => DesignSkillInfo[]
+  uninstallSkill?: (skillId: string) => UninstallDesignSkillResult
+}
 
-router.get('/skills/design', (_req, res) => {
-  res.json(listDesignSkills())
-})
+export function createSkillsRouter({
+  store,
+  listSkills = listDesignSkills,
+  uninstallSkill = uninstallUserDesignSkill,
+}: SkillsRouterDependencies): Router {
+  const router = Router()
 
-/** Agent / 自动化安装入口；UI 不提供全文粘贴 */
-router.post('/skills/design/install', (req, res) => {
-  const skillId = (req.body?.skillId as string || '').trim()
-  const skillMd = typeof req.body?.skillMd === 'string' ? req.body.skillMd : ''
-  const resources = req.body?.resources as Record<string, string> | undefined
-  if (!skillId) return res.status(400).json({ error: appError('VALIDATION', 'skillId required') })
-  try {
-    const result = installUserDesignSkill({ skillId, skillMd, resources })
-    if (!result.ok) return res.status(400).json({ error: appError('VALIDATION', result.error) })
-    console.log(`[skills] design installed: ${skillId} → ${result.path}`)
-    res.json({ ok: true, path: result.path })
-  } catch (e) {
-    res.status(500).json({ error: appError('INTERNAL', '安装 Design Skill 失败', (e as Error).message) })
-  }
-})
+  router.get('/skills/design', (_req, res) => {
+    res.json(listSkills())
+  })
 
-router.post('/skills/design/uninstall', (req, res) => {
-  const skillId = (req.body?.skillId as string || '').trim()
-  if (!skillId) return res.status(400).json({ error: appError('VALIDATION', 'skillId required') })
-  try {
-    const result = uninstallUserDesignSkill(skillId)
-    if (!result.ok) {
-      const status = result.error.includes('未安装') ? 404 : 400
-      const code = status === 404 ? 'NOT_FOUND' : 'VALIDATION'
-      return res.status(status).json({ error: appError(code, result.error) })
+  router.post('/skills/design/uninstall', (req, res) => {
+    const skillId = typeof req.body?.skillId === 'string' ? req.body.skillId.trim() : ''
+    if (!skillId) {
+      return res.status(400).json({ error: appError('VALIDATION', 'skillId required') })
     }
-    console.log(`[skills] design uninstalled: ${skillId}`)
-    res.json({ ok: true })
-  } catch (e) {
-    res.status(500).json({ error: appError('INTERNAL', '卸载 Design Skill 失败', (e as Error).message) })
-  }
-})
+    if (!isValidUserDesignSkillId(skillId)) {
+      return res.status(400).json({ error: appError('VALIDATION', '该 Design Skill 不可卸载') })
+    }
+    if (!listSkills().some((skill) => skill.id === skillId && skill.source === 'user')) {
+      return res.status(404).json({ error: appError('NOT_FOUND', `设计 Skill 未安装: ${skillId}`) })
+    }
+
+    try {
+      const references = findDesignSkillReferences(store, skillId)
+      if (references.length > 0) {
+        return res.status(409).json({
+          error: appError(
+            'SESSION_BUSY',
+            '仍有会话或未完成任务使用该 Design Skill，请先切换会话选择并结束相关任务',
+          ),
+        })
+      }
+
+      const result = uninstallSkill(skillId)
+      if (!result.ok) {
+        const status = result.reason === 'not_installed' ? 404 : 400
+        const code = status === 404 ? 'NOT_FOUND' : 'VALIDATION'
+        return res.status(status).json({ error: appError(code, result.error) })
+      }
+      console.log(`[skills] design uninstalled: ${skillId}`)
+      return res.json({ ok: true })
+    } catch (error) {
+      console.error('[skills] uninstall failed:', (error as Error).message)
+      return res.status(500).json({ error: appError('INTERNAL', '卸载 Design Skill 失败') })
+    }
+  })
+
+  return router
+}

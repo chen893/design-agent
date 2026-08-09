@@ -1,47 +1,70 @@
-/**
- * 自适应宽度缩放：根据容器宽度与视口逻辑尺寸计算缩放比。
- */
 import { useEffect, useRef, useState } from 'react'
 
-export function useFitToWidth(size: { w: number; h: number }) {
+interface MeasuredSize {
+  width: number
+  height: number
+}
+
+/**
+ * Fits arbitrary preview chrome and content into a scroll container. The outer
+ * placeholder uses the transformed size so flex centering and scroll bounds
+ * match what the user actually sees.
+ */
+export function useFitToWidth(fallbackSize: { w: number; h: number }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const contentRef = useRef<HTMLDivElement | null>(null)
   const [zoom, setZoom] = useState(1)
-  const [fitToWidth, setFitToWidth] = useState(true)
+  const [contentSize, setContentSize] = useState<MeasuredSize>({
+    width: fallbackSize.w,
+    height: fallbackSize.h,
+  })
 
   useEffect(() => {
-    const el = containerRef.current
-    if (!el || !fitToWidth) return
+    const container = containerRef.current
+    const content = contentRef.current
+    if (!container || !content) return
+
     const update = () => {
-      const w = el.clientWidth - 48
-      const h = el.clientHeight - 48
-      const scaleW = w < size.w ? w / size.w : 1
-      const scaleH = h > 0 && h < size.h ? h / size.h : 1
-      setZoom(Math.min(scaleW, scaleH, 1))
+      const style = getComputedStyle(container)
+      const availableWidth = Math.max(
+        1,
+        container.clientWidth - pixelValue(style.paddingLeft) - pixelValue(style.paddingRight),
+      )
+      const availableHeight = Math.max(
+        1,
+        container.clientHeight - pixelValue(style.paddingTop) - pixelValue(style.paddingBottom),
+      )
+      const measured = {
+        width: Math.max(1, content.offsetWidth, content.scrollWidth),
+        height: Math.max(1, content.offsetHeight, content.scrollHeight),
+      }
+      setContentSize(measured)
+      setZoom(Math.min(
+        availableWidth / measured.width,
+        availableHeight / measured.height,
+        1,
+      ))
     }
+
     update()
-    const ro = new ResizeObserver(update)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [size.w, size.h, fitToWidth])
+    const observer = new ResizeObserver(update)
+    observer.observe(container)
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [fallbackSize.h, fallbackSize.w])
 
-  function zoomIn() {
-    setFitToWidth(false)
-    setZoom(z => Math.min(2, z + 0.1))
+  return {
+    containerRef,
+    contentRef,
+    zoom,
+    scaledSize: {
+      width: contentSize.width * zoom,
+      height: contentSize.height * zoom,
+    },
   }
+}
 
-  function zoomOut() {
-    setFitToWidth(false)
-    setZoom(z => Math.max(0.25, z - 0.1))
-  }
-
-  function fitToScreen() {
-    setFitToWidth(true)
-  }
-
-  /** 冻结自适应（保持当前 zoom）：用于拖拽调整视口尺寸时避免缩放补偿 */
-  function disableFit() {
-    setFitToWidth(false)
-  }
-
-  return { containerRef, zoom, fitToWidth, zoomIn, zoomOut, fitToScreen, disableFit }
+function pixelValue(value: string): number {
+  const parsed = Number.parseFloat(value)
+  return Number.isFinite(parsed) ? parsed : 0
 }

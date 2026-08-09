@@ -6,13 +6,11 @@ Review the current design for visual hierarchy and rhythm — the two qualities 
 
 Review the HTML/CSS file the user just edited or asked about; otherwise the most recently modified design file; if unclear, ask. Read the file and its referenced styles, and note the medium (slide / page / mobile / dashboard) — the rules vary by context.
 
-## Phase 2: Launch two review agents in parallel
+## Phase 2: Review hierarchy and rhythm
 
-Use the ${AGENT_TOOL_NAME} tool to launch both agents concurrently in a single message.
+Complete both reviews below. Report every issue found, including uncertain and low-severity ones, with a confidence and severity estimate. Filter only after completing both reviews.
 
-Instruct both agents explicitly: report every issue found, including uncertain and low-severity ones, with a confidence and severity estimate. Coverage is the agent's job; filtering happens at aggregation (Phase 3).
-
-### Agent 1: Hierarchy review
+### Hierarchy review
 
 For every screen, slide, or major section:
 
@@ -24,7 +22,7 @@ For every screen, slide, or major section:
 6. **Density.** Loose spacing signals "pay attention," tight signals "supporting." Flag important content crammed while filler breathes — that's reversed.
 7. **The 5-second test.** A first-time user should know what to look at and what to do within 5 seconds.
 
-### Agent 2: Rhythm review
+### Rhythm review
 
 For the document as a whole:
 
@@ -36,9 +34,9 @@ For the document as a whole:
 6. **Section structure.** Sections visually distinguishable (background change, divider, padding shift) but consistently so. Flag no separation and too many separation styles.
 7. **Alignment.** Flag elements off-grid by a few pixels — inconsistent margins rather than intentional offset.
 
-## Phase 3: Aggregate and fix
+## Phase 3: Consolidate and fix
 
-Wait for both agents, aggregate findings, then fix directly:
+Combine and deduplicate the findings, then fix directly:
 
 - Random spacing / font sizes → snap to the file's scale (define one — 4px or 8px multiples — if missing)
 - Flat hierarchy → introduce contrast (bigger headlines, more prominent primary CTA, consistently neutral body)

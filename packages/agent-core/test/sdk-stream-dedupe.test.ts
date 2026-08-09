@@ -1,30 +1,93 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { SDKResultMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { Part, SSEEvent } from '@design-agent/shared'
+import { AgentTerminalLatch } from '../src/agent-terminal.js'
+import { HostCompletionGate } from '../src/host-completion.js'
 import { handleSDKMessage, type SdkMessageContext } from '../src/sdk-message-handler.js'
+
+type SDKResultSuccess = Extract<SDKResultMessage, { subtype: 'success' }>
+type SDKResultError = Exclude<SDKResultMessage, { subtype: 'success' }>
 
 function createCtx(
   onEvent: (e: SSEEvent) => void,
   interruptReason: 'user' | 'superseded' | 'shutdown' | null = null,
+  onProviderSessionId: SdkMessageContext['onProviderSessionId'] = async () => {},
 ): SdkMessageContext {
+  const completionGate = readyCompletionGate()
   return {
     designSessionId: 's1',
     assistantMessageId: 'a1',
     onEvent,
-    onClaudeSessionId: () => {},
+    onProviderSessionId,
     generatedFiles: new Map(),
     workspacePath: '/tmp/ws',
     toolUseMap: new Map(),
     toolPartIds: new Map(),
     toolInputMap: new Map(),
-    streamPartIds: new Map(),
+    streamParts: [],
     reasoningStartedAt: new Map(),
     reportedToolErrorIds: new Set(),
     streamAssistantUuid: { current: null },
     promptQueue: { noteResult: () => {} },
     projectDeviceType: { current: 'desktop' },
-    turnSummary: { current: '' },
-    claudeSessionId: { current: null },
+    providerSessionId: { current: null },
+    terminalLatch: new AgentTerminalLatch(),
+    completionGate,
     getInterruptReason: () => interruptReason,
+  }
+}
+
+function readyCompletionGate(): HostCompletionGate {
+  const gate = new HostCompletionGate('design', '/tmp/ws')
+  gate.recordHostValidation({
+    ok: true,
+    projectDir: '/tmp/ws/project',
+    pageCount: 1,
+    readyPageCount: 1,
+    issues: [],
+  })
+  return gate
+}
+
+function successResult(overrides: Partial<SDKResultSuccess> = {}): SDKResultSuccess {
+  return {
+    type: 'result',
+    subtype: 'success',
+    duration_ms: 1,
+    duration_api_ms: 1,
+    is_error: false,
+    api_error_status: null,
+    num_turns: 1,
+    result: 'Agent completed',
+    stop_reason: null,
+    total_cost_usd: 0,
+    usage: {} as SDKResultSuccess['usage'],
+    modelUsage: {},
+    permission_denials: [],
+    terminal_reason: 'completed',
+    uuid: 'result-1',
+    session_id: 'c1',
+    ...overrides,
+  }
+}
+
+function executionErrorResult(overrides: Partial<SDKResultError> = {}): SDKResultError {
+  return {
+    type: 'result',
+    subtype: 'error_during_execution',
+    duration_ms: 1,
+    duration_api_ms: 1,
+    is_error: true,
+    num_turns: 1,
+    stop_reason: null,
+    total_cost_usd: 0,
+    usage: {} as SDKResultError['usage'],
+    modelUsage: {},
+    permission_denials: [],
+    errors: ['Provider stopped before completing the turn'],
+    uuid: 'result-error-1',
+    session_id: 'c1',
+    ...overrides,
   }
 }
 
@@ -34,6 +97,27 @@ function textUpserts(events: SSEEvent[]): Part[] {
     .map((e) => e.data.part)
     .filter((p) => p.type === 'text' || p.type === 'reasoning')
 }
+
+describe('stream diagnostics', () => {
+  it('does not log every redacted thinking token heartbeat', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      const ctx = createCtx(() => {})
+      for (let token = 1; token <= 3; token += 1) {
+        await handleSDKMessage({
+          type: 'system',
+          subtype: 'thinking_tokens',
+          estimated_tokens: token,
+          estimated_tokens_delta: 1,
+          session_id: 'c1',
+        } as any, ctx)
+      }
+      expect(log).not.toHaveBeenCalled()
+    } finally {
+      log.mockRestore()
+    }
+  })
+})
 
 describe('orphan thinking_delta seeding', () => {
   it('creates a reasoning part when thinking_delta arrives without content_block_start', async () => {
@@ -63,6 +147,97 @@ describe('orphan thinking_delta seeding', () => {
       type: 'part.delta',
       data: { field: 'reasoning', delta: 'chunk-1' },
     })
+  })
+
+  it('separates reasoning and text when a gateway reuses one block index', async () => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((event) => events.push(event))
+
+    await handleSDKMessage({
+      type: 'stream_event',
+      uuid: 'assistant-reused-index',
+      session_id: 'c1',
+      parent_tool_use_id: null,
+      event: {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'thinking_delta', thinking: 'planning' },
+      },
+    } as any, ctx)
+    await handleSDKMessage({
+      type: 'stream_event',
+      uuid: 'assistant-reused-index',
+      session_id: 'c1',
+      parent_tool_use_id: null,
+      event: {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'text_delta', text: 'ready' },
+      },
+    } as any, ctx)
+
+    const parts = events
+      .filter((event): event is Extract<SSEEvent, { type: 'part.upsert' }> => (
+        event.type === 'part.upsert'
+      ))
+      .map((event) => event.data.part)
+    const reasoning = parts.find((part) => part.type === 'reasoning')
+    const text = parts.find((part) => part.type === 'text')
+    expect(reasoning).toBeDefined()
+    expect(text).toBeDefined()
+    expect(text?.id).not.toBe(reasoning?.id)
+
+    const deltas = events.filter((event) => event.type === 'part.delta')
+    expect(deltas).toContainEqual(expect.objectContaining({
+      data: expect.objectContaining({
+        partId: reasoning?.id,
+        field: 'reasoning',
+        delta: 'planning',
+      }),
+    }))
+    expect(deltas).toContainEqual(expect.objectContaining({
+      data: expect.objectContaining({
+        partId: text?.id,
+        field: 'text',
+        delta: 'ready',
+      }),
+    }))
+
+    await handleSDKMessage({
+      type: 'assistant',
+      uuid: 'assistant-reused-index',
+      session_id: 'c1',
+      parent_tool_use_id: null,
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: 'planning' },
+          { type: 'text', text: 'ready' },
+        ],
+      },
+    } as any, ctx)
+
+    const finalized = textUpserts(events)
+    expect(new Set(finalized.map((part) => part.id))).toEqual(new Set([
+      reasoning!.id,
+      text!.id,
+    ]))
+
+    await handleSDKMessage({
+      type: 'stream_event',
+      uuid: 'next-assistant',
+      session_id: 'c1',
+      parent_tool_use_id: null,
+      event: {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'text_delta', text: 'next' },
+      },
+    } as any, ctx)
+
+    const nextText = textUpserts(events).at(-1)
+    expect(nextText?.type).toBe('text')
+    expect(nextText?.id).not.toBe(text?.id)
   })
 
   it('keeps stream part map when first assistant uuid binds after uuid-less stream events', async () => {
@@ -97,7 +272,7 @@ describe('orphan thinking_delta seeding', () => {
     )
 
     const thinkingId = textUpserts(events)[0]!.id
-    expect(ctx.streamPartIds.get(0)).toBe(thinkingId)
+    expect(ctx.streamParts.map((part) => part.id)).toContain(thinkingId)
 
     await handleSDKMessage(
       {
@@ -113,7 +288,7 @@ describe('orphan thinking_delta seeding', () => {
       ctx,
     )
 
-    expect(ctx.streamPartIds.get(0)).toBe(thinkingId)
+    expect(ctx.streamParts).toHaveLength(0)
     const after = textUpserts(events)
     const uniqueIds = new Set(after.map((p) => p.id))
     expect(uniqueIds.has(thinkingId)).toBe(true)
@@ -180,14 +355,14 @@ describe('uuid thrash mid-stream', () => {
         .map((p) => p.id),
     )
     expect(textUpsertIds.size).toBe(1)
-    expect(ctx.streamPartIds.get(0)).toBe([...textUpsertIds][0])
+    expect(ctx.streamParts.map((part) => part.id)).toContain([...textUpsertIds][0])
 
     const deltas = events.filter((e) => e.type === 'part.delta')
     expect(deltas).toHaveLength(chunks.length)
     expect(deltas.every((e) => e.type === 'part.delta' && e.data.partId === [...textUpsertIds][0])).toBe(true)
   })
 
-  it('content_block_start still replaces index mapping for the next assistant message', async () => {
+  it('reuses the same part when content_block_start is retried before assistant finalization', async () => {
     const events: SSEEvent[] = []
     const ctx = createCtx((e) => events.push(e))
 
@@ -219,9 +394,60 @@ describe('uuid thrash mid-stream', () => {
       } as any,
       ctx,
     )
-    const firstId = ctx.streamPartIds.get(0)
+    const firstId = textUpserts(events).at(-1)?.id
     expect(firstId).toBeTruthy()
 
+    await handleSDKMessage(
+      {
+        type: 'stream_event',
+        uuid: 'msg-1-retry',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        event: {
+          type: 'content_block_start',
+          index: 0,
+          content_block: { type: 'text', text: '' },
+        },
+      } as any,
+      ctx,
+    )
+    const secondId = textUpserts(events).at(-1)?.id
+    expect(secondId).toBeTruthy()
+    expect(secondId).toBe(firstId)
+
+    await handleSDKMessage(
+      {
+        type: 'stream_event',
+        uuid: 'msg-1-retry-thrash',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        event: {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'text_delta', text: 'second' },
+        },
+      } as any,
+      ctx,
+    )
+    const lastDelta = events.filter((e) => e.type === 'part.delta').at(-1)
+    expect(lastDelta).toMatchObject({
+      type: 'part.delta',
+      data: { partId: secondId, delta: 'second' },
+    })
+
+    await handleSDKMessage(
+      {
+        type: 'assistant',
+        uuid: 'msg-1-final',
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        message: {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'second' }],
+        },
+      } as any,
+      ctx,
+    )
     await handleSDKMessage(
       {
         type: 'stream_event',
@@ -236,34 +462,100 @@ describe('uuid thrash mid-stream', () => {
       } as any,
       ctx,
     )
-    const secondId = ctx.streamPartIds.get(0)
-    expect(secondId).toBeTruthy()
-    expect(secondId).not.toBe(firstId)
 
-    await handleSDKMessage(
-      {
-        type: 'stream_event',
-        uuid: 'msg-2-thrash',
-        session_id: 'c1',
-        parent_tool_use_id: null,
-        event: {
-          type: 'content_block_delta',
-          index: 0,
-          delta: { type: 'text_delta', text: 'second' },
-        },
-      } as any,
-      ctx,
-    )
-    expect(ctx.streamPartIds.get(0)).toBe(secondId)
-    const lastDelta = events.filter((e) => e.type === 'part.delta').at(-1)
-    expect(lastDelta).toMatchObject({
-      type: 'part.delta',
-      data: { partId: secondId, delta: 'second' },
-    })
+    const nextMessageId = textUpserts(events).at(-1)?.id
+    expect(nextMessageId).toBeTruthy()
+    expect(nextMessageId).not.toBe(firstId)
   })
 })
 
 describe('stream + assistant message part dedupe', () => {
+  it('collapses retried tool starts and retires superseded tool aliases', async () => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((event) => events.push(event))
+
+    for (const toolUseId of ['write-attempt-1', 'write-attempt-2', 'write-attempt-3']) {
+      await handleSDKMessage({
+        type: 'stream_event',
+        uuid: `stream-${toolUseId}`,
+        session_id: 'c1',
+        parent_tool_use_id: null,
+        event: {
+          type: 'content_block_start',
+          index: 0,
+          content_block: { type: 'tool_use', id: toolUseId, name: 'Write', input: {} },
+        },
+      } as any, ctx)
+    }
+
+    const streamedTools = events
+      .filter((event): event is Extract<SSEEvent, { type: 'part.upsert' }> => (
+        event.type === 'part.upsert' && event.data.part.type === 'tool'
+      ))
+      .map((event) => event.data.part)
+
+    expect(streamedTools).toHaveLength(3)
+    expect(new Set(streamedTools.map((part) => part.id)).size).toBe(1)
+    expect(streamedTools.at(-1)?.toolUseId).toBe('write-attempt-3')
+
+    await handleSDKMessage({
+      type: 'assistant',
+      uuid: 'write-final',
+      session_id: 'c1',
+      parent_tool_use_id: null,
+      message: {
+        role: 'assistant',
+        content: [{
+          type: 'tool_use',
+          id: 'write-final',
+          name: 'Write',
+          input: { file_path: '/tmp/ws/index.html', content: '<main />' },
+        }],
+      },
+    } as any, ctx)
+
+    const finalizedTool = events
+      .filter((event): event is Extract<SSEEvent, { type: 'part.upsert' }> => (
+        event.type === 'part.upsert' && event.data.part.type === 'tool'
+      ))
+      .map((event) => event.data.part)
+      .at(-1)
+    expect(finalizedTool?.id).toBe(streamedTools[0]?.id)
+    expect(finalizedTool?.toolUseId).toBe('write-final')
+    expect(finalizedTool?.state.input).toEqual({
+      file_path: '/tmp/ws/index.html',
+      content: '<main />',
+    })
+    expect([...ctx.toolPartIds.entries()]).toEqual([
+      ['write-final', streamedTools[0]!.id],
+    ])
+
+    await handleSDKMessage({
+      type: 'user',
+      uuid: 'stale-write-result',
+      session_id: 'c1',
+      parent_tool_use_id: null,
+      message: {
+        role: 'user',
+        content: [{
+          type: 'tool_result',
+          tool_use_id: 'write-attempt-3',
+          content: 'stale attempt completed',
+          is_error: false,
+        }],
+      },
+    } as any, ctx)
+
+    const afterStaleResult = events
+      .filter((event): event is Extract<SSEEvent, { type: 'part.upsert' }> => (
+        event.type === 'part.upsert' && event.data.part.type === 'tool'
+      ))
+      .map((event) => event.data.part)
+      .at(-1)
+    expect(afterStaleResult?.toolUseId).toBe('write-attempt-3')
+    expect(afterStaleResult?.id).not.toBe(finalizedTool?.id)
+  })
+
   it('does not broadcast partial tool JSON and keeps the final complete input', async () => {
     const events: SSEEvent[] = []
     const ctx = createCtx((event) => events.push(event))
@@ -418,7 +710,88 @@ describe('stream + assistant message part dedupe', () => {
 })
 
 describe('assistant stop_reason=error', () => {
-  it('emits AGENT_FAILED once and sets turn summary for retry', async () => {
+  it('latches the typed assistant error even without stop_reason=error', async () => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((event) => events.push(event))
+
+    await handleSDKMessage({
+      type: 'assistant',
+      error: 'overloaded',
+      uuid: 'assistant-overloaded',
+      session_id: 'c1',
+      parent_tool_use_id: null,
+      message: {
+        role: 'assistant',
+        model: 'MiniMax-M3',
+        stop_reason: null,
+        content: [],
+      },
+    } as any, ctx)
+
+    expect(ctx.terminalLatch.current).toEqual({
+      status: 'failed',
+      failure: {
+        kind: 'api_error',
+        message: '模型服务当前过载',
+        detail: 'assistant error=overloaded',
+      },
+    })
+    expect(events.filter((event) => event.type === 'error')).toHaveLength(1)
+  })
+
+  it('keeps streamed partial text private from the provider terminal diagnostic', async () => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((e) => events.push(e))
+
+    await handleSDKMessage({
+      type: 'stream_event',
+      uuid: 'assistant-error',
+      session_id: 'c1',
+      parent_tool_use_id: null,
+      event: {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'text_delta', text: '已完成首页，正在生成详情页。' },
+      },
+    } as any, ctx)
+    await handleSDKMessage({
+      type: 'assistant',
+      uuid: 'assistant-error',
+      session_id: 'c1',
+      parent_tool_use_id: null,
+      message: {
+        role: 'assistant',
+        model: 'MiniMax-M3',
+        stop_reason: 'error',
+        content: [{
+          type: 'text',
+          text: 'Upstream transport terminated before the response completed.',
+        }],
+      },
+    } as any, ctx)
+
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'part.delta',
+      data: expect.objectContaining({
+        field: 'text',
+        delta: '已完成首页，正在生成详情页。',
+      }),
+    }))
+    expect(textUpserts(events).filter((part) => (
+      part.type === 'text'
+      && part.text === 'Upstream transport terminated before the response completed.'
+    ))).toHaveLength(0)
+    expect(ctx.terminalLatch.current).toEqual({
+      status: 'failed',
+      failure: {
+        kind: 'provider_error',
+        message: '模型生成中断，请重试',
+        detail: 'Upstream transport terminated before the response completed.',
+      },
+    })
+  })
+
+  it('emits AGENT_FAILED once and latches the provider failure', async () => {
     const events: SSEEvent[] = []
     const ctx = createCtx((e) => events.push(e))
 
@@ -459,7 +832,14 @@ describe('assistant stop_reason=error', () => {
       code: 'AGENT_FAILED',
       message: '模型生成中断，请重试',
     })
-    expect(ctx.turnSummary.current).toBe('模型生成中断，请重试')
+    expect(ctx.terminalLatch.current).toEqual({
+      status: 'failed',
+      failure: {
+        kind: 'provider_error',
+        message: '模型生成中断，请重试',
+        detail: 'assistant stop_reason=error',
+      },
+    })
   })
 
   it('ignores synthetic and sub-agent stop_reason=error', async () => {
@@ -499,6 +879,132 @@ describe('assistant stop_reason=error', () => {
 
     expect(events.filter((e) => e.type === 'error')).toHaveLength(0)
   })
+
+  it('keeps the assistant error as the only terminal decision when result arrives later', async () => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((e) => events.push(e))
+
+    await handleSDKMessage({
+      type: 'assistant',
+      uuid: 'assistant-error-first',
+      session_id: 'c1',
+      parent_tool_use_id: null,
+      message: {
+        role: 'assistant',
+        model: 'MiniMax-M3',
+        stop_reason: 'error',
+        content: [{ type: 'text', text: 'partial response' }],
+      },
+    } as any, ctx)
+    await handleSDKMessage(executionErrorResult({
+      terminal_reason: 'aborted_streaming',
+      errors: ['A later SDK terminal error'],
+    }), ctx)
+
+    expect(events.filter((event) => event.type === 'error')).toHaveLength(1)
+    expect(ctx.terminalLatch.current).toEqual({
+      status: 'failed',
+      failure: {
+        kind: 'provider_error',
+        message: '模型生成中断，请重试',
+        detail: 'partial response',
+      },
+    })
+  })
+})
+
+describe('SDK result contract', () => {
+  it('rejects model success without Host-owned completion evidence', async () => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((event) => events.push(event))
+    ctx.completionGate = new HostCompletionGate('design', '/tmp/ws')
+
+    await handleSDKMessage(successResult(), ctx)
+
+    expect(ctx.terminalLatch.current).toMatchObject({
+      status: 'failed',
+      failure: { kind: 'completion_incomplete' },
+    })
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'error',
+      data: expect.objectContaining({ scope: 'run' }),
+    }))
+  })
+
+  it('treats API Error in successful result text as ordinary assistant content', async () => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((event) => events.push(event))
+
+    await handleSDKMessage(successResult({
+      result: 'The page explains how to recover from an API Error.',
+    }), ctx)
+
+    expect(events.filter((event) => event.type === 'error')).toHaveLength(0)
+    expect(ctx.terminalLatch.current).toEqual({
+      status: 'succeeded',
+      summary: 'The page explains how to recover from an API Error.',
+    })
+  })
+
+  it('treats success subtype with is_error=true as a provider failure', async () => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((event) => events.push(event))
+
+    await handleSDKMessage(successResult({
+      is_error: true,
+      result: 'Provider rejected the request',
+    }), ctx)
+
+    expect(events.filter((event) => event.type === 'error')).toHaveLength(1)
+    expect(ctx.terminalLatch.current).toMatchObject({
+      status: 'failed',
+      failure: {
+        kind: 'provider_error',
+        message: 'Provider rejected the request',
+      },
+    })
+  })
+
+  it('classifies api_error_status as an API failure', async () => {
+    const events: SSEEvent[] = []
+    const ctx = createCtx((event) => events.push(event))
+
+    await handleSDKMessage(successResult({
+      api_error_status: 503,
+      result: '',
+    }), ctx)
+
+    expect(events.filter((event) => event.type === 'error')).toHaveLength(1)
+    expect(ctx.terminalLatch.current).toEqual({
+      status: 'failed',
+      failure: {
+        kind: 'api_error',
+        message: '模型 API 请求失败（HTTP 503）',
+      },
+    })
+  })
+
+  it('awaits provider session persistence before processing the message', async () => {
+    const events: SSEEvent[] = []
+    let releasePersistence: (() => void) | undefined
+    const persisted = new Promise<void>((resolve) => {
+      releasePersistence = resolve
+    })
+    const onProviderSessionId = vi.fn(async () => persisted)
+    const ctx = createCtx((event) => events.push(event), null, onProviderSessionId)
+
+    const handling = handleSDKMessage(successResult({ session_id: 'provider-session-1' }), ctx)
+    await Promise.resolve()
+
+    expect(onProviderSessionId).toHaveBeenCalledWith('provider-session-1')
+    expect(ctx.providerSessionId.current).toBe('provider-session-1')
+    expect(ctx.terminalLatch.current).toBeNull()
+
+    releasePersistence?.()
+    await handling
+
+    expect(ctx.terminalLatch.current).toMatchObject({ status: 'succeeded' })
+  })
 })
 
 describe('provider terminal abort', () => {
@@ -506,17 +1012,7 @@ describe('provider terminal abort', () => {
     const events: SSEEvent[] = []
     const ctx = createCtx((e) => events.push(e))
 
-    await handleSDKMessage(
-      {
-        type: 'result',
-        subtype: 'error_during_execution',
-        terminal_reason: terminalReason,
-        result: 'provider stopped before completing the turn',
-        errors: [],
-        session_id: 'c1',
-      } as any,
-      ctx,
-    )
+    await handleSDKMessage(executionErrorResult({ terminal_reason: terminalReason }), ctx)
 
     const errors = events.filter((e): e is Extract<SSEEvent, { type: 'error' }> => e.type === 'error')
     expect(errors).toHaveLength(1)
@@ -531,17 +1027,10 @@ describe('provider terminal abort', () => {
     const events: SSEEvent[] = []
     const ctx = createCtx((e) => events.push(e), interruptReason)
 
-    await handleSDKMessage(
-      {
-        type: 'result',
-        subtype: 'error_during_execution',
-        terminal_reason: terminalReason,
-        result: 'stream stopped by explicit host interrupt',
-        errors: [],
-        session_id: 'c1',
-      } as any,
-      ctx,
-    )
+    await handleSDKMessage(executionErrorResult({
+      terminal_reason: terminalReason,
+      errors: ['Stream stopped by explicit host interrupt'],
+    }), ctx)
 
     expect(events.filter((e) => e.type === 'error')).toHaveLength(0)
   })

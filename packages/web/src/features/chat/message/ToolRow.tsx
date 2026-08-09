@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { CheckCircle2, ChevronDown, Copy, FileCode, FileText, Square } from 'lucide-react'
+import { ChevronDown, Copy, FileCode, FileText, Square } from 'lucide-react'
 import type { ToolPart, ToolState } from '../../../types'
 import { LIGHT_TOOLS } from './constants'
 import { basename, dirname, getToolDisplay } from './toolDisplay'
@@ -11,28 +11,24 @@ function displayStatus(state: ToolState, streaming?: boolean): DisplayStatus {
   return state.status
 }
 
-function resolveOutput(part: ToolPart): unknown {
+export function toolResultForDisplay(part: ToolPart, previewMutation = false): unknown {
   const state = part.state
-  if (state.status === 'completed') return state.output
-  if (state.status === 'error') return state.output !== undefined ? state.output : state.error
-  return undefined
-}
+  if (state.status === 'error') return state.error
+  if (state.status !== 'completed') return undefined
 
-function resolveOutputWithFallback(part: ToolPart): unknown {
-  if (part.state.status === 'pending' || part.state.status === 'running') {
-    return resolveOutput(part)
+  if (previewMutation) {
+    const input = state.input
+    if (part.name === 'Write' && typeof input.content === 'string' && input.content.length > 0) {
+      return input.content
+    }
+    if (part.name === 'Edit') {
+      const oldText = typeof input.old_string === 'string' ? input.old_string : ''
+      const newText = typeof input.new_string === 'string' ? input.new_string : ''
+      if (newText) return `--- old ---\n${oldText}\n\n--- new ---\n${newText}`
+      if (oldText) return oldText
+    }
   }
-  const input = (part.state.input || {}) as Record<string, unknown>
-  if (part.name === 'Write' && typeof input.content === 'string' && input.content.length > 0) {
-    return input.content
-  }
-  if (part.name === 'Edit') {
-    const oldStr = typeof input.old_string === 'string' ? input.old_string : ''
-    const newStr = typeof input.new_string === 'string' ? input.new_string : ''
-    if (newStr) return `--- old ---\n${oldStr}\n\n--- new ---\n${newStr}`
-    if (oldStr) return oldStr
-  }
-  return resolveOutput(part)
+  return state.output
 }
 
 export function ToolRow({
@@ -95,7 +91,7 @@ function InlineTool({
   streaming?: boolean
 }) {
   const status = displayStatus(part.state, streaming)
-  const output = resolveOutput(part)
+  const output = toolResultForDisplay(part)
   const hasResult = output !== undefined
   const display = getToolDisplay(part.name, part.state.input || {})
   const clickable = hasResult
@@ -170,18 +166,14 @@ function BlockTool({
   streaming?: boolean
 }) {
   const status = displayStatus(part.state, streaming)
-  const output = resolveOutputWithFallback(part)
+  const output = toolResultForDisplay(part, true)
   const hasResult = output !== undefined
   const display = getToolDisplay(part.name, part.state.input || {})
-  const isBash = part.name === 'Bash' || part.name === 'RunCommand'
-  const bashCommand = isBash
-    ? String((part.state.input || {}).command || (part.state.input || {}).cmd || display.subtitleFull || display.subtitle || '')
-    : ''
-  const clickable = hasResult || (isBash && !!bashCommand)
+  const clickable = hasResult
   const isError = status === 'error'
   const isPending = status === 'pending' || status === 'running'
   const isStopped = status === 'stopped'
-  const showSubtitle = !isPending && !!display.subtitle && !(isBash && !collapsed)
+  const showSubtitle = !isPending && !!display.subtitle
 
   return (
     <div data-component="tool-part-wrapper">
@@ -235,56 +227,9 @@ function BlockTool({
           </div>
         </div>
       </button>
-      {!collapsed && isBash && bashCommand && (
-        <BashOutput command={bashCommand} output={hasResult ? output : undefined} isError={isError} />
-      )}
-      {!collapsed && !isBash && hasResult && (
+      {!collapsed && hasResult && (
         <ToolOutput result={output} isError={isError} filePath={display.filePath} />
       )}
-    </div>
-  )
-}
-
-function BashOutput({
-  command, output, isError,
-}: {
-  command: string
-  output?: unknown
-  isError?: boolean
-}) {
-  const [copied, setCopied] = useState(false)
-  const outText = output === undefined
-    ? ''
-    : typeof output === 'string'
-      ? output
-      : JSON.stringify(output, null, 2)
-  const text = outText ? `$ ${command}\n\n${outText}` : `$ ${command}`
-
-  const handleCopy = () => {
-    navigator.clipboard?.writeText(text).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    }).catch(() => {})
-  }
-
-  return (
-    <div data-component="bash-output">
-      <div data-slot="bash-copy">
-        <button
-          type="button"
-          onClick={handleCopy}
-          aria-label={copied ? '已复制' : '复制命令与输出'}
-          className="flex items-center gap-1 text-[11px] text-[var(--color-text-faint)] hover:text-[var(--color-text-muted)]"
-        >
-          {copied ? <CheckCircle2 size={11} aria-hidden /> : <Copy size={11} aria-hidden />}
-          {copied ? '已复制' : '复制'}
-        </button>
-      </div>
-      <div data-slot="bash-scroll" data-scrollable tabIndex={0} role="region" aria-label="命令输出">
-        <pre data-slot="bash-pre">
-          <code className={isError ? 'text-[var(--color-state-danger-fg)]' : undefined}>{text}</code>
-        </pre>
-      </div>
     </div>
   )
 }

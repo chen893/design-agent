@@ -12,7 +12,7 @@
     "hardRules": {
       "files": [],
       "copyable": false,
-      "purpose": "Absolute implementation constraints that override all sub-agent default behaviors.",
+      "purpose": "Absolute implementation constraints for the downstream Agent.",
       "downstreamRule": "FORBIDDEN: Tailwind CSS classes, Lucide/Heroicons/FontAwesome icons, CDN links to any CSS framework, self-invented SVG paths. MANDATORY: Copy HTML structure verbatim from preview/component-{slug}.html. Use library's custom CSS classes (.top-nav, .sidenav, .menu-item, .data-table, etc). Link colors_and_type.css + components.css for styling. Sidenav icons are already inline in the preview HTML — copy them directly."
     },
     "tokens": {

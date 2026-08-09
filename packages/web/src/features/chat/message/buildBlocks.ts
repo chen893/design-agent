@@ -97,8 +97,6 @@ export function familySummaryLabel(family: ToolFamily, count: number): string {
       return count > 1 ? `写入 ×${count}` : '写入'
     case 'edit':
       return count > 1 ? `编辑 ×${count}` : '编辑'
-    case 'bash':
-      return count > 1 ? `命令 ×${count}` : '命令'
     default:
       return count > 1 ? `操作 ×${count}` : '操作'
   }

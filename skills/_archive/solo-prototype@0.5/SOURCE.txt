@@ -1,8 +1,0 @@
-Upstream (verbatim): https://github.com/Trystan-SA/claude-design-system-prompt
-  references/system-prompt.md  ← claude/system-prompt.md (unmodified)
-  references/skills/*.md       ← claude/skills/*.md (unmodified)
-
-Canvas layout only:
-  file-specs/design-minimal.md ← directory / naming / .design shape
-
-script/*.mjs — optional structural scan for this host; not part of Claude Design.

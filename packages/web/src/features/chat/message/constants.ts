@@ -6,8 +6,6 @@ export const TOOL_LABELS: Record<string, string> = {
   LS: '目录',
   Glob: '搜索文件',
   Grep: '搜索内容',
-  RunCommand: '命令',
-  Bash: '命令',
   TodoWrite: '任务',
   AskUserQuestion: '提问',
   GenerateImage: '生成图片',
@@ -30,12 +28,11 @@ export const TASK_LIST_TOOLS = new Set([
 /** 上下文工具：连续出现时合并为「收集上下文」 */
 export const CONTEXT_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS'])
 
-export type ToolFamily = 'context' | 'write' | 'edit' | 'bash' | 'other'
+export type ToolFamily = 'context' | 'write' | 'edit' | 'other'
 
 export function toolFamily(name: string): ToolFamily {
   if (CONTEXT_TOOLS.has(name)) return 'context'
   if (name === 'Write') return 'write'
   if (name === 'Edit') return 'edit'
-  if (name === 'Bash' || name === 'RunCommand') return 'bash'
   return 'other'
 }

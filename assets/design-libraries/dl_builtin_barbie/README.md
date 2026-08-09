@@ -4,18 +4,18 @@ A design system reconstruction of Barbie as a dashboard product system: bright, 
 
 ## Source
 
-- **Library source:** `/data/user/work/barbie-library/orchestration-summary.json`
-- **Generated library root:** `/workspace/.design_library/Barbie`
+- **Library source:** generated from an orchestration brief; source metadata is not bundled
+- **Library root:** this directory (resolved by the runtime)
 - **Kit type:** `dashboard`
 - **Available generated scope:** foundations, token exports, preview pages, and component JSON analyses
 - **Unavailable source metadata:** original Figma filename, page count, frame count, and brand-owner attribution were not exposed in the provided summary
 
 ## What this design system covers
 
-- **Foundations** — light and dark color tokens, font-family tokens, a single oversized radius token, 4px spacing base, tracking, and a pink-tinted elevation system documented in `/workspace/.design_library/Barbie/colors_and_type.css` and `/workspace/.design_library/Barbie/css.json`
-- **Components** — 6 documented component families in `/workspace/.design_library/Barbie/components/`: button, card, table, chart, navigation, and sidebar
-- **Preview layer** — 6 HTML previews in `/workspace/.design_library/Barbie/preview/` for quick visual reference
-- **System posture** — a partial but coherent dashboard library; no `SKILL.md`, `assets/`, or `ui_kits/dashboard/` output exists yet in the generated folder
+- **Foundations** — light and dark color tokens, font-family tokens, a single oversized radius token, 4px spacing base, tracking, and a pink-tinted elevation system documented in `colors_and_type.css` and `css.json`
+- **Components** — 6 documented component families in `components/`: button, card, table, chart, navigation, and sidebar
+- **Preview layer** — 6 HTML previews in `preview/` for quick visual reference
+- **System posture** — a coherent dashboard library with bundled `SKILL.md`, `assets/`, and `ui_kits/dashboard/` reference layers
 
 ## CONTENT FUNDAMENTALS
 
@@ -49,9 +49,9 @@ Dark mode intensifies the same story rather than reinterpreting it. The backgrou
 
 ### Typography
 
-The primary UI face is **Inter**, defined in `/workspace/.design_library/Barbie/colors_and_type.css` as `--font-sans: 'Inter', -apple-system, sans-serif`. That choice makes sense for a dashboard: it keeps the pink-heavy visual language readable and modern instead of decorative. For editorial contrast, the system also exposes **Georgia** as `--font-serif`, which suggests selective use for storytelling moments, campaign spotlights, or presentation-style cards rather than dense controls. Utility and data contexts use **JetBrains Mono** as `--font-mono`, giving metrics, IDs, and tabular moments a more operational texture.
+The primary UI face is **Inter**, defined in `colors_and_type.css` as `--font-sans: 'Inter', -apple-system, sans-serif`. That choice makes sense for a dashboard: it keeps the pink-heavy visual language readable and modern instead of decorative. For editorial contrast, the system also exposes **Georgia** as `--font-serif`, which suggests selective use for storytelling moments, campaign spotlights, or presentation-style cards rather than dense controls. Utility and data contexts use **JetBrains Mono** as `--font-mono`, giving metrics, IDs, and tabular moments a more operational texture.
 
-The major limitation is that the source export includes **font families only**. No font-size, font-weight, or line-height tokens were present in `/workspace/.design_library/Barbie/css.json`, so the library communicates typographic mood but not a complete scale. That means implementation should preserve the role split exactly as observed—Inter for the working interface, Georgia for editorial emphasis, JetBrains Mono for utilitarian readouts—while treating detailed size hierarchy as an inferred layer that still needs design confirmation.
+The major limitation is that the source export includes **font families only**. No font-size, font-weight, or line-height tokens were present in `css.json`, so the library communicates typographic mood but not a complete scale. That means implementation should preserve the role split exactly as observed—Inter for the working interface, Georgia for editorial emphasis, JetBrains Mono for utilitarian readouts—while treating detailed size hierarchy as an inferred layer that still needs design confirmation.
 
 ### Spacing
 
@@ -87,8 +87,8 @@ In dark mode, the geometry remains the same but the shadow color flips to black.
 
 ### Iconography
 
-- No icon assets were generated in `/workspace/.design_library/Barbie/assets/`; that directory does not exist in the current output.
-- Component JSON files assume optional icons in places such as buttons, but no concrete icon set is documented yet.
+- Icon assets are bundled under `assets/icons/` for the documented component patterns.
+- Component JSON files still treat icon selection as optional in places such as buttons; use the bundled assets when an icon is needed.
 - Any production iconography should stay crisp and modern, letting the pink system provide emotion while icons remain functional.
 
 ## Component Patterns
@@ -102,33 +102,33 @@ In dark mode, the geometry remains the same but the shadow color flips to black.
 | Navigation | `preview/component-navigation.html` | Horizontal app navigation with crisp active underline. |
 | Sidebar | `preview/component-sidebar.html` | Full navigation rail with active pink capsule. |
 
-Across components, three patterns recur in `/workspace/.design_library/Barbie/components/index.json`: a single oversized radius token that keeps every silhouette soft, primary actions that rely on saturated pink with white text, and data surfaces that choose blush neutrals plus pink-tinted shadows instead of grayscale enterprise chrome. That combination is what makes the dashboard feel recognizably Barbie without losing operational clarity.
+Across components, three patterns recur in `components/index.json`: a single oversized radius token that keeps every silhouette soft, primary actions that rely on saturated pink with white text, and data surfaces that choose blush neutrals plus pink-tinted shadows instead of grayscale enterprise chrome. That combination is what makes the dashboard feel recognizably Barbie without losing operational clarity.
 
 ## Generated file index
 
-- `/workspace/.design_library/Barbie/README.md` — this file
-- `/workspace/.design_library/Barbie/colors_and_type.css` — combined CSS token file for color, type, spacing, radius, tracking, and shadows
-- `/workspace/.design_library/Barbie/css.json` — structured JSON token export with hex values and shadow primitives
-- `/workspace/.design_library/Barbie/components/index.json` — component index and cross-component patterns
-- `/workspace/.design_library/Barbie/components/button.json` — button anatomy, variables, and variant dimensions
-- `/workspace/.design_library/Barbie/components/card.json` — card anatomy, variables, and variant dimensions
-- `/workspace/.design_library/Barbie/components/chart.json` — chart component analysis
-- `/workspace/.design_library/Barbie/components/navigation.json` — top navigation analysis
-- `/workspace/.design_library/Barbie/components/sidebar.json` — sidebar analysis
-- `/workspace/.design_library/Barbie/components/table.json` — table analysis
-- `/workspace/.design_library/Barbie/preview/component-button.html` — button preview page
-- `/workspace/.design_library/Barbie/preview/component-card.html` — card preview page
-- `/workspace/.design_library/Barbie/preview/component-chart.html` — chart preview page
-- `/workspace/.design_library/Barbie/preview/component-navigation.html` — navigation preview page
-- `/workspace/.design_library/Barbie/preview/component-sidebar.html` — sidebar preview page
-- `/workspace/.design_library/Barbie/preview/component-table.html` — table preview page
+- `README.md` — this file
+- `colors_and_type.css` — combined CSS token file for color, type, spacing, radius, tracking, and shadows
+- `css.json` — structured JSON token export with hex values and shadow primitives
+- `components/index.json` — component index and cross-component patterns
+- `components/button.json` — button anatomy, variables, and variant dimensions
+- `components/card.json` — card anatomy, variables, and variant dimensions
+- `components/chart.json` — chart component analysis
+- `components/navigation.json` — top navigation analysis
+- `components/sidebar.json` — sidebar analysis
+- `components/table.json` — table analysis
+- `preview/component-button.html` — button preview page
+- `preview/component-card.html` — card preview page
+- `preview/component-chart.html` — chart preview page
+- `preview/component-navigation.html` — navigation preview page
+- `preview/component-sidebar.html` — sidebar preview page
+- `preview/component-table.html` — table preview page
 
 ## Caveats / known substitutions
 
-1. **Font scale data is incomplete.** `/workspace/.design_library/Barbie/css.json` includes family tokens for Inter, Georgia, and JetBrains Mono, but it does not include size, weight, or line-height tokens. Any detailed typography scale in implementation is therefore inferred, not directly observed.
+1. **Font scale data is incomplete.** `css.json` includes family tokens for Inter, Georgia, and JetBrains Mono, but it does not include size, weight, or line-height tokens. Any detailed typography scale in implementation is therefore inferred, not directly observed.
 2. **Font availability is fallback-based.** Inter falls back to `-apple-system, sans-serif`; Georgia falls back to generic `serif`; JetBrains Mono falls back to generic `monospace`. The family intent is explicit, but exact rendering may vary by platform if those preferred fonts are unavailable.
 3. **Semantic color coverage is partial.** Destructive tokens are defined, but dedicated success, warning, and info token sets are not present in the exported JSON. Additional status colors should be added carefully rather than improvised ad hoc.
 4. **Radius hierarchy is intentionally flat but also limited.** Only one exported radius token, `28.8px`, is available. That makes the visual signature clear, but it leaves no documented smaller radius for compact data widgets or tight table treatments.
-5. **Icon and asset coverage is incomplete.** The expected `assets/` directory described by the output spec is absent from the current generated library, so iconography guidance remains conceptual rather than asset-backed.
-6. **The library output is structurally partial.** The output spec describes `SKILL.md` and `ui_kits/<type>/index.html` as part of a complete design library, but neither exists in `/workspace/.design_library/Barbie` at the time of writing.
+5. **Icon and asset coverage is bounded.** The bundle includes the documented SVG icons under `assets/icons/`; additional imagery is outside the generated scope.
+6. **The library output is intentionally dashboard-scoped.** `SKILL.md` and `ui_kits/dashboard/index.html` are bundled; other UI-kit types are outside this library's generated scope.
 7. **Some component analyses are AI-inferred.** Several files explicitly cite evidence such as “AI-inferred from dashboard preset and source tokens,” so anatomy and variant dimensions should be treated as strong reconstruction work, not as verbatim source documentation.

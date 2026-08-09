@@ -32,6 +32,7 @@ export interface GenerateMiniMaxImageArgs {
   outputPath: string
   aspectRatio?: MiniMaxAspectRatio
   promptOptimizer?: boolean
+  signal?: AbortSignal
 }
 
 export interface GenerateMiniMaxImageResult {
@@ -118,6 +119,7 @@ export async function generateMiniMaxImage(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
+    signal: args.signal,
   })
 
   const text = await res.text()
@@ -143,7 +145,7 @@ export async function generateMiniMaxImage(
     throw new Error('MiniMax image_generation returned no image_urls')
   }
 
-  const imgRes = await fetch(imageUrl)
+  const imgRes = await fetch(imageUrl, { signal: args.signal })
   if (!imgRes.ok) {
     throw new Error(`Failed to download generated image: HTTP ${imgRes.status}`)
   }
@@ -162,7 +164,7 @@ export async function generateMiniMaxImage(
   }
 
   await mkdir(dirname(outputPath), { recursive: true })
-  await writeFile(outputPath, buf)
+  await writeFile(outputPath, buf, { signal: args.signal })
   console.log(`[minimax-image] saved ${outputPath} (${buf.length} bytes) id=${json.id || 'n/a'}`)
 
   return {
