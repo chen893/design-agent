@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Check, ChevronDown, ChevronUp, Loader2, X } from 'lucide-react'
 import type { AskUserQuestionItem } from '../../types.js'
 import { CUSTOM_OPTION, hasQuestionAnswer } from './question-answer.js'
@@ -81,45 +82,41 @@ export function QuestionsPanel({
     panelRef.current?.focus({ preventScroll: true })
   }, [current, questions])
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (submitting) return
-      const target = event.target as HTMLElement | null
-      const inOtherInput = target === otherInputRef.current
-        || otherInputRef.current?.contains(target ?? null)
+  const handleKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (submitting) return
+    const target = event.target as HTMLElement | null
+    const inOtherInput = target === otherInputRef.current
+      || otherInputRef.current?.contains(target ?? null)
 
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        onCancel()
-        return
-      }
-
-      if (event.key === 'Enter' && !event.shiftKey) {
-        if (inOtherInput && !customText.trim() && !currentAnswered) return
-        event.preventDefault()
-        goNext()
-        return
-      }
-
-      if (inOtherInput) return
-
-      if (event.key === 'ArrowDown') {
-        event.preventDefault()
-        setFocusIndex((index) => Math.min(index + 1, rowCount - 1))
-        return
-      }
-      if (event.key === 'ArrowUp') {
-        event.preventDefault()
-        setFocusIndex((index) => Math.max(index - 1, 0))
-        return
-      }
-      if (event.key === ' ' || event.key === 'Spacebar') {
-        event.preventDefault()
-        pickFocused()
-      }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      onCancel()
+      return
     }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
+
+    if (event.key === 'Enter' && !event.shiftKey) {
+      if (inOtherInput && !customText.trim() && !currentAnswered) return
+      event.preventDefault()
+      goNext()
+      return
+    }
+
+    if (inOtherInput) return
+
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      setFocusIndex((index) => Math.min(index + 1, rowCount - 1))
+      return
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setFocusIndex((index) => Math.max(index - 1, 0))
+      return
+    }
+    if (event.key === ' ' || event.key === 'Spacebar') {
+      event.preventDefault()
+      pickFocused()
+    }
   }, [
     currentAnswered,
     customText,
@@ -147,6 +144,7 @@ export function QuestionsPanel({
       className="ask-user-card animate-slide-in outline-none"
       role="dialog"
       aria-label={question.question}
+      onKeyDown={handleKeyDown}
     >
       <div data-slot="ask-user-header">
         <div data-slot="ask-user-title-block">
