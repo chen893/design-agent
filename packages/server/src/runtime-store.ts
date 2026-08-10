@@ -5,7 +5,6 @@ import { DatabaseSync } from 'node:sqlite'
 import {
   ActiveRunStatusSchema,
   AgentEventSchema,
-  ChatSessionSchema,
   RUNTIME_PROTOCOL_LIMITS,
   RunDiagnosticDataSchema,
   RuntimeEventSchema,
@@ -70,13 +69,10 @@ import type {
   MessageRow,
   QuestionRow,
   RunDiagnosticRow,
-  SessionRow,
   TurnRow,
 } from './runtime-store-rows.js'
 import {
-  publicSessionResult,
   toRuntimeAnsweredQuestion,
-  toRuntimeSessionRecord,
   toRuntimeTurn,
 } from './runtime-store-projection.js'
 import {
@@ -92,6 +88,7 @@ import {
 import { RuntimeMessageStore } from './runtime-message-store.js'
 import { RuntimeCanvasStore } from './runtime-canvas-store.js'
 import { RuntimeCanvasGenerationStore } from './runtime-canvas-generation-store.js'
+import { RuntimeSessionStore } from './runtime-session-store.js'
 
 const DEFAULT_EVENT_RETENTION_COUNT = 10_000
 const DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 5_000
@@ -99,8 +96,6 @@ const DEFAULT_MAX_QUEUED_TURNS_PER_SESSION = 32
 const DEFAULT_MAX_QUEUED_INTENT_BYTES = 256 * 1024
 const DEFAULT_MAX_QUEUED_BYTES_PER_SESSION = 2 * 1024 * 1024
 const DEFAULT_MAX_AGENT_EVENT_BYTES_PER_TURN = 8 * 1024 * 1024
-const DEFAULT_SESSION_TITLE = '新建设计'
-
 export interface RuntimeStoreOptions {
   busyTimeoutMs?: number
   eventRetentionCount?: number
@@ -174,6 +169,7 @@ export class RuntimeStore {
   private readonly messages: RuntimeMessageStore
   private readonly canvas: RuntimeCanvasStore
   private readonly canvasGenerations: RuntimeCanvasGenerationStore
+  private readonly sessions: RuntimeSessionStore
 
   constructor(path: string, options: RuntimeStoreOptions = {}) {
     this.options = {
@@ -204,6 +200,7 @@ export class RuntimeStore {
       this.database.close()
       throw error
     }
+    this.sessions = new RuntimeSessionStore(this.database)
     this.messages = new RuntimeMessageStore(this.database)
     this.canvas = new RuntimeCanvasStore({
       database: this.database,
@@ -233,85 +230,42 @@ export class RuntimeStore {
   }
 
   createSession(input: { id?: string; title?: string; workspacePath: string }): ChatSession {
-    const id = input.id ?? randomUUID()
-    const now = Date.now()
-    const suppliedTitle = input.title?.trim()
-    this.database.prepare(`
-      INSERT INTO sessions (
-        id, title, title_is_auto, created_at, updated_at, workspace_path
-      ) VALUES (?, ?, ?, ?, ?, ?)
-    `).run(
-      id,
-      suppliedTitle || DEFAULT_SESSION_TITLE,
-      suppliedTitle ? 0 : 1,
-      now,
-      now,
-      input.workspacePath,
-    )
-    return this.requireSession(id)
+    return this.sessions.create(input)
   }
 
   getSession(id: string): ChatSession | undefined {
-    const row = this.getSessionRow(id)
-    return row ? this.toPublicSession(row) : undefined
+    return this.sessions.get(id)
   }
 
   requireSession(id: string): ChatSession {
-    const session = this.getSession(id)
-    if (!session) throw new Error(`Session not found: ${id}`)
-    return session
+    return this.sessions.require(id)
   }
 
   listSessions(): ChatSession[] {
-    const rows = this.database.prepare(`
-      SELECT * FROM sessions ORDER BY updated_at DESC, rowid DESC
-    `).all() as SessionRow[]
-    return rows.map((row) => this.toPublicSession(row))
+    return this.sessions.list()
   }
 
   getSessionRecord(id: string): RuntimeSessionRecord | undefined {
-    const row = this.getSessionRow(id)
-    return row ? toRuntimeSessionRecord(row) : undefined
+    return this.sessions.getRecord(id)
   }
 
   requireSessionRecord(id: string): RuntimeSessionRecord {
-    const session = this.getSessionRecord(id)
-    if (!session) throw new Error(`Session not found: ${id}`)
-    return session
+    return this.sessions.requireRecord(id)
   }
 
   listSessionRecords(): RuntimeSessionRecord[] {
-    const rows = this.database.prepare(`
-      SELECT * FROM sessions ORDER BY updated_at DESC, rowid DESC
-    `).all() as SessionRow[]
-    return rows.map((row) => toRuntimeSessionRecord(row))
+    return this.sessions.listRecords()
   }
 
   updateSession(
     id: string,
     patch: { title?: string; designLibrary?: string | null; designSkillId?: string | null },
   ): ChatSession | undefined {
-    const currentRow = this.getSessionRow(id)
-    if (!currentRow) return undefined
-    const current = this.toPublicSession(currentRow)
-    this.database.prepare(`
-      UPDATE sessions
-      SET title = ?, title_is_auto = ?,
-          design_library_id = ?, design_skill_id = ?, updated_at = ?
-      WHERE id = ?
-    `).run(
-      patch.title ?? current.title,
-      patch.title === undefined ? currentRow.title_is_auto : 0,
-      patch.designLibrary === undefined ? current.designLibrary ?? null : patch.designLibrary,
-      patch.designSkillId === undefined ? current.designSkillId ?? null : patch.designSkillId,
-      monotonicTimestamp(current.updatedAt),
-      id,
-    )
-    return this.requireSession(id)
+    return this.sessions.update(id, patch)
   }
 
   deleteSession(id: string): boolean {
-    return Number(this.database.prepare('DELETE FROM sessions WHERE id = ?').run(id).changes) > 0
+    return this.sessions.delete(id)
   }
 
   admitTurn(input: AdmitTurnInput): { turn: RuntimeTurn; admitted: boolean } {
@@ -373,7 +327,7 @@ export class RuntimeStore {
 
       if (intent.type === 'prompt') {
         const task = intent.task
-        const nextTitle = this.sessionUsesAutoTitle(input.sessionId)
+        const nextTitle = this.sessions.isAutoTitle(input.sessionId)
           ? generatedSessionTitle(task.prompt)
           : session.title
         this.database.prepare(`
@@ -432,7 +386,7 @@ export class RuntimeStore {
         })
       }
 
-      this.touchSession(input.sessionId, now)
+      this.sessions.touch(input.sessionId, now)
       return { turn: this.requireTurn(turnId), admitted: true }
     })
   }
@@ -484,7 +438,7 @@ export class RuntimeStore {
         type: 'message.upsert',
         data: { message: assistant },
       })
-      this.touchSession(sessionId, now)
+      this.sessions.touch(sessionId, now)
       return this.requireTurn(row.id)
     })
   }
@@ -723,7 +677,7 @@ export class RuntimeStore {
         },
       })
       this.questions.closePendingQuestion(turnId, input.state === 'interrupted' ? 'superseded' : 'cancelled')
-      this.touchSession(current.sessionId, completedAt)
+      this.sessions.touch(current.sessionId, completedAt)
       return this.requireTurn(turnId)
     })
   }
@@ -811,7 +765,7 @@ export class RuntimeStore {
         ? ActiveRunStatusSchema.parse(JSON.parse(activeStatusRow.run_status_json))
         : undefined
       return {
-        session: this.toPublicSession(this.getSessionRow(sessionId)!),
+        session: this.sessions.require(sessionId),
         turns,
         messages,
         pendingQuestion: this.pendingQuestion(sessionId),
@@ -926,15 +880,6 @@ export class RuntimeStore {
       SELECT * FROM turns WHERE session_id = ? AND request_id = ?
     `).get(sessionId, requestId) as TurnRow | undefined
     return row ? toRuntimeTurn(row) : undefined
-  }
-
-  private getSessionRow(sessionId: string): SessionRow | undefined {
-    return this.database.prepare('SELECT * FROM sessions WHERE id = ?')
-      .get(sessionId) as SessionRow | undefined
-  }
-
-  private sessionUsesAutoTitle(sessionId: string): boolean {
-    return this.getSessionRow(sessionId)?.title_is_auto === 1
   }
 
   private latestTurnRow(sessionId: string): TurnRow | undefined {
@@ -1141,9 +1086,9 @@ export class RuntimeStore {
   private appendEvent(sessionId: string, turnId: string | null, event: SSEEvent): RuntimeEvent {
     const validatedEvent = SSEEventSchema.parse(event)
     const seq = this.lastSequence(sessionId) + 1
-    const session = this.getSessionRow(sessionId)
+    const session = this.sessions.getRecord(sessionId)
     if (!session) throw new Error(`Session not found: ${sessionId}`)
-    const occurredAt = monotonicTimestamp(session.updated_at)
+    const occurredAt = monotonicTimestamp(session.updatedAt)
     this.database.prepare(`
       UPDATE sessions
       SET last_event_seq = ?, updated_at = MAX(updated_at, ?)
@@ -1175,7 +1120,7 @@ export class RuntimeStore {
   private lastSequence(sessionId: string): number {
     const row = this.database.prepare(`
       SELECT last_event_seq FROM sessions WHERE id = ?
-    `).get(sessionId) as Pick<SessionRow, 'last_event_seq'> | undefined
+    `).get(sessionId) as { last_event_seq: number } | undefined
     if (!row) throw new Error(`Session not found: ${sessionId}`)
     return row.last_event_seq
   }
@@ -1331,41 +1276,4 @@ export class RuntimeStore {
     return this.canvasGenerations.fail(generationId, reason, eventTurnId)
   }
 
-  private touchSession(sessionId: string, now: number): void {
-    this.database.prepare(`
-      UPDATE sessions SET updated_at = MAX(updated_at, ?) WHERE id = ?
-    `).run(now, sessionId)
-  }
-
-  private toPublicSession(row: SessionRow): ChatSession {
-    const latest = this.database.prepare(`
-      SELECT * FROM turns
-      WHERE session_id = ? ORDER BY admission_seq DESC LIMIT 1
-    `).get(row.id) as TurnRow | undefined
-    const active = this.database.prepare(`
-      SELECT id FROM turns
-      WHERE session_id = ? AND state IN ('starting', 'running', 'waiting_for_user', 'stopping')
-      LIMIT 1
-    `).get(row.id) as Pick<TurnRow, 'id'> | undefined
-    const session = {
-      id: row.id,
-      title: row.title,
-      activity: active ? 'running' as const : 'idle' as const,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-      ...(row.design_library_id ? { designLibrary: row.design_library_id } : {}),
-      ...(row.design_skill_id ? { designSkillId: row.design_skill_id } : {}),
-      ...(latest ? { latestTurnId: latest.id } : {}),
-      ...(active ? { activeTurnId: active.id } : {}),
-      ...(latest && TERMINAL_STATES.includes(latest.state)
-        ? { lastResult: publicSessionResult(latest) }
-        : {}),
-      ...(latest
-        && (latest.state === 'failed' || latest.state === 'interrupted')
-        && (latest.recovery_mode === 'resume' || latest.recovery_mode === 'restart_with_context')
-        ? { recovery: { turnId: latest.id, mode: latest.recovery_mode } }
-        : {}),
-    }
-    return ChatSessionSchema.parse(session)
-  }
 }
