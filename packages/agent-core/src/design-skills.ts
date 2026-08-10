@@ -518,8 +518,3 @@ function contextViewFingerprint(files: readonly ContextViewFile[]): string {
   }
   return hash.digest('hex')
 }
-
-/** 默认内置 id（命名注册表） */
-export function resolveLatestSelectableBuiltinId(): string {
-  return DEFAULT_DESIGN_SKILL_ID
-}

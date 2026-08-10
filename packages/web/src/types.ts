@@ -84,4 +84,4 @@ export type {
   ActiveRunStatus,
 }
 
-export { hasFailedLastResult, messagePreviewText } from '@design-agent/shared'
+export { messagePreviewText } from '@design-agent/shared'

@@ -58,7 +58,3 @@ export const ChatSessionSchema = z.object({
   recovery: SessionRecoverySchema.optional(),
 }).strict()
 export type ChatSession = z.infer<typeof ChatSessionSchema>
-
-export function hasFailedLastResult(session: ChatSession | null | undefined): boolean {
-  return session?.lastResult?.outcome === 'error'
-}
