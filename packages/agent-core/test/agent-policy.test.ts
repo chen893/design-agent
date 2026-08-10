@@ -192,8 +192,9 @@ describe('design agent prompt and SDK isolation', () => {
   })
 
   it('isolates skill authoring from selected Skill context and design tools', async () => {
-    const { buildSdkOptions } = await import('../src/agent.js')
+    const { buildSdkOptions } = await import('../src/sdk-options.js')
     const { ToolFailureGuard } = await import('../src/tool-failure-guard.js')
+    const { HostCompletionGate } = await import('../src/host-completion.js')
     const { DEFAULT_AGENT_EXECUTION_CONFIG } = await import('../src/agent-execution-config.js')
     const { workspace } = makeRoots()
     const options = buildSdkOptions({
@@ -210,6 +211,12 @@ describe('design agent prompt and SDK isolation', () => {
       onToolError: () => {},
       onToolLoopDetected: () => {},
       executionConfig: DEFAULT_AGENT_EXECUTION_CONFIG,
+      completionGate: new HostCompletionGate('skill_authoring', workspace),
+      declareCanvasGenerationIntent: async () => ({
+        status: 'rejected',
+        reason: 'Canvas generation is not used for Skill authoring.',
+      }),
+      allowedWriteRoots: () => [],
     })
 
     expect(options.systemPrompt).toBe('author a skill')
@@ -222,20 +229,13 @@ describe('design agent prompt and SDK isolation', () => {
   })
 
   it('auto-approves safe discovery tools while enforcing every call in PreToolUse', async () => {
-    const agentModule = await import('../src/agent.js') as unknown as {
-      buildSdkOptions?: (args: Record<string, unknown>) => Record<string, unknown>
-      createPermissionGate?: (args: Record<string, unknown>) => (
-        toolName: string,
-        input: Record<string, unknown>,
-        context: { toolUseID: string },
-      ) => Promise<{ behavior: string; updatedInput?: Record<string, unknown> }>
-    }
-    expect(agentModule.buildSdkOptions).toBeTypeOf('function')
-    expect(agentModule.createPermissionGate).toBeTypeOf('function')
+    const { buildSdkOptions } = await import('../src/sdk-options.js')
+    const { createPermissionGate } = await import('../src/tool-permission.js')
 
     const { workspace, skill: skillRoot, repo } = makeRoots()
     const { prepareDesignSkillContextView, resolveDesignSkill } = await import('../src/design-skills.js')
     const { ToolFailureGuard } = await import('../src/tool-failure-guard.js')
+    const { HostCompletionGate } = await import('../src/host-completion.js')
     const { DEFAULT_AGENT_EXECUTION_CONFIG } = await import('../src/agent-execution-config.js')
     const activeSkill = resolveDesignSkill('vercel-design')
     const skillContextRoot = prepareDesignSkillContextView(activeSkill)
@@ -243,7 +243,7 @@ describe('design agent prompt and SDK isolation', () => {
     const toolErrors: string[] = []
     const toolErrorMessages: string[] = []
     const loopErrors: string[] = []
-    const options = agentModule.buildSdkOptions!({
+    const options = buildSdkOptions({
       sessionId: 'session-test',
       workspacePath: workspace,
       systemPrompt: 'stable design prompt',
@@ -252,6 +252,7 @@ describe('design agent prompt and SDK isolation', () => {
       designSkill: activeSkill,
       taskKind: 'design',
       onAskUserQuestion: async () => [],
+      onAskUserInterruption: () => {},
       waitingForUser: { current: false },
       toolFailureGuard: guard,
       onToolError: (toolUseId: string, _code: string, message: string) => {
@@ -260,6 +261,12 @@ describe('design agent prompt and SDK isolation', () => {
       },
       onToolLoopDetected: (message: string) => loopErrors.push(message),
       executionConfig: DEFAULT_AGENT_EXECUTION_CONFIG,
+      completionGate: new HostCompletionGate('design', workspace),
+      declareCanvasGenerationIntent: async () => ({
+        status: 'rejected',
+        reason: 'Canvas generation is not exercised by this policy test.',
+      }),
+      allowedWriteRoots: () => [workspace],
     })
 
     expect(options.settingSources).toEqual([])
@@ -387,7 +394,7 @@ describe('design agent prompt and SDK isolation', () => {
     } as any, 'mcp-specific-error', { signal: new AbortController().signal })
     expect(toolErrorMessages.at(-1)).toBe('specific host contract error')
 
-    const gate = agentModule.createPermissionGate!({
+    const gate = createPermissionGate({
       sessionId: 'session-test',
       workspacePath: workspace,
       allowedReadRoots: [workspace, skillRoot],
@@ -402,20 +409,14 @@ describe('design agent prompt and SDK isolation', () => {
   })
 
   it('exposes only the filtered Skill context view and keeps Host project assets private', async () => {
-    const agentModule = await import('../src/agent.js') as unknown as {
-      createPermissionGate: (args: Record<string, unknown>) => (
-        toolName: string,
-        input: Record<string, unknown>,
-        context: { toolUseID: string },
-      ) => Promise<{ behavior: string }>
-    }
+    const { createPermissionGate } = await import('../src/tool-permission.js')
     const { workspace } = makeRoots()
     const { resolveDesignSkill } = await import('../src/design-skills.js')
     const skill = resolveDesignSkill('vercel-design')
     const projectAsset = join(skill.dir, 'project-assets', 'vercel-brand.css')
     const contextView = (await import('../src/design-skills.js'))
       .prepareDesignSkillContextView(skill)
-    const gate = agentModule.createPermissionGate({
+    const gate = createPermissionGate({
       workspacePath: workspace,
       allowedReadRoots: [workspace, contextView],
       allowedToolNames: new Set(['Read', 'Grep', 'Glob', 'AskUserQuestion']),
@@ -472,7 +473,7 @@ describe('design agent prompt and SDK isolation', () => {
       { file_path: join(contextView, 'references', 'vercel-brand-guidelines.md') },
       { toolUseID: 'guidelines-read' },
     )).resolves.toMatchObject({ behavior: 'allow' })
-    const aliasGate = agentModule.createPermissionGate({
+    const aliasGate = createPermissionGate({
       workspacePath: workspace,
       allowedReadRoots: [workspace, contextView],
       allowedToolNames: new Set(['Read', 'Grep', 'Glob', 'AskUserQuestion']),
@@ -497,7 +498,7 @@ describe('design agent prompt and SDK isolation', () => {
   })
 
   it('uses the SDK interrupt result when a pending question times out', async () => {
-    const { createPermissionGate } = await import('../src/agent.js')
+    const { createPermissionGate } = await import('../src/tool-permission.js')
     const { AppError, appError } = await import('@design-agent/shared')
     const { workspace } = makeRoots()
     const interruptions: Array<{ kind: string }> = []
@@ -526,7 +527,7 @@ describe('design agent prompt and SDK isolation', () => {
   })
 
   it('allows reading Host files but denies mutating contract metadata and manifest assets', async () => {
-    const { createPermissionGate } = await import('../src/agent.js')
+    const { createPermissionGate } = await import('../src/tool-permission.js')
     const { workspace } = makeRoots()
     const project = join(workspace, 'project')
     mkdirSync(join(project, 'pages'), { recursive: true })
@@ -559,7 +560,7 @@ describe('design agent prompt and SDK isolation', () => {
   })
 
   it('keeps discovery read-only and opens writes only for accepted Canvas targets', async () => {
-    const { createPermissionGate } = await import('../src/agent.js')
+    const { createPermissionGate } = await import('../src/tool-permission.js')
     const { workspace } = makeRoots()
     const sourcePage = join(workspace, 'source', 'pages', 'home.html')
     const targetPage = join(workspace, 'draft', 'pages', 'home.html')
@@ -632,7 +633,7 @@ describe('readable path policy', () => {
   })
 
   it('maps discovery and mutation failures to their stable tool codes', async () => {
-    const { createPermissionGate } = await import('../src/agent.js')
+    const { createPermissionGate } = await import('../src/tool-permission.js')
     const { workspace, repo } = makeRoots()
     const errors: Array<{ code: string; message: string }> = []
     const gate = createPermissionGate({

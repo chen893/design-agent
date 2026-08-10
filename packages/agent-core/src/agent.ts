@@ -72,8 +72,6 @@ import { buildSdkOptions, type SdkOptionsArgs } from './sdk-options.js'
 import { consumeMessageStream } from './agent-stream.js'
 import type { AbortReason, AgentRunDoneResult } from './agent-run-types.js'
 
-export { createPermissionGate } from './tool-permission.js'
-export { buildSdkOptions } from './sdk-options.js'
 export type { AbortReason, AgentRunDoneResult } from './agent-run-types.js'
 
 // ============================================================================
