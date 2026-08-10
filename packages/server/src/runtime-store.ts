@@ -5,7 +5,6 @@ import {
   ActiveRunStatusSchema,
   AgentEventSchema,
   RUNTIME_PROTOCOL_LIMITS,
-  RunDiagnosticDataSchema,
   TurnIntentSchema,
   type AgentEvent,
   type AskUserQuestionItem,
@@ -57,7 +56,6 @@ import {
 import { migrateRuntimeSchema } from './runtime-schema.js'
 import type {
   MessageRow,
-  RunDiagnosticRow,
   TurnRow,
 } from './runtime-store-rows.js'
 import {
@@ -87,6 +85,10 @@ import {
   RuntimeTurnAdmissionStore,
   type AdmitTurnInput,
 } from './runtime-turn-admission-store.js'
+import {
+  RuntimeDiagnosticStore,
+  type RunDiagnosticRecord,
+} from './runtime-diagnostic-store.js'
 
 export type { EventCursorStatus } from './runtime-event-store.js'
 export type { AgentTaskContextWindow } from './runtime-turn-store.js'
@@ -97,6 +99,7 @@ export type {
   AdmitTurnInput,
   RuntimeAdmissionErrorCode,
 } from './runtime-turn-admission-store.js'
+export type { RunDiagnosticRecord } from './runtime-diagnostic-store.js'
 
 const DEFAULT_EVENT_RETENTION_COUNT = 10_000
 const DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 5_000
@@ -122,16 +125,6 @@ export class AgentEventBudgetExceededError extends Error {
 
 type ResolvedRuntimeStoreOptions = Required<RuntimeStoreOptions>
 
-export interface RunDiagnosticRecord {
-  id: number
-  sessionId: string
-  turnId: string
-  occurredAt: number
-  traceId?: string
-  spanId?: string
-  diagnostic: RunDiagnosticData
-}
-
 export class RuntimeStore {
   private readonly database: DatabaseSync
   private readonly options: ResolvedRuntimeStoreOptions
@@ -143,6 +136,7 @@ export class RuntimeStore {
   private readonly events: RuntimeEventStore
   private readonly turns: RuntimeTurnStore
   private readonly admissions: RuntimeTurnAdmissionStore
+  private readonly diagnostics: RuntimeDiagnosticStore
 
   constructor(path: string, options: RuntimeStoreOptions = {}) {
     this.options = {
@@ -178,6 +172,7 @@ export class RuntimeStore {
       this.database,
       (operation) => this.transaction(operation),
     )
+    this.diagnostics = new RuntimeDiagnosticStore(this.database, this.turns)
     this.events = new RuntimeEventStore(
       this.database,
       this.sessions,
@@ -528,22 +523,7 @@ export class RuntimeStore {
   }
 
   diagnosticsForTurn(turnId: string): RunDiagnosticRecord[] {
-    this.requireTurn(turnId)
-    const rows = this.database.prepare(`
-      SELECT id, session_id, turn_id, data_json, occurred_at, trace_id, span_id
-      FROM run_diagnostics
-      WHERE turn_id = ?
-      ORDER BY id
-    `).all(turnId) as RunDiagnosticRow[]
-    return rows.map((row) => ({
-      id: row.id,
-      sessionId: row.session_id,
-      turnId: row.turn_id,
-      occurredAt: row.occurred_at,
-      ...(row.trace_id ? { traceId: row.trace_id } : {}),
-      ...(row.span_id ? { spanId: row.span_id } : {}),
-      diagnostic: RunDiagnosticDataSchema.parse(JSON.parse(row.data_json)),
-    }))
+    return this.diagnostics.forTurn(turnId)
   }
 
   recordTelemetryDiagnostic(
@@ -552,20 +532,7 @@ export class RuntimeStore {
     traceId: string,
     spanId: string,
   ): void {
-    const turn = this.requireTurn(turnId)
-    const data = RunDiagnosticDataSchema.parse(diagnostic)
-    this.database.prepare(`
-      INSERT INTO run_diagnostics (
-        session_id, turn_id, data_json, occurred_at, trace_id, span_id
-      ) VALUES (?, ?, ?, ?, ?, ?)
-    `).run(
-      turn.sessionId,
-      turn.id,
-      JSON.stringify(data),
-      data.occurredAt,
-      traceId,
-      spanId,
-    )
+    this.diagnostics.record(turnId, diagnostic, traceId, spanId)
   }
 
   eventsAfter(sessionId: string, after: number, limit = 1_000): RuntimeEvent[] {
