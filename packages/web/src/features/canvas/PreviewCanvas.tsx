@@ -15,6 +15,8 @@ import {
   Minimize2,
   Monitor,
   RefreshCw,
+  RotateCw,
+  Scaling,
   Smartphone,
   Tablet,
   X,
@@ -30,7 +32,16 @@ import type {
   CanvasGenerationBatch,
   CanvasSection,
 } from '../../types'
-import { DEVICE_SIZES, frameKindFor, toPreviewDevice, type PreviewViewport } from '../../device'
+import {
+  frameKindFor,
+  resolvePreviewSize,
+  rotateSize,
+  toPreviewDevice,
+  type DeviceType,
+  type PreviewViewport,
+} from '../../device'
+import { Button } from '../../shared/ui/button.js'
+import { Input } from '../../shared/ui/input.js'
 import { activateBodyModal, trapModalTab } from '../../shared/ui/modalFocus'
 import { CanvasBoard } from './CanvasBoard'
 import { frameVersionLabels } from './canvasGeometry'
@@ -238,18 +249,28 @@ function FramePreview({ frame, frames, reloadKey, onReload, onNavigate, onClose 
 }) {
   const dialogRef = useRef<HTMLDivElement | null>(null)
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
+  const customWidthRef = useRef<HTMLInputElement | null>(null)
   const [showCode, setShowCode] = useState(false)
   const [viewport, setViewport] = useState<PreviewViewport>({
     kind: 'preset',
     device: toPreviewDevice(frame.deviceType),
   })
+  const [customOpen, setCustomOpen] = useState(false)
+  const [customDraft, setCustomDraft] = useState(() => {
+    const initial = resolvePreviewSize({
+      kind: 'preset',
+      device: toPreviewDevice(frame.deviceType),
+    })
+    return { w: String(initial.w), h: String(initial.h) }
+  })
+  const [customError, setCustomError] = useState('')
   const [source, setSource] = useState<{
     status: 'idle' | 'loading' | 'ready' | 'error'
     html?: string
   }>({ status: 'idle' })
   const [iframeLoaded, setIframeLoaded] = useState(false)
-  const device = viewport.kind === 'preset' ? viewport.device : toPreviewDevice(frame.deviceType)
-  const size = viewport.kind === 'preset' ? DEVICE_SIZES[device] : { w: viewport.w, h: viewport.h }
+  const size = resolvePreviewSize(viewport)
+  const sizeLabel = `${size.w} × ${size.h}`
   const fit = useFitToWidth(size)
   const frameKind = frameKindFor(viewport, frame.deviceType, frame.previewFrame)
   const index = frames.findIndex((candidate) => candidate.frameId === frame.frameId)
@@ -261,9 +282,17 @@ function FramePreview({ frame, frames, reloadKey, onReload, onNavigate, onClose 
   }, [])
 
   useEffect(() => {
-    setViewport({ kind: 'preset', device: toPreviewDevice(frame.deviceType) })
+    const nextViewport = { kind: 'preset', device: toPreviewDevice(frame.deviceType) } as const
+    const nextSize = resolvePreviewSize(nextViewport)
+    setViewport(nextViewport)
+    setCustomDraft({ w: String(nextSize.w), h: String(nextSize.h) })
+    setCustomOpen(false)
+    setCustomError('')
+  }, [frame.deviceType, frame.frameId])
+
+  useEffect(() => {
     setIframeLoaded(false)
-  }, [frame.deviceType, frame.frameId, reloadKey])
+  }, [frame.frameId, reloadKey])
 
   useEffect(() => {
     setSource({ status: 'idle' })
@@ -271,13 +300,18 @@ function FramePreview({ frame, frames, reloadKey, onReload, onNavigate, onClose 
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') {
+        if (customOpen) setCustomOpen(false)
+        else onClose()
+        return
+      }
+      if (event.target instanceof HTMLInputElement) return
       if (event.key === 'ArrowLeft' && index > 0) onNavigate(frames[index - 1]!.frameId)
       if (event.key === 'ArrowRight' && index < frames.length - 1) onNavigate(frames[index + 1]!.frameId)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [frames, index, onClose, onNavigate])
+  }, [customOpen, frames, index, onClose, onNavigate])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent<unknown>) => {
@@ -325,6 +359,50 @@ function FramePreview({ frame, frames, reloadKey, onReload, onNavigate, onClose 
     URL.revokeObjectURL(url)
   }
 
+  const selectPreset = (device: DeviceType) => {
+    setViewport({ kind: 'preset', device })
+    setCustomOpen(false)
+    setCustomError('')
+  }
+
+  const toggleCustomEditor = () => {
+    if (!customOpen) {
+      setCustomDraft({ w: String(size.w), h: String(size.h) })
+      setCustomError('')
+    }
+    setCustomOpen((value) => !value)
+  }
+
+  const applyCustomViewport = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const parsed = parseCustomDraft(customDraft)
+    if (!parsed) {
+      setCustomError('请输入有效的宽度和高度')
+      requestAnimationFrame(() => customWidthRef.current?.focus())
+      return
+    }
+    const normalized = resolvePreviewSize({ kind: 'custom', ...parsed })
+    setViewport({ kind: 'custom', ...normalized })
+    setCustomDraft({ w: String(normalized.w), h: String(normalized.h) })
+    setCustomError('')
+    setCustomOpen(false)
+  }
+
+  const rotateViewport = () => {
+    const normalized = resolvePreviewSize({ kind: 'custom', ...rotateSize(size) })
+    setViewport({ kind: 'custom', ...normalized })
+    setCustomDraft({ w: String(normalized.w), h: String(normalized.h) })
+    setCustomOpen(false)
+    setCustomError('')
+  }
+
+  const rotateCustomDraft = () => {
+    const current = parseCustomDraft(customDraft) ?? size
+    const normalized = resolvePreviewSize({ kind: 'custom', ...rotateSize(current) })
+    setCustomDraft({ w: String(normalized.w), h: String(normalized.h) })
+    setCustomError('')
+  }
+
   return (
     <div
       ref={dialogRef}
@@ -333,43 +411,143 @@ function FramePreview({ frame, frames, reloadKey, onReload, onNavigate, onClose 
       aria-label={`交互预览 ${frame.title}`}
       tabIndex={-1}
       onKeyDown={(event) => trapModalTab(event.nativeEvent, event.currentTarget)}
-      className="canvas-grid fixed inset-0 z-[60] flex flex-col overflow-hidden overscroll-contain"
+      className="canvas-grid fixed inset-0 z-[60] flex flex-col overflow-hidden overscroll-contain text-[var(--color-text-base)]"
     >
-      <div className="relative z-10 flex shrink-0 flex-wrap items-center gap-2 p-2 sm:h-14 sm:flex-nowrap sm:gap-3 sm:px-3 sm:py-0">
-        <div className="flex h-9 min-w-0 flex-1 items-center gap-2 border border-[var(--color-border-base)] bg-[var(--color-bg-base)] px-2 shadow-[var(--elevation-raised)] sm:max-w-[40vw]">
-          <FileCode size={14} className="shrink-0" aria-hidden="true" />
-          <span className="truncate text-[12px] font-medium">{frame.title}</span>
+      <header className="relative z-20 grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 border-b border-[var(--color-border-base)] bg-[var(--color-bg-base)] px-3 py-2 shadow-[var(--elevation-raised)] lg:min-h-14 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+        <div className="flex min-w-0 items-center gap-2">
+          <FileCode size={15} className="shrink-0 text-[var(--color-text-faint)]" aria-hidden="true" />
+          <span className="min-w-0 truncate text-[13px] font-medium tracking-normal" title={frame.title}>{frame.title}</span>
           {frames.length > 1 ? (
-            <>
-              <IconButton label="上一个 Frame" disabled={index <= 0} onClick={() => onNavigate(frames[index - 1]!.frameId)}><ChevronLeft size={14} /></IconButton>
-              <span className="text-[10px] tabular-nums text-[var(--color-text-faint)]">{index + 1}/{frames.length}</span>
-              <IconButton label="下一个 Frame" disabled={index >= frames.length - 1} onClick={() => onNavigate(frames[index + 1]!.frameId)}><ChevronRight size={14} /></IconButton>
-            </>
+            <div className="flex shrink-0 items-center border-l border-[var(--color-border-base)] pl-1">
+              <PreviewIconButton label="上一个 Frame" disabled={index <= 0} onClick={() => onNavigate(frames[index - 1]!.frameId)}><ChevronLeft size={14} aria-hidden="true" /></PreviewIconButton>
+              <span className="min-w-10 text-center text-[10px] tabular-nums tracking-normal text-[var(--color-text-faint)]">{index + 1} / {frames.length}</span>
+              <PreviewIconButton label="下一个 Frame" disabled={index >= frames.length - 1} onClick={() => onNavigate(frames[index + 1]!.frameId)}><ChevronRight size={14} aria-hidden="true" /></PreviewIconButton>
+            </div>
           ) : null}
         </div>
         {!showCode ? (
-          <div className="order-3 mx-auto flex h-9 w-full items-center justify-center border border-[var(--color-border-base)] bg-[var(--color-bg-base)] px-1 shadow-[var(--elevation-raised)] sm:absolute sm:left-1/2 sm:order-none sm:w-auto sm:-translate-x-1/2">
-            <DeviceChoice label="桌面端" active={device === 'desktop'} onClick={() => setViewport({ kind: 'preset', device: 'desktop' })}><Monitor size={14} /></DeviceChoice>
-            <DeviceChoice label="移动端" active={device === 'mobile'} onClick={() => setViewport({ kind: 'preset', device: 'mobile' })}><Smartphone size={14} /></DeviceChoice>
-            <DeviceChoice label="平板" active={device === 'tablet'} onClick={() => setViewport({ kind: 'preset', device: 'tablet' })}><Tablet size={14} /></DeviceChoice>
+          <div className="order-3 col-span-2 flex max-w-full items-center justify-self-center rounded-[var(--radius-lg)] border border-[var(--color-border-base)] bg-[var(--color-bg-layer-1)] p-1 shadow-[var(--elevation-raised)] lg:order-none lg:col-span-1">
+            <PreviewDeviceChoice label="桌面端" active={viewport.kind === 'preset' && viewport.device === 'desktop'} onClick={() => selectPreset('desktop')}><Monitor size={14} aria-hidden="true" /></PreviewDeviceChoice>
+            <PreviewDeviceChoice label="移动端" active={viewport.kind === 'preset' && viewport.device === 'mobile'} onClick={() => selectPreset('mobile')}><Smartphone size={14} aria-hidden="true" /></PreviewDeviceChoice>
+            <PreviewDeviceChoice label="平板" active={viewport.kind === 'preset' && viewport.device === 'tablet'} onClick={() => selectPreset('tablet')}><Tablet size={14} aria-hidden="true" /></PreviewDeviceChoice>
+            <span className="mx-1 h-4 w-px shrink-0 bg-[var(--color-border-base)]" aria-hidden="true" />
+            <div className="relative">
+              <Button
+                type="button"
+                variant="ghost"
+                size="small"
+                id="custom-viewport-trigger"
+                aria-controls="custom-viewport-panel"
+                aria-expanded={customOpen}
+                aria-haspopup="dialog"
+                onClick={toggleCustomEditor}
+                className={`h-7 gap-1 rounded-[var(--radius-md)] px-2 text-[11px] tracking-normal ${
+                  viewport.kind === 'custom' || customOpen
+                    ? 'bg-[var(--color-bg-contrast)] text-[var(--color-text-contrast)] hover:bg-[var(--color-grey-900)]'
+                    : 'text-[var(--color-text-faint)] hover:bg-[var(--alpha-dark-4)] hover:text-[var(--color-text-base)]'
+                }`}
+              >
+                <Scaling size={13} aria-hidden="true" />
+                自定义
+              </Button>
+              {customOpen ? (
+                <>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label="关闭自定义尺寸面板"
+                    onClick={() => setCustomOpen(false)}
+                    className="fixed inset-0 z-20 cursor-default"
+                  />
+                  <form
+                    id="custom-viewport-panel"
+                    role="dialog"
+                    aria-label="自定义预览尺寸"
+                    aria-labelledby="custom-viewport-trigger"
+                    noValidate
+                    onSubmit={applyCustomViewport}
+                    className="fixed left-1/2 top-[6.5rem] z-30 w-[min(18rem,calc(100vw-1rem))] -translate-x-1/2 rounded-[var(--radius-lg)] border border-[var(--color-border-base)] bg-[var(--color-bg-base)] p-3 text-[var(--color-text-base)] shadow-[var(--elevation-overlay)] sm:absolute sm:top-10"
+                  >
+                    <div className="mb-3">
+                      <div className="text-[12px] font-medium tracking-normal">视口尺寸</div>
+                      <div className="mt-0.5 text-[10px] tracking-normal text-[var(--color-text-faint)]">宽 200–3840 px · 高 200–2160 px</div>
+                    </div>
+                    <div className="grid grid-cols-[1fr_auto_1fr_auto] items-end gap-2">
+                      <label className="min-w-0 text-[10px] tracking-normal text-[var(--color-text-muted)]" htmlFor="preview-width">
+                        宽度
+                        <Input
+                          ref={customWidthRef}
+                          id="preview-width"
+                          name="preview-width"
+                          type="number"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          min={200}
+                          max={3840}
+                          step={1}
+                          value={customDraft.w}
+                          aria-invalid={Boolean(customError)}
+                          aria-describedby="custom-viewport-error"
+                          onChange={(event) => setCustomDraft((current) => ({ ...current, w: event.target.value }))}
+                          className="mt-1 h-8 px-2 text-[12px] tabular-nums"
+                        />
+                      </label>
+                      <span className="pb-1.5 text-[12px] text-[var(--color-text-faint)]" aria-hidden="true">×</span>
+                      <label className="min-w-0 text-[10px] tracking-normal text-[var(--color-text-muted)]" htmlFor="preview-height">
+                        高度
+                        <Input
+                          id="preview-height"
+                          name="preview-height"
+                          type="number"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          min={200}
+                          max={2160}
+                          step={1}
+                          value={customDraft.h}
+                          aria-invalid={Boolean(customError)}
+                          aria-describedby="custom-viewport-error"
+                          onChange={(event) => setCustomDraft((current) => ({ ...current, h: event.target.value }))}
+                          className="mt-1 h-8 px-2 text-[12px] tabular-nums"
+                        />
+                      </label>
+                      <PreviewIconButton label="交换宽高" onClick={rotateCustomDraft} className="mb-0.5 border border-[var(--color-border-base)]">
+                        <RotateCw size={13} aria-hidden="true" />
+                      </PreviewIconButton>
+                    </div>
+                    <div id="custom-viewport-error" className="mt-2 min-h-4 text-[10px] tracking-normal text-[var(--color-state-danger-fg)]" aria-live="polite">{customError}</div>
+                    <Button type="submit" variant="contrast" className="mt-1 h-8 w-full">
+                      应用尺寸
+                    </Button>
+                  </form>
+                </>
+              ) : null}
+            </div>
+            <span className="mx-1 h-4 w-px shrink-0 bg-[var(--color-border-base)]" aria-hidden="true" />
+            <output className="hidden min-w-[74px] px-1 text-center text-[10px] tabular-nums tracking-normal text-[var(--color-text-faint)] sm:block" aria-label={`当前尺寸 ${sizeLabel}`}>{sizeLabel}</output>
+            <PreviewIconButton label="交换当前宽高" onClick={rotateViewport}><RotateCw size={13} aria-hidden="true" /></PreviewIconButton>
           </div>
         ) : null}
-        <div className="ml-auto flex h-9 shrink-0 items-center border border-[var(--color-border-base)] bg-[var(--color-bg-base)] px-1 shadow-[var(--elevation-raised)]">
-          <IconButton label="刷新" onClick={onReload}><RefreshCw size={14} /></IconButton>
-          <IconButton label={showCode ? '查看预览' : '查看源码'} active={showCode} onClick={() => setShowCode((value) => !value)}>{showCode ? <Check size={14} /> : <Code2 size={14} />}</IconButton>
-          <IconButton label="下载 HTML" onClick={() => void downloadSource()}><Download size={14} /></IconButton>
-          <IconButton label="在新窗口打开" onClick={() => window.open(frame.contentUrl, '_blank', 'noopener,noreferrer')}><ExternalLink size={14} /></IconButton>
-          <IconButton label="关闭" onClick={onClose}><X size={15} /></IconButton>
+        <div className="flex shrink-0 items-center justify-self-end lg:col-start-3">
+          <PreviewIconButton label="刷新" onClick={onReload}><RefreshCw size={14} aria-hidden="true" /></PreviewIconButton>
+          <PreviewIconButton label={showCode ? '查看预览' : '查看源码'} active={showCode} onClick={() => {
+            setCustomOpen(false)
+            setShowCode((value) => !value)
+          }}>{showCode ? <Check size={14} aria-hidden="true" /> : <Code2 size={14} aria-hidden="true" />}</PreviewIconButton>
+          <PreviewIconButton label="下载 HTML" onClick={() => void downloadSource()}><Download size={14} aria-hidden="true" /></PreviewIconButton>
+          <PreviewIconButton label="在新窗口打开" onClick={() => window.open(frame.contentUrl, '_blank', 'noopener,noreferrer')}><ExternalLink size={14} aria-hidden="true" /></PreviewIconButton>
+          <span className="mx-1 h-4 w-px bg-[var(--color-border-base)]" aria-hidden="true" />
+          <PreviewIconButton label="关闭" onClick={onClose}><X size={15} aria-hidden="true" /></PreviewIconButton>
         </div>
-      </div>
+      </header>
       {showCode ? (
-        <div className="min-h-0 flex-1 overflow-auto p-6">
+        <div className="min-h-0 flex-1 overflow-auto bg-[var(--color-bg-deep)] p-3 sm:p-6">
           {source.status === 'ready' ? (
-            <pre className="mx-auto max-w-6xl overflow-auto bg-[var(--color-bg-base)] p-5 text-[12px] leading-relaxed"><code dangerouslySetInnerHTML={{ __html: highlightHtml(source.html ?? '') }} /></pre>
+            <pre className="mx-auto max-w-6xl overflow-auto rounded-[var(--radius-lg)] border border-white/10 bg-[#111113] p-5 text-[12px] leading-relaxed text-white/80 shadow-[0_20px_60px_rgba(0,0,0,0.3)]"><code dangerouslySetInnerHTML={{ __html: highlightHtml(source.html ?? '') }} /></pre>
           ) : source.status === 'error' ? (
             <div className="text-center text-[12px] text-[var(--color-state-danger-fg)]">源码加载失败，请刷新后重试</div>
           ) : (
-            <div className="flex justify-center"><Loader2 className="animate-spin motion-reduce:animate-none" size={18} aria-label="加载源码" /></div>
+            <div className="flex justify-center"><Loader2 className="animate-spin text-[var(--color-accent)] motion-reduce:animate-none" size={18} aria-label="加载源码" /></div>
           )}
         </div>
       ) : (
@@ -383,7 +561,7 @@ function FramePreview({ frame, frames, reloadKey, onReload, onNavigate, onClose 
               className="w-max origin-top-left"
               style={{ transform: `scale(${fit.zoom})` }}
             >
-              <DeviceFrame kind={frameKind} title={frame.title}>
+              <DeviceFrame kind={frameKind} title={frame.title} sizeLabel={sizeLabel}>
                 <div className="relative" style={{ width: size.w, height: size.h }}>
                   <iframe
                     ref={iframeRef}
@@ -407,13 +585,62 @@ function FramePreview({ frame, frames, reloadKey, onReload, onNavigate, onClose 
   )
 }
 
-function DeviceChoice({ label, active, onClick, children }: {
+function PreviewDeviceChoice({ label, active, onClick, children }: {
   label: string
   active: boolean
   onClick: () => void
   children: React.ReactNode
 }) {
-  return <button type="button" title={label} aria-label={label} aria-pressed={active} onClick={onClick} className={`flex h-7 w-8 items-center justify-center focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] ${active ? 'bg-[var(--alpha-dark-8)] text-[var(--color-text-base)]' : 'text-[var(--color-text-faint)] hover:bg-[var(--alpha-dark-4)]'}`}>{children}</button>
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      title={label}
+      aria-label={label}
+      aria-pressed={active}
+      onClick={onClick}
+      className={`h-7 w-8 rounded-[var(--radius-md)] ${
+        active
+          ? 'bg-[var(--color-bg-contrast)] text-[var(--color-text-contrast)] hover:bg-[var(--color-grey-900)]'
+          : 'text-[var(--color-text-faint)] hover:bg-[var(--alpha-dark-4)] hover:text-[var(--color-text-base)]'
+      }`}
+    >
+      {children}
+    </Button>
+  )
+}
+
+function PreviewIconButton({
+  label,
+  onClick,
+  children,
+  className = '',
+  active = false,
+  disabled = false,
+}: {
+  label: string
+  onClick: () => void
+  children: React.ReactNode
+  className?: string
+  active?: boolean
+  disabled?: boolean
+}) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      title={label}
+      aria-label={label}
+      aria-pressed={active || undefined}
+      disabled={disabled}
+      onClick={onClick}
+      className={`h-8 w-8 rounded-[var(--radius-md)] text-[var(--color-text-faint)] hover:bg-[var(--alpha-dark-4)] hover:text-[var(--color-text-base)] focus-visible:ring-[var(--color-border-focus)] focus-visible:ring-offset-0 ${active ? 'bg-[var(--color-bg-contrast)] text-[var(--color-text-contrast)]' : ''} ${className}`}
+    >
+      {children}
+    </Button>
+  )
 }
 
 function IconButton({ label, onClick, children, className = '', active = false, disabled = false }: {
@@ -429,4 +656,12 @@ function IconButton({ label, onClick, children, className = '', active = false, 
 
 function safeFilename(title: string): string {
   return title.trim().replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'design'
+}
+
+function parseCustomDraft(draft: { w: string; h: string }): { w: number; h: number } | null {
+  if (!draft.w.trim() || !draft.h.trim()) return null
+  const w = Number(draft.w)
+  const h = Number(draft.h)
+  if (!Number.isFinite(w) || !Number.isFinite(h)) return null
+  return { w, h }
 }

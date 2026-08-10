@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { cn } from '../src/shared/lib/cn.js'
 import { Button } from '../src/shared/ui/button.js'
+import { Input } from '../src/shared/ui/input.js'
 import { Switch } from '../src/shared/ui/switch.js'
 
 describe('shared UI primitives', () => {
@@ -31,6 +32,16 @@ describe('shared UI primitives', () => {
 
     expect(markup.startsWith('<a ')).toBe(true)
     expect(markup).not.toContain('<button')
+  })
+
+  it('renders inputs with the shared focus and theme treatment', () => {
+    const markup = renderToStaticMarkup(
+      <Input aria-label="宽度" name="width" type="number" defaultValue={1280} />,
+    )
+
+    expect(markup).toContain('data-slot="input"')
+    expect(markup).toContain('focus-visible:ring-2')
+    expect(markup).toContain('name="width"')
   })
 
   it('renders an accessible controlled switch', () => {
