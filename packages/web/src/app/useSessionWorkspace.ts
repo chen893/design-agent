@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError } from '../shared/api/client'
 import type {
   ChatSession,
-  DesignLibrary,
   Message,
   SessionBootstrap,
   Turn,
@@ -18,6 +17,8 @@ import type {
 } from './session-workspace-types.js'
 import { useRuntimeEventStream } from './use-runtime-event-stream.js'
 import { useSessionQuestions } from './use-session-questions.js'
+import { useDesignResources } from './use-design-resources.js'
+import { isTransientInitialLoadFailure } from './initial-load-retry.js'
 import { createPromptTurnIntent, createSteerTurnIntent } from './turn-intent.js'
 
 export type { SessionAgentApi } from './session-workspace-types.js'
@@ -62,10 +63,6 @@ export function useSessionWorkspace(opts: SessionWorkspaceOptions) {
     sessionId: string
     generation: number
   } | null>(null)
-  const [libraries, setLibraries] = useState<DesignLibrary[]>([])
-  const [selectedLibrary, setSelectedLibrary] = useState<string | undefined>()
-  const [designSkills, setDesignSkills] = useState<import('../types').DesignSkillInfo[]>([])
-  const [selectedDesignSkill, setSelectedDesignSkill] = useState<string | undefined>()
   const [sending, setSending] = useState(false)
   const [stopping, setStopping] = useState(false)
   /** 空白草稿：已点「新建」但尚未发首条消息，列表不出现记录 */
@@ -78,9 +75,27 @@ export function useSessionWorkspace(opts: SessionWorkspaceOptions) {
   const sendOperationRef = useRef(0)
   const sendAdmissionRef = useRef<symbol | null>(null)
   const stopOperationRef = useRef(0)
-  /** 发送「创建自定义 Skill」草稿后，turn.finish 时 diff 并自动选用新 skill */
-  const expectNewDesignSkillRef = useRef(false)
-  const knownDesignSkillIdsRef = useRef<Set<string>>(new Set())
+  const {
+    libraries,
+    selectedLibrary,
+    setSelectedLibrary,
+    designSkills,
+    selectedDesignSkill,
+    setSelectedDesignSkill,
+    refreshDesignSkills,
+    beginDesignSkillAuthoring,
+    cancelDesignSkillAuthoring,
+    reconcileAuthoredDesignSkill,
+    clearSelectedResources,
+  } = useDesignResources({
+    isDemo,
+    currentSession,
+    currentSessionIdRef,
+    sessionLoadGenRef,
+    setCurrentSession,
+    setSessions,
+    showToast,
+  })
 
   const clearWorkspaceView = useCallback(() => {
     agentRef.current.clearCanvas()
@@ -186,56 +201,19 @@ export function useSessionWorkspace(opts: SessionWorkspaceOptions) {
         }
       })
     }
-    if (continued || !expectNewDesignSkillRef.current) return
-    void (async () => {
-      try {
-        const list = await api.listDesignSkills()
-        setDesignSkills(list)
-        if (!expectNewDesignSkillRef.current) {
-          knownDesignSkillIdsRef.current = new Set(list.map(s => s.id))
-          return
-        }
-        expectNewDesignSkillRef.current = false
-        const added = list.filter(
-          (s) => s.source === 'user' && !knownDesignSkillIdsRef.current.has(s.id),
-        )
-        knownDesignSkillIdsRef.current = new Set(list.map(s => s.id))
-        if (added.length === 0 || outcome !== 'ok') return
-        const pick = added[added.length - 1]!
-        if (
-          sessionLoadGenRef.current !== finishGeneration
-          || currentSessionIdRef.current !== finishSessionId
-        ) return
-        setSelectedDesignSkill(pick.id)
-        if (currentSession && !isDemo) {
-          try {
-            const updated = await api.updateSession(currentSession.id, { designSkillId: pick.id })
-            setCurrentSession(prev => prev?.id === updated.id ? updated : prev)
-            setSessions(prev => prev.map(s => s.id === updated.id ? updated : s))
-          } catch (err) {
-            if (currentSessionIdRef.current === finishSessionId) {
-              showToast('error', errorToastMessage(err, '自动选用 Design Skill 失败'))
-            }
-          }
-        }
-        if (currentSessionIdRef.current === finishSessionId) {
-          showToast('success', `已安装「${pick.label || pick.name}」，已为你选用`)
-        }
-      } catch (err) {
-        expectNewDesignSkillRef.current = false
-        if (currentSessionIdRef.current === finishSessionId) {
-          showToast('error', errorToastMessage(err, '刷新 Design Skill 失败'))
-        }
-      }
-    })()
-  }, [currentSession, isDemo, loadRuntimeBootstrap, showToast])
+    reconcileAuthoredDesignSkill({
+      outcome,
+      continued,
+      finishGeneration,
+      finishSessionId,
+    })
+  }, [currentSession?.id, loadRuntimeBootstrap, reconcileAuthoredDesignSkill])
 
   // 初始加载会话 / 设计系统（demo 注入 mock）
   useEffect(() => {
     if (isDemo) {
       const mock = getMockData()
       setSessions(mock.sessions)
-      setLibraries(mock.libraries)
       setSessionsLoading(false)
       if (!isEmptyMode) {
         selectCurrentSession(mock.sessions[0])
@@ -252,49 +230,23 @@ export function useSessionWorkspace(opts: SessionWorkspaceOptions) {
       return
     }
     setSessionsLoading(true)
-    const cancelLoads = [
-      startRetriableLoad({
-        operation: () => api.listSessions(),
-        onSuccess: (list) => {
-          setSessions(list)
-          setSessionsLoading(false)
-        },
-        onFirstFailure: (error) => {
-          setSessionsLoading(false)
-          showToast('error', errorToastMessage(error, '加载会话失败'))
-        },
-        shouldRetry: isTransientInitialLoadFailure,
-      }),
-      startRetriableLoad({
-        operation: () => api.listDesignLibraries(),
-        onSuccess: setLibraries,
-        onFirstFailure: (error) => {
-          showToast('error', errorToastMessage(error, '加载设计系统失败'))
-        },
-        shouldRetry: isTransientInitialLoadFailure,
-      }),
-      startRetriableLoad({
-        operation: () => api.listDesignSkills(),
-        onSuccess: (list) => {
-        setDesignSkills(list)
-        knownDesignSkillIdsRef.current = new Set(list.map(s => s.id))
-        },
-        onFirstFailure: (error) => {
-          showToast('error', errorToastMessage(error, '加载设计 Skill 失败'))
-        },
-        shouldRetry: isTransientInitialLoadFailure,
-      }),
-    ]
-    return () => {
-      for (const cancel of cancelLoads) cancel()
-    }
+    return startRetriableLoad({
+      operation: () => api.listSessions(),
+      onSuccess: (list) => {
+        setSessions(list)
+        setSessionsLoading(false)
+      },
+      onFirstFailure: (error) => {
+        setSessionsLoading(false)
+        showToast('error', errorToastMessage(error, '加载会话失败'))
+      },
+      shouldRetry: isTransientInitialLoadFailure,
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // A bootstrap snapshot and its cursor form the only initial state boundary.
   useEffect(() => {
-    setSelectedLibrary(currentSession?.designLibrary)
-    setSelectedDesignSkill(currentSession?.designSkillId)
     if (!currentSession || isDemo) return
     const sessionId = currentSession.id
     const gen = sessionLoadGenRef.current
@@ -332,47 +284,6 @@ export function useSessionWorkspace(opts: SessionWorkspaceOptions) {
     showToast,
   })
 
-  /** 按会话持久化设计系统选择（无会话时仅记本地，创建会话后写入） */
-  async function handleSelectLibrary(id: string | undefined) {
-    setSelectedLibrary(id)
-    if (!currentSession || isDemo) return
-    const sessionId = currentSession.id
-    try {
-      const updated = await api.updateSession(sessionId, { designLibrary: id ?? null })
-      setCurrentSession(prev => prev?.id === updated.id ? updated : prev)
-      setSessions(prev => prev.map(s => s.id === updated.id ? updated : s))
-    } catch (err) {
-      if (currentSessionIdRef.current === sessionId) {
-        showToast('error', errorToastMessage(err, '保存设计系统失败'))
-      }
-    }
-  }
-
-  async function handleSelectDesignSkill(id: string | undefined) {
-    setSelectedDesignSkill(id)
-    if (!currentSession || isDemo) return
-    const sessionId = currentSession.id
-    try {
-      const updated = await api.updateSession(sessionId, { designSkillId: id ?? null })
-      setCurrentSession(prev => prev?.id === updated.id ? updated : prev)
-      setSessions(prev => prev.map(s => s.id === updated.id ? updated : s))
-    } catch (err) {
-      if (currentSessionIdRef.current === sessionId) {
-        showToast('error', errorToastMessage(err, '保存设计 Skill 失败'))
-      }
-    }
-  }
-
-  async function refreshDesignSkills() {
-    try {
-      const list = await api.listDesignSkills()
-      setDesignSkills(list)
-      knownDesignSkillIdsRef.current = new Set(list.map(s => s.id))
-    } catch (err) {
-      showToast('error', errorToastMessage(err, '刷新设计 Skill 失败'))
-    }
-  }
-
   async function ensureSession(): Promise<ChatSession> {
     if (currentSession) return currentSession
     if (isDemo) throw new Error('Demo mode cannot create sessions')
@@ -396,8 +307,7 @@ export function useSessionWorkspace(opts: SessionWorkspaceOptions) {
     bumpSessionLoadGen()
     setDraftMode(true)
     selectCurrentSession(null)
-    setSelectedLibrary(undefined)
-    setSelectedDesignSkill(undefined)
+    clearSelectedResources()
     setMessages([])
     agentRef.current.setPendingQuestion(null)
     clearWorkspaceView()
@@ -477,7 +387,7 @@ export function useSessionWorkspace(opts: SessionWorkspaceOptions) {
       setSessions(prev => prev.filter(s => s.id !== id))
       if (currentSessionIdRef.current === id) {
         selectCurrentSession(null)
-        setSelectedLibrary(undefined)
+        clearSelectedResources()
         setMessages([])
         clearWorkspaceView()
         window.history.replaceState(null, '', window.location.pathname)
@@ -528,8 +438,7 @@ export function useSessionWorkspace(opts: SessionWorkspaceOptions) {
 
     const isSkillAuthoring = taskKind === 'skill_authoring'
     if (isSkillAuthoring) {
-      knownDesignSkillIdsRef.current = new Set(designSkills.map(s => s.id))
-      expectNewDesignSkillRef.current = true
+      beginDesignSkillAuthoring()
     }
 
     let session: ChatSession | null = null
@@ -570,7 +479,7 @@ export function useSessionWorkspace(opts: SessionWorkspaceOptions) {
     } catch (err) {
       const definitelyRejected = err instanceof ApiError && err.status >= 400 && err.status < 500
       if (!session || definitelyRejected) {
-        if (isSkillAuthoring) expectNewDesignSkillRef.current = false
+        if (isSkillAuthoring) cancelDesignSkillAuthoring()
       } else if (session) {
         void loadRuntimeBootstrap(session.id).catch(() => {})
       }
@@ -656,10 +565,10 @@ export function useSessionWorkspace(opts: SessionWorkspaceOptions) {
     messagesLoading,
     libraries,
     selectedLibrary,
-    setSelectedLibrary: handleSelectLibrary,
+    setSelectedLibrary,
     designSkills,
     selectedDesignSkill,
-    setSelectedDesignSkill: handleSelectDesignSkill,
+    setSelectedDesignSkill,
     refreshDesignSkills,
     sending,
     stopping,
@@ -687,8 +596,4 @@ function isActiveTurnState(state: Turn['state']): boolean {
     || state === 'running'
     || state === 'waiting_for_user'
     || state === 'stopping'
-}
-
-function isTransientInitialLoadFailure(error: unknown): boolean {
-  return !(error instanceof ApiError && error.status >= 400 && error.status < 500)
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DesignSkillInfoListSchema, type DesignSkillInfo } from '@design-agent/shared'
 import {
+  addedUserDesignSkills,
   resolveActiveDesignSkill,
   storedDesignSkillId,
 } from '../src/features/skills/designSkillSelection'
@@ -41,5 +42,16 @@ describe('Design Skill selection', () => {
     ])
 
     expect(parsed.success).toBe(false)
+  })
+
+  it('finds only newly installed user skills', () => {
+    const existing = skill({ id: 'existing', source: 'user' })
+    const added = skill({ id: 'added', source: 'user' })
+    const builtin = skill({ id: 'builtin', source: 'builtin' })
+
+    expect(addedUserDesignSkills(
+      [existing, added, builtin],
+      new Set([existing.id]),
+    )).toEqual([added])
   })
 })

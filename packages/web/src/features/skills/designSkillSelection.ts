@@ -13,3 +13,10 @@ export function resolveActiveDesignSkill(
 export function storedDesignSkillId(skill: DesignSkillInfo | undefined): string | undefined {
   return skill?.isDefault ? undefined : skill?.id
 }
+
+export function addedUserDesignSkills(
+  skills: readonly DesignSkillInfo[],
+  knownIds: ReadonlySet<string>,
+): DesignSkillInfo[] {
+  return skills.filter(skill => skill.source === 'user' && !knownIds.has(skill.id))
+}

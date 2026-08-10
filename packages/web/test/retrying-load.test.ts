@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { startRetriableLoad } from '../src/shared/lib/retry'
+import { ApiError } from '../src/shared/api/client.js'
+import { isTransientInitialLoadFailure } from '../src/app/initial-load-retry.js'
 
 describe('startRetriableLoad', () => {
   afterEach(() => {
@@ -53,5 +55,13 @@ describe('startRetriableLoad', () => {
     resolveOperation('late')
     await Promise.resolve()
     expect(onSuccess).not.toHaveBeenCalled()
+  })
+})
+
+describe('initial load retry policy', () => {
+  it('retries outages but not permanent client failures', () => {
+    expect(isTransientInitialLoadFailure(new Error('offline'))).toBe(true)
+    expect(isTransientInitialLoadFailure(new ApiError(503, 'unavailable'))).toBe(true)
+    expect(isTransientInitialLoadFailure(new ApiError(404, 'missing'))).toBe(false)
   })
 })
