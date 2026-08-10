@@ -3,7 +3,6 @@ import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
   ActiveRunStatusSchema,
-  AgentEventSchema,
   RUNTIME_PROTOCOL_LIMITS,
   TurnIntentSchema,
   type AgentEvent,
@@ -39,11 +38,6 @@ import {
   type AgentTaskSelection,
 } from './agent-task-selection.js'
 import {
-  projectAgentPart,
-  sanitizeAgentEvent,
-} from './runtime-public-projection.js'
-import { normalizeCanvasEvent } from './runtime-canvas-projection.js'
-import {
   ACTIVE_STATES,
   TERMINAL_STATES,
   assertFinishTurnInput,
@@ -61,10 +55,6 @@ import type {
 import {
   toRuntimeTurn,
 } from './runtime-store-projection.js'
-import {
-  assertAgentEventOwnership,
-  byteLengthOfJson,
-} from './runtime-store-policy.js'
 import {
   RuntimeQuestionStore,
   type QuestionStoppingCloseReason,
@@ -89,6 +79,7 @@ import {
   RuntimeDiagnosticStore,
   type RunDiagnosticRecord,
 } from './runtime-diagnostic-store.js'
+import { RuntimeAgentEventStore } from './runtime-agent-event-store.js'
 
 export type { EventCursorStatus } from './runtime-event-store.js'
 export type { AgentTaskContextWindow } from './runtime-turn-store.js'
@@ -100,6 +91,7 @@ export type {
   RuntimeAdmissionErrorCode,
 } from './runtime-turn-admission-store.js'
 export type { RunDiagnosticRecord } from './runtime-diagnostic-store.js'
+export { AgentEventBudgetExceededError } from './runtime-agent-event-store.js'
 
 const DEFAULT_EVENT_RETENTION_COUNT = 10_000
 const DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 5_000
@@ -116,13 +108,6 @@ export interface RuntimeStoreOptions {
   maxAgentEventBytesPerTurn?: number
 }
 
-export class AgentEventBudgetExceededError extends Error {
-  constructor(readonly turnId: string) {
-    super(`Agent event ingress limit exceeded for turn: ${turnId}`)
-    this.name = 'AgentEventBudgetExceededError'
-  }
-}
-
 type ResolvedRuntimeStoreOptions = Required<RuntimeStoreOptions>
 
 export class RuntimeStore {
@@ -137,6 +122,7 @@ export class RuntimeStore {
   private readonly turns: RuntimeTurnStore
   private readonly admissions: RuntimeTurnAdmissionStore
   private readonly diagnostics: RuntimeDiagnosticStore
+  private readonly agentEvents: RuntimeAgentEventStore
 
   constructor(path: string, options: RuntimeStoreOptions = {}) {
     this.options = {
@@ -191,6 +177,16 @@ export class RuntimeStore {
       transaction: (operation) => this.transaction(operation),
       getTurn: (turnId) => this.getTurn(turnId),
       requireTurn: (turnId) => this.requireTurn(turnId),
+      appendEvent: (sessionId, turnId, event) => this.appendEvent(sessionId, turnId, event),
+    })
+    this.agentEvents = new RuntimeAgentEventStore({
+      database: this.database,
+      transaction: (operation) => this.transaction(operation),
+      maxBytesPerTurn: this.options.maxAgentEventBytesPerTurn,
+      turns: this.turns,
+      sessions: this.sessions,
+      messages: this.messages,
+      canvasGenerations: this.canvasGenerations,
       appendEvent: (sessionId, turnId, event) => this.appendEvent(sessionId, turnId, event),
     })
     this.admissions = new RuntimeTurnAdmissionStore({
@@ -427,19 +423,7 @@ export class RuntimeStore {
   }
 
   recordAgentEvent(turnId: string, event: AgentEvent): RuntimeEvent | undefined {
-    return this.transaction(() => {
-      const turn = this.requireTurn(turnId)
-      if (TERMINAL_STATES.includes(turn.state)) return undefined
-      if (!ACTIVE_STATES.includes(turn.state)) {
-        throw new Error(`Turn is not active and cannot accept Agent events: ${turnId}`)
-      }
-      const validatedEvent = AgentEventSchema.parse(sanitizeAgentEvent(event))
-      assertAgentEventOwnership(turn, validatedEvent)
-      this.reserveAgentEvent(turn, byteLengthOfJson(event))
-      const publicEvent = this.applyAgentEvent(turn, validatedEvent)
-      if (!publicEvent) return undefined
-      return this.appendEvent(turn.sessionId, turnId, publicEvent)
-    })
+    return this.agentEvents.record(turnId, event)
   }
 
   openQuestion(
@@ -664,80 +648,6 @@ export class RuntimeStore {
 
   private appendEvent(sessionId: string, turnId: string | null, event: SSEEvent): RuntimeEvent {
     return this.events.append(sessionId, turnId, event)
-  }
-
-  private reserveAgentEvent(turn: RuntimeTurn, bytes: number): void {
-    const reserved = this.database.prepare(`
-      UPDATE turns
-      SET agent_event_bytes = agent_event_bytes + ?
-      WHERE id = ?
-        AND state IN ('starting', 'running', 'waiting_for_user', 'stopping')
-        AND agent_event_bytes + ? <= ?
-    `).run(bytes, turn.id, bytes, this.options.maxAgentEventBytesPerTurn)
-    if (Number(reserved.changes) !== 1) {
-      throw new AgentEventBudgetExceededError(turn.id)
-    }
-  }
-
-  private applyAgentEvent(turn: RuntimeTurn, event: AgentEvent): SSEEvent | undefined {
-    if (event.type === 'run.status') {
-      const snapshot = ActiveRunStatusSchema.parse({
-        turnId: turn.id,
-        updatedAt: Date.now(),
-        status: event.data,
-      })
-      this.database.prepare(`
-        UPDATE turns SET run_status_json = ? WHERE id = ?
-      `).run(JSON.stringify(snapshot), turn.id)
-      return event
-    }
-    if (event.type === 'run.diagnostic') {
-      this.database.prepare(`
-        INSERT INTO run_diagnostics (
-          session_id, turn_id, data_json, occurred_at, trace_id, span_id
-        ) VALUES (?, ?, ?, ?, ?, ?)
-      `).run(
-        turn.sessionId,
-        turn.id,
-        JSON.stringify(event.data),
-        event.data.occurredAt,
-        turn.traceId ?? null,
-        turn.rootSpanId ?? null,
-      )
-      return undefined
-    }
-    if (event.type === 'part.upsert') {
-      const workspacePath = this.requireSessionRecord(turn.sessionId).workspacePath
-      const projected = projectAgentPart(event.data.part, workspacePath)
-      const part = projected.type === 'tool'
-        ? this.messages.reconcileToolPart(turn, projected)
-        : projected
-      this.messages.updateAssistantPart(turn, event.data.messageId, part)
-      return { ...event, data: { ...event.data, part } }
-    }
-    if (event.type === 'part.delta') {
-      this.messages.appendAssistantDelta(
-        turn,
-        event.data.messageId,
-        event.data.partId,
-        event.data.field,
-        event.data.delta,
-      )
-      return event
-    }
-    if (event.type === 'canvas.page_generating') {
-      const frame = this.canvasGenerations.applyFrameEvent(turn, normalizeCanvasEvent(event))
-      return frame ? { type: 'canvas.frame.upsert', data: { frame } } : undefined
-    }
-    if (event.type === 'canvas.page_generated') {
-      const frame = this.canvasGenerations.applyFrameEvent(turn, normalizeCanvasEvent(event))
-      return frame ? { type: 'canvas.frame.upsert', data: { frame } } : undefined
-    }
-    if (event.type === 'error' && event.data.scope === 'tool') {
-      const error = this.messages.applyToolError(turn, event.data.toolUseId, event.data.error)
-      return { ...event, data: { ...event.data, error } }
-    }
-    return event
   }
 
   getCanvasFrame(sessionId: string, frameId: string): CanvasFrame | undefined {
