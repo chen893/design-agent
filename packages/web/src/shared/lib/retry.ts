@@ -1,4 +1,4 @@
-export const DEFAULT_RETRY_BACKOFF = {
+const DEFAULT_RETRY_BACKOFF = {
   baseMs: 1_000,
   maxMs: 10_000,
 } as const

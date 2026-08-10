@@ -88,7 +88,7 @@ export function deriveTasksFromParts(parts: Part[]): DerivedTask[] {
   return tasks.filter((t) => t.status !== 'cancelled')
 }
 
-export function taskProgressSummary(tasks: DerivedTask[]): { done: number; total: number; active?: string } {
+function taskProgressSummary(tasks: DerivedTask[]): { done: number; total: number; active?: string } {
   const total = tasks.length
   const done = tasks.filter((t) => t.status === 'completed').length
   const active = tasks.find((t) => t.status === 'in_progress')?.subject
@@ -174,30 +174,4 @@ function TaskStatusIcon({ status }: { status: DerivedTask['status'] }) {
     return <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin text-[var(--color-text-accent)]" aria-hidden="true" />
   }
   return <Circle size={14} className="mt-0.5 shrink-0 text-[var(--color-text-faint)]" aria-hidden="true" />
-}
-
-/** Compact inline strip shown in the message body (optional summary under timeline) */
-export function TaskProgressStrip({ tasks }: { tasks: DerivedTask[] }) {
-  const { done, total, active } = taskProgressSummary(tasks)
-  if (total === 0) return null
-  return (
-    <div
-      data-component="task-progress-strip"
-      className="mb-2 flex items-center gap-2 rounded-md border border-[var(--color-border-base)]/50 bg-[var(--color-bg-layer-1)]/40 px-2.5 py-1.5 text-[11px] text-[var(--color-text-muted)]"
-    >
-      <ListTodo size={12} className="shrink-0" aria-hidden="true" />
-      <span className="tabular-nums font-medium text-[var(--color-text-base)]">{done}/{total}</span>
-      <span className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--color-bg-layer-2)]">
-        <span
-          className="block h-full rounded-full bg-[var(--color-text-accent)]"
-          style={{ width: `${Math.round((done / total) * 100)}%` }}
-        />
-      </span>
-      {active ? (
-        <span className="max-w-[40%] truncate text-[var(--color-text-faint)]">{active}</span>
-      ) : done === total ? (
-        <span className="text-[var(--color-state-success-fg)]">已完成</span>
-      ) : null}
-    </div>
-  )
 }

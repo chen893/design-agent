@@ -26,7 +26,7 @@ export const TASK_LIST_TOOLS = new Set([
 ])
 
 /** 上下文工具：连续出现时合并为「收集上下文」 */
-export const CONTEXT_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS'])
+const CONTEXT_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS'])
 
 export type ToolFamily = 'context' | 'write' | 'edit' | 'other'
 

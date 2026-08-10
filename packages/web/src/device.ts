@@ -25,29 +25,6 @@ export function toPreviewDevice(dt: DesignDeviceType | undefined): DeviceType {
   return 'desktop'
 }
 
-/** 优先端展示文案 */
-export function primaryDeviceLabel(dt: DesignDeviceType | undefined): string {
-  switch (dt) {
-    case 'mobile':
-      return '移动优先'
-    case 'tablet':
-      return '平板优先'
-    case 'freeSize':
-      return '自定义尺寸'
-    case 'desktop':
-    default:
-      return '桌面优先'
-  }
-}
-
-/** 画布卡片外框尺寸（逻辑像素）：mobile 竖卡，desktop/tablet 横卡 */
-export function cardAspectFor(dt: DesignDeviceType | undefined): { w: number; h: number } {
-  if (dt === 'mobile') return { w: 200, h: 360 }
-  if (dt === 'tablet') return { w: 220, h: 300 }
-  // desktop / freeSize / undefined
-  return { w: 280, h: 180 }
-}
-
 /** 解析预览 iframe 逻辑像素 */
 export function resolvePreviewSize(
   viewport: PreviewViewport,
@@ -79,9 +56,4 @@ export function frameKindFor(
  */
 export function rotateSize(size: { w: number; h: number }): { w: number; h: number } {
   return { w: size.h, h: size.w }
-}
-
-export function parseDesignDeviceType(raw: unknown): DesignDeviceType | undefined {
-  if (raw === 'desktop' || raw === 'tablet' || raw === 'mobile' || raw === 'freeSize') return raw
-  return undefined
 }
