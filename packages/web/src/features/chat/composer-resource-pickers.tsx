@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown, Loader2, Palette, Plus, Sparkles, X } from 'lucide-react'
 import type { DesignLibrary, DesignSkillInfo } from '../../types.js'
@@ -6,11 +6,10 @@ import {
   resolveActiveDesignSkill,
   storedDesignSkillId,
 } from '../skills/designSkillSelection.js'
-
-interface MenuPosition {
-  bottom: number
-  left: number
-}
+import {
+  useAnchoredMenuPosition,
+  type MenuPosition,
+} from './use-anchored-menu-position.js'
 
 function LibraryPreviewPane({
   libraries,
@@ -154,8 +153,7 @@ export function DesignSkillChip({
   const activeId = active?.id
   const isDefault = active?.isDefault ?? true
   const [open, setOpen] = useState(false)
-  const triggerRef = useRef<HTMLButtonElement>(null)
-  const [menuPosition, setMenuPosition] = useState<MenuPosition | null>(null)
+  const { triggerRef, menuPosition } = useAnchoredMenuPosition(open)
 
   const builtins = useMemo(
     () => skills.filter((skill) => skill.source === 'builtin'),
@@ -168,30 +166,6 @@ export function DesignSkillChip({
   const triggerLabel = isDefault
     ? '设计 Skill'
     : (active?.label || active?.version || active?.name || '设计 Skill')
-
-  const updateMenuPosition = useCallback(() => {
-    const trigger = triggerRef.current
-    if (!trigger) return
-    const rect = trigger.getBoundingClientRect()
-    setMenuPosition({
-      bottom: window.innerHeight - rect.top + 8,
-      left: rect.left,
-    })
-  }, [])
-
-  useLayoutEffect(() => {
-    if (!open) {
-      setMenuPosition(null)
-      return
-    }
-    updateMenuPosition()
-    window.addEventListener('resize', updateMenuPosition)
-    window.addEventListener('scroll', updateMenuPosition, true)
-    return () => {
-      window.removeEventListener('resize', updateMenuPosition)
-      window.removeEventListener('scroll', updateMenuPosition, true)
-    }
-  }, [open, updateMenuPosition])
 
   useEffect(() => {
     if (!open) return
@@ -210,7 +184,7 @@ export function DesignSkillChip({
       document.removeEventListener('mousedown', handlePointerDown)
       document.removeEventListener('keydown', handleKeyDown)
     }
-  }, [open])
+  }, [open, triggerRef])
 
   function pick(id: string) {
     const skill = skills.find((candidate) => candidate.id === id)
@@ -328,8 +302,7 @@ export function ResourcePackPicker({
   onSelect: (id: string | undefined) => void
 }) {
   const [hoveredId, setHoveredId] = useState<string | undefined>()
-  const triggerRef = useRef<HTMLButtonElement>(null)
-  const [menuPosition, setMenuPosition] = useState<MenuPosition | null>(null)
+  const { triggerRef, menuPosition } = useAnchoredMenuPosition(open)
   const [warmIds, setWarmIds] = useState<string[]>([])
   const selected = libraries.find((library) => library.id === selectedLibrary)
 
@@ -341,30 +314,9 @@ export function ResourcePackPicker({
     })
   }, [])
 
-  const updateMenuPosition = useCallback(() => {
-    const trigger = triggerRef.current
-    if (!trigger) return
-    const rect = trigger.getBoundingClientRect()
-    setMenuPosition({
-      bottom: window.innerHeight - rect.top + 8,
-      left: rect.left,
-    })
-  }, [])
-
-  useLayoutEffect(() => {
-    if (!open) {
-      setMenuPosition(null)
-      setHoveredId(undefined)
-      return
-    }
-    updateMenuPosition()
-    window.addEventListener('resize', updateMenuPosition)
-    window.addEventListener('scroll', updateMenuPosition, true)
-    return () => {
-      window.removeEventListener('resize', updateMenuPosition)
-      window.removeEventListener('scroll', updateMenuPosition, true)
-    }
-  }, [open, updateMenuPosition])
+  useEffect(() => {
+    if (!open) setHoveredId(undefined)
+  }, [open])
 
   useEffect(() => {
     if (!open) return
