@@ -11,13 +11,14 @@ import { useSessionRoute } from '../shared/hooks/useSessionRoute'
 import { EmptyState } from '../shared/ui/EmptyState'
 import { errorToastMessage } from '../shared/lib/errors'
 import { useSessionWorkspace, type SessionAgentApi } from './useSessionWorkspace'
+import { canvasSelectionItems, selectedCanvasAttachments } from './canvas-selection.js'
 import type { Part } from '../types'
 import type {
   CanvasHistoryState,
   CanvasMutationCommand,
   CanvasOperationResult,
 } from '@design-agent/shared'
-import type { CanvasAttachment, CanvasFrame, CanvasSection } from '../types'
+import type { CanvasAttachment } from '../types'
 
 const ConfirmDialog = lazy(async () => {
   const module = await import('../shared/ui/ConfirmDialog.js')
@@ -85,54 +86,6 @@ function loadPersisted(key: string, fallback: boolean): boolean {
     if (v === '0') return false
   } catch { /* ignore */ }
   return fallback
-}
-
-function selectedCanvasAttachments(
-  frames: readonly CanvasFrame[],
-  sections: readonly CanvasSection[],
-  selectedFrameIds: ReadonlySet<string>,
-  selectedSectionIds: ReadonlySet<string>,
-): CanvasAttachment[] {
-  const sectionAttachments = sections.flatMap((section): CanvasAttachment[] => {
-    if (!selectedSectionIds.has(section.sectionId)) return []
-    const members = frames.filter((frame) => (
-      frame.sectionId === section.sectionId && frame.status !== 'archived'
-    ))
-    const doneMembers = members.filter(
-      (frame): frame is Extract<CanvasFrame, { status: 'done' }> => frame.status === 'done',
-    )
-    if (members.length === 0 || doneMembers.length !== members.length) return []
-    return [{
-      kind: 'canvas_section',
-      sectionId: section.sectionId,
-      members: doneMembers.map((frame) => ({
-        frameId: frame.frameId,
-        snapshotRevision: frame.snapshotRevision,
-      })),
-    }]
-  })
-  const frameAttachments = frames.flatMap((frame): CanvasAttachment[] => {
-    if (!selectedFrameIds.has(frame.frameId)) return []
-    if (frame.sectionId && selectedSectionIds.has(frame.sectionId)) return []
-    if (frame.status === 'done') {
-      return [{
-        kind: 'canvas_frame',
-        frameId: frame.frameId,
-        snapshotRevision: frame.snapshotRevision,
-        ...(frame.sectionId ? { sectionId: frame.sectionId } : {}),
-      }]
-    }
-    if (frame.generationId && frame.status === 'generating') {
-      return [{
-        kind: 'canvas_frame',
-        frameId: frame.frameId,
-        producingGenerationId: frame.generationId,
-        ...(frame.sectionId ? { sectionId: frame.sectionId } : {}),
-      }]
-    }
-    return []
-  })
-  return [...sectionAttachments, ...frameAttachments]
 }
 
 type ColorScheme = 'light' | 'dark'
@@ -382,23 +335,11 @@ export default function App() {
   ), [agent.canvasFrames, agent.canvasSections, selectedFrameIds, selectedSectionIds])
   canvasAttachmentsRef.current = canvasAttachments
 
-  const canvasSelection = useMemo<CanvasSelectionItem[]>(() => {
-    const frameTitles = new Map(agent.canvasFrames.map((frame) => [frame.frameId, frame.title]))
-    const sectionTitles = new Map(
-      agent.canvasSections.map((section) => [section.sectionId, section.title]),
-    )
-    return canvasAttachments.map((attachment) => attachment.kind === 'canvas_section'
-      ? {
-          kind: 'section',
-          id: attachment.sectionId,
-          title: sectionTitles.get(attachment.sectionId) ?? 'Section',
-        }
-      : {
-          kind: 'frame',
-          id: attachment.frameId,
-          title: frameTitles.get(attachment.frameId) ?? 'Frame',
-        })
-  }, [agent.canvasFrames, agent.canvasSections, canvasAttachments])
+  const canvasSelection = useMemo<CanvasSelectionItem[]>(() => canvasSelectionItems(
+    canvasAttachments,
+    agent.canvasFrames,
+    agent.canvasSections,
+  ), [agent.canvasFrames, agent.canvasSections, canvasAttachments])
 
   const removeCanvasSelection = useCallback((selection: CanvasSelectionItem) => {
     if (selection.kind === 'section') {
