@@ -4,7 +4,6 @@ import { Sidebar } from './Sidebar'
 import { TopBar } from './TopBar'
 import { Toast } from './Toast'
 import { Workspace, type CanvasSelectionItem } from '../features/chat/Workspace'
-import { PreviewCanvas } from '../features/canvas/PreviewCanvas'
 import { CREATE_DESIGN_SKILL_DRAFT } from '../features/skills/createSkillDraft'
 import { useAgentEvents } from '../features/chat/useAgentEvents'
 import { deriveTasksFromParts } from '../features/chat/TaskProgress'
@@ -23,6 +22,10 @@ import type { CanvasAttachment, CanvasFrame, CanvasSection } from '../types'
 const ConfirmDialog = lazy(async () => {
   const module = await import('../shared/ui/ConfirmDialog.js')
   return { default: module.ConfirmDialog }
+})
+const PreviewCanvas = lazy(async () => {
+  const module = await import('../features/canvas/PreviewCanvas.js')
+  return { default: module.PreviewCanvas }
 })
 const SettingsPage = lazy(async () => {
   const module = await import('../features/settings/SettingsPage.js')
@@ -173,6 +176,9 @@ export default function App() {
   // 桌面三栏：左/右栏可收起，右栏宽度可拖拽；状态持久化到 localStorage
   const [leftPanelOpen, setLeftPanelOpen] = useState(() => loadPersisted(PANEL_STORAGE_KEYS.leftOpen, true))
   const [rightPanelOpen, setRightPanelOpen] = useState(() => loadPersisted(PANEL_STORAGE_KEYS.rightOpen, false))
+  const [canvasPanelLoaded, setCanvasPanelLoaded] = useState(() => (
+    desktopLayout ? rightPanelOpen : mobileCanvasOpen
+  ))
   const [selectedFrameIds, setSelectedFrameIds] = useState<ReadonlySet<string>>(() => new Set())
   const [selectedSectionIds, setSelectedSectionIds] = useState<ReadonlySet<string>>(() => new Set())
   const [canvasHistory, setCanvasHistory] = useState<CanvasHistoryState>({
@@ -214,6 +220,11 @@ export default function App() {
     media.addEventListener('change', update)
     return () => media.removeEventListener('change', update)
   }, [])
+
+  const canvasPanelVisible = desktopLayout ? rightPanelOpen : mobileCanvasOpen
+  useEffect(() => {
+    if (canvasPanelVisible) setCanvasPanelLoaded(true)
+  }, [canvasPanelVisible])
 
   const toggleTheme = useCallback(() => {
     setScheme(prev => prev === 'dark' ? 'light' : 'dark')
@@ -728,22 +739,26 @@ export default function App() {
           `}
           style={{ '--right-panel-width': `${rightPanelWidth}px` } as React.CSSProperties}
         >
-          <PreviewCanvas
-            frames={agent.canvasFrames}
-            sections={agent.canvasSections}
-            generations={agent.canvasGenerations}
-            selectedFrameIds={selectedFrameIds}
-            selectedSectionIds={selectedSectionIds}
-            history={canvasHistory}
-            onSelectionChange={setSelectedFrameIds}
-            onSectionSelectionChange={setSelectedSectionIds}
-            onCommand={handleCanvasCommand}
-            onHistory={handleCanvasHistory}
-            isRunning={isRunning}
-            focused={canvasFocused}
-            onFocusedChange={handleCanvasFocusChange}
-            onCloseMobile={() => setMobileCanvasOpen(false)}
-          />
+          {canvasPanelLoaded || canvasPanelVisible ? (
+            <Suspense fallback={null}>
+              <PreviewCanvas
+                frames={agent.canvasFrames}
+                sections={agent.canvasSections}
+                generations={agent.canvasGenerations}
+                selectedFrameIds={selectedFrameIds}
+                selectedSectionIds={selectedSectionIds}
+                history={canvasHistory}
+                onSelectionChange={setSelectedFrameIds}
+                onSectionSelectionChange={setSelectedSectionIds}
+                onCommand={handleCanvasCommand}
+                onHistory={handleCanvasHistory}
+                isRunning={isRunning}
+                focused={canvasFocused}
+                onFocusedChange={handleCanvasFocusChange}
+                onCloseMobile={() => setMobileCanvasOpen(false)}
+              />
+            </Suspense>
+          ) : null}
         </div>
       </div>
 

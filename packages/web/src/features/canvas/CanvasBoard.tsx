@@ -1,29 +1,12 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react'
-import { createPortal } from 'react-dom'
-import {
-  Copy,
-  Focus,
-  Group,
-  Maximize2,
-  Minus,
-  Pencil,
-  Plus,
-  Redo2,
-  Scan,
-  Trash2,
-  Undo2,
-  Ungroup,
-} from 'lucide-react'
 import {
   CANVAS_LAYOUT,
-  RUNTIME_PROTOCOL_LIMITS,
   type CanvasHistoryState,
   type CanvasMutationCommand,
   type CanvasObjectPosition,
@@ -31,7 +14,6 @@ import {
   type CanvasOperationResult,
 } from '@design-agent/shared'
 import type { CanvasFrame, CanvasSection } from '../../types'
-import { activateBodyModal, trapModalTab } from '../../shared/ui/modalFocus'
 import {
   canvasContentBounds,
   frameRect,
@@ -42,7 +24,19 @@ import {
   type CanvasRect,
 } from './canvasGeometry'
 import { usePanZoom } from './usePanZoom'
+import {
+  CanvasContextMenu,
+  CanvasDeleteDialog,
+  CanvasSelectionToolbar,
+  CanvasZoomToolbar,
+} from './canvas-board-controls.js'
 import { CanvasFrameCard } from './canvas-frame-card.js'
+import {
+  frameObjectRef,
+  sectionObjectRef,
+  selectionObjectRefs,
+} from './canvas-object-refs.js'
+import { CanvasSectionCard } from './canvas-section-card.js'
 
 interface Props {
   frames: CanvasFrame[]
@@ -82,13 +76,7 @@ interface Marquee {
   baseFrameIds: ReadonlySet<string>
 }
 
-interface ContextMenuState {
-  x: number
-  y: number
-}
-
 const DRAG_THRESHOLD_PX = 3
-const CONTEXT_MENU_VIEWPORT_GUTTER_PX = 8
 const NEW_BATCH_FOCUS_MAX_ZOOM = 0.8
 const FOCUS_MODE_MAX_ZOOM = 0.9
 const USER_FOCUS_MAX_ZOOM = 1
@@ -127,7 +115,7 @@ export function CanvasBoard({
   const [marqueeRect, setMarqueeRect] = useState<CanvasRect | null>(null)
   const [localFramePositions, setLocalFramePositions] = useState<Map<string, { x: number; y: number }>>(new Map())
   const [localSectionPositions, setLocalSectionPositions] = useState<Map<string, { x: number; y: number }>>(new Map())
-  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [renamingSectionId, setRenamingSectionId] = useState<string | null>(null)
@@ -627,6 +615,28 @@ export function CanvasBoard({
     selectedFrameIds,
   ])
 
+  const selectSection = useCallback((sectionId: string, additive: boolean) => {
+    markUserInteraction()
+    const next = additive ? new Set(selectedSectionIds) : new Set<string>()
+    if (additive && next.has(sectionId)) next.delete(sectionId)
+    else next.add(sectionId)
+    if (!additive) onSelectionChange(new Set())
+    onSectionSelectionChange(next)
+  }, [
+    markUserInteraction,
+    onSectionSelectionChange,
+    onSelectionChange,
+    selectedSectionIds,
+  ])
+
+  const startSectionRename = useCallback((sectionId: string) => {
+    setRenamingSectionId(sectionId)
+  }, [])
+
+  const cancelSectionRename = useCallback(() => {
+    setRenamingSectionId(null)
+  }, [])
+
   const confirmArchive = useCallback(() => {
     setDeleteDialogOpen(false)
     if (!archivable) return
@@ -673,77 +683,21 @@ export function CanvasBoard({
           className="absolute left-0 top-0 origin-top-left will-change-transform"
           style={{ transform: panZoom.transform }}
         >
-          {sections.map((section) => {
-            const position = localSectionPositions.get(section.sectionId) ?? section
-            const selected = selectedSectionIds.has(section.sectionId)
-            return (
-              <div
-                key={section.sectionId}
-                data-canvas-object="section"
-                onContextMenu={(event) => selectForContextMenu('section', section.sectionId, event)}
-                className={`absolute border bg-[var(--alpha-dark-2)] ${
-                  selected
-                    ? 'border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/25'
-                    : 'border-dashed border-[var(--color-border-base)] hover:border-[var(--color-text-faint)]'
-                }`}
-                style={{
-                  left: position.x,
-                  top: position.y,
-                  width: section.width,
-                  height: section.height,
-                }}
-              >
-                <button
-                  type="button"
-                  aria-pressed={selected}
-                  aria-label={`${section.title}${selected ? '，已选择' : ''}`}
-                  onPointerDown={(event) => startObjectDrag('section', section.sectionId, event)}
-                  onKeyDown={(event) => {
-                    if (event.key !== ' ' && event.key !== 'Enter') return
-                    event.preventDefault()
-                    event.stopPropagation()
-                    panZoom.markUserInteraction()
-                    const additive = event.shiftKey || event.metaKey || event.ctrlKey
-                    const next = additive ? new Set(selectedSectionIds) : new Set<string>()
-                    if (additive && next.has(section.sectionId)) next.delete(section.sectionId)
-                    else next.add(section.sectionId)
-                    if (!additive) onSelectionChange(new Set())
-                    onSectionSelectionChange(next)
-                  }}
-                  className="absolute inset-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-border-focus)]"
-                />
-                <div className="absolute -top-8 left-0 z-10 flex h-7 max-w-full items-center gap-1.5">
-                  {renamingSectionId === section.sectionId ? (
-                    <SectionTitleInput
-                      section={section}
-                      onCommit={(title) => renameSection(section, title)}
-                      onCancel={() => setRenamingSectionId(null)}
-                    />
-                  ) : (
-                    <>
-                      <Group size={12} className="shrink-0 text-[var(--color-text-faint)]" aria-hidden="true" />
-                      <span className="truncate text-[12px] font-medium text-[var(--color-text-muted)]">{section.title}</span>
-                      {selected ? (
-                        <button
-                          type="button"
-                          title="重命名分组"
-                          aria-label="重命名分组"
-                          onPointerDown={(event) => event.stopPropagation()}
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            setRenamingSectionId(section.sectionId)
-                          }}
-                          className="flex h-6 w-6 items-center justify-center text-[var(--color-text-faint)] hover:bg-[var(--alpha-dark-4)] hover:text-[var(--color-text-base)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
-                        >
-                          <Pencil size={11} aria-hidden="true" />
-                        </button>
-                      ) : null}
-                    </>
-                  )}
-                </div>
-              </div>
-            )
-          })}
+          {sections.map((section) => (
+            <CanvasSectionCard
+              key={section.sectionId}
+              section={section}
+              position={localSectionPositions.get(section.sectionId)}
+              selected={selectedSectionIds.has(section.sectionId)}
+              renaming={renamingSectionId === section.sectionId}
+              onPointerDown={startObjectDrag}
+              onContextMenu={selectForContextMenu}
+              onSelect={selectSection}
+              onRenameStart={startSectionRename}
+              onRenameCancel={cancelSectionRename}
+              onRename={renameSection}
+            />
+          ))}
 
           {frames.map((frame) => (
             <CanvasFrameCard
@@ -775,7 +729,7 @@ export function CanvasBoard({
       </div>
 
       {selectedObjects.length > 0 ? (
-        <SelectionToolbar
+        <CanvasSelectionToolbar
           count={selectedObjects.length}
           busy={busy}
           previewable={Boolean(previewableFrame)}
@@ -792,7 +746,7 @@ export function CanvasBoard({
         />
       ) : null}
 
-      <ZoomToolbar
+      <CanvasZoomToolbar
         zoom={panZoom.viewport.zoom}
         onZoomIn={panZoom.zoomIn}
         onZoomOut={panZoom.zoomOut}
@@ -806,7 +760,7 @@ export function CanvasBoard({
         onRedo={() => void performHistory('redo')}
       />
 
-      {contextMenu ? createPortal(
+      {contextMenu ? (
         <CanvasContextMenu
           position={contextMenu}
           onClose={() => {
@@ -829,297 +783,15 @@ export function CanvasBoard({
             setContextMenu(null)
             setDeleteDialogOpen(true)
           }}
-        />,
-        document.body,
+        />
       ) : null}
 
-      {deleteDialogOpen ? createPortal(
-        <DeleteCanvasObjectsDialog
-          count={selectedObjects.length}
-          onCancel={() => setDeleteDialogOpen(false)}
-          onConfirm={confirmArchive}
-        />,
-        document.body,
-      ) : null}
+      <CanvasDeleteDialog
+        open={deleteDialogOpen}
+        count={selectedObjects.length}
+        onCancel={() => setDeleteDialogOpen(false)}
+        onConfirm={confirmArchive}
+      />
     </div>
   )
-}
-
-function SelectionToolbar({
-  count,
-  busy,
-  previewable,
-  duplicable,
-  groupable,
-  ungroupable,
-  archivable,
-  onPreview,
-  onDuplicate,
-  onGroup,
-  onUngroup,
-  onArchive,
-  onFocus,
-}: {
-  count: number
-  busy: boolean
-  previewable: boolean
-  duplicable: boolean
-  groupable: boolean
-  ungroupable: boolean
-  archivable: boolean
-  onPreview: () => void
-  onDuplicate: () => void
-  onGroup: () => void
-  onUngroup: () => void
-  onArchive: () => void
-  onFocus: () => void
-}) {
-  return (
-    <div className="absolute left-1/2 top-3 z-30 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center overflow-x-auto overscroll-contain border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-overlay)]" role="toolbar" aria-label="画布对象操作">
-      <span className="min-w-14 border-r border-[var(--color-border-base)] px-2 text-center text-[10px] tabular-nums text-[var(--color-text-faint)]">已选 {count}</span>
-      <ToolbarButton label="交互预览" disabled={!previewable || busy} onClick={onPreview}><Maximize2 size={14} /></ToolbarButton>
-      <ToolbarButton label="聚焦选择 (⇧2)" disabled={busy} onClick={onFocus}><Focus size={14} /></ToolbarButton>
-      <ToolbarButton label="复制 (⌘D)" disabled={!duplicable || busy} onClick={onDuplicate}><Copy size={14} /></ToolbarButton>
-      <ToolbarButton label="编组 (⌘G)" disabled={!groupable || busy} onClick={onGroup}><Group size={14} /></ToolbarButton>
-      <ToolbarButton label="取消编组 (⇧⌘G)" disabled={!ungroupable || busy} onClick={onUngroup}><Ungroup size={14} /></ToolbarButton>
-      <ToolbarButton label="移出画布 (Delete)" disabled={!archivable || busy} danger onClick={onArchive}><Trash2 size={14} /></ToolbarButton>
-    </div>
-  )
-}
-
-function ZoomToolbar({
-  zoom,
-  history,
-  busy,
-  onZoomIn,
-  onZoomOut,
-  onReset,
-  onFitAll,
-  onFocusSelection,
-  onUndo,
-  onRedo,
-  canFocusSelection,
-}: {
-  zoom: number
-  history: CanvasHistoryState
-  busy: boolean
-  onZoomIn: () => void
-  onZoomOut: () => void
-  onReset: () => void
-  onFitAll: () => void
-  onFocusSelection: () => void
-  onUndo: () => void
-  onRedo: () => void
-  canFocusSelection: boolean
-}) {
-  return (
-    <div className="absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 z-20 flex max-w-[calc(100%-32px)] items-center overflow-x-auto overscroll-contain border border-[var(--color-border-base)] bg-[var(--color-bg-base)] shadow-[var(--elevation-raised)]" role="group" aria-label="画布视图">
-      <ToolbarButton label="撤销 (⌘Z)" disabled={!history.canUndo || busy} onClick={onUndo}><Undo2 size={14} /></ToolbarButton>
-      <ToolbarButton label="重做 (⇧⌘Z)" disabled={!history.canRedo || busy} onClick={onRedo}><Redo2 size={14} /></ToolbarButton>
-      <span className="h-5 w-px bg-[var(--color-border-base)]" aria-hidden="true" />
-      <ToolbarButton label="缩小" onClick={onZoomOut}><Minus size={14} /></ToolbarButton>
-      <button type="button" title="恢复 100%" onClick={onReset} className="h-9 min-w-14 border-x border-[var(--color-border-base)] px-2 text-[11px] tabular-nums text-[var(--color-text-muted)] hover:bg-[var(--alpha-dark-4)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]">{Math.round(zoom * 100)}%</button>
-      <ToolbarButton label="放大" onClick={onZoomIn}><Plus size={14} /></ToolbarButton>
-      <span className="h-5 w-px bg-[var(--color-border-base)]" aria-hidden="true" />
-      <ToolbarButton label="适配全部 (⇧1)" onClick={onFitAll}><Scan size={14} /></ToolbarButton>
-      <ToolbarButton label="聚焦选择 (⇧2)" disabled={!canFocusSelection} onClick={onFocusSelection}><Focus size={14} /></ToolbarButton>
-    </div>
-  )
-}
-
-function CanvasContextMenu({ position, previewable, duplicable, groupable, ungroupable, archivable, onPreview, onDuplicate, onGroup, onUngroup, onArchive, onClose }: {
-  position: ContextMenuState
-  previewable: boolean
-  duplicable: boolean
-  groupable: boolean
-  ungroupable: boolean
-  archivable: boolean
-  onPreview: () => void
-  onDuplicate: () => void
-  onGroup: () => void
-  onUngroup: () => void
-  onArchive: () => void
-  onClose: () => void
-}) {
-  const menuRef = useRef<HTMLDivElement | null>(null)
-  const [renderPosition, setRenderPosition] = useState(position)
-  useLayoutEffect(() => {
-    const menu = menuRef.current
-    if (!menu) return
-    const rect = menu.getBoundingClientRect()
-    setRenderPosition({
-      x: clampMenuAxis(
-        position.x,
-        window.innerWidth - rect.width - CONTEXT_MENU_VIEWPORT_GUTTER_PX,
-      ),
-      y: clampMenuAxis(
-        position.y,
-        window.innerHeight - rect.height - CONTEXT_MENU_VIEWPORT_GUTTER_PX,
-      ),
-    })
-  }, [position])
-  useEffect(() => {
-    const firstItem = menuItems(menuRef.current)[0]
-    requestAnimationFrame(() => firstItem?.focus({ preventScroll: true }))
-  }, [])
-
-  return (
-    <div
-      ref={menuRef}
-      role="menu"
-      aria-label="画布对象菜单"
-      className="fixed z-50 w-44 border border-[var(--color-border-base)] bg-[var(--color-bg-base)] p-1 shadow-[var(--elevation-overlay)]"
-      style={{ left: renderPosition.x, top: renderPosition.y }}
-      onKeyDown={(event) => {
-        const items = menuItems(event.currentTarget)
-        const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement)
-        if (event.key === 'Escape') {
-          event.preventDefault()
-          event.stopPropagation()
-          onClose()
-          return
-        }
-        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) || items.length === 0) return
-        event.preventDefault()
-        event.stopPropagation()
-        const nextIndex = event.key === 'Home' ? 0
-          : event.key === 'End' ? items.length - 1
-            : event.key === 'ArrowDown' ? (currentIndex + 1 + items.length) % items.length
-              : (currentIndex - 1 + items.length) % items.length
-        items[nextIndex]?.focus({ preventScroll: true })
-      }}
-    >
-      <ContextItem label="交互预览" shortcut="Enter" disabled={!previewable} onClick={onPreview}><Maximize2 size={13} /></ContextItem>
-      <ContextItem label="复制" shortcut="⌘D" disabled={!duplicable} onClick={onDuplicate}><Copy size={13} /></ContextItem>
-      <ContextItem label="编组" shortcut="⌘G" disabled={!groupable} onClick={onGroup}><Group size={13} /></ContextItem>
-      <ContextItem label="取消编组" shortcut="⇧⌘G" disabled={!ungroupable} onClick={onUngroup}><Ungroup size={13} /></ContextItem>
-      <div className="my-1 h-px bg-[var(--color-border-base)]" />
-      <ContextItem label="移出画布" shortcut="⌫" disabled={!archivable} danger onClick={onArchive}><Trash2 size={13} /></ContextItem>
-    </div>
-  )
-}
-
-function ContextItem({ label, shortcut, disabled, danger = false, onClick, children }: {
-  label: string
-  shortcut: string
-  disabled: boolean
-  danger?: boolean
-  onClick: () => void
-  children: React.ReactNode
-}) {
-  return (
-    <button type="button" role="menuitem" disabled={disabled} onClick={onClick} className={`flex h-8 w-full items-center gap-2 px-2 text-left text-[12px] disabled:opacity-35 ${danger ? 'text-[var(--color-state-danger-fg)]' : 'text-[var(--color-text-base)]'} hover:bg-[var(--alpha-dark-4)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]`}>
-      <span aria-hidden="true">{children}</span>
-      <span className="flex-1">{label}</span>
-      <span className="text-[10px] text-[var(--color-text-faint)]">{shortcut}</span>
-    </button>
-  )
-}
-
-function ToolbarButton({ label, disabled = false, danger = false, onClick, children }: {
-  label: string
-  disabled?: boolean
-  danger?: boolean
-  onClick: () => void
-  children: React.ReactNode
-}) {
-  return (
-    <button type="button" title={label} aria-label={label} disabled={disabled} onClick={onClick} className={`flex h-9 w-9 items-center justify-center transition-colors disabled:opacity-30 ${danger ? 'text-[var(--color-state-danger-fg)]' : 'text-[var(--color-text-faint)]'} hover:bg-[var(--alpha-dark-4)] hover:text-[var(--color-text-base)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]`}>
-      <span aria-hidden="true">{children}</span>
-    </button>
-  )
-}
-
-function SectionTitleInput({ section, onCommit, onCancel }: {
-  section: CanvasSection
-  onCommit: (title: string) => void
-  onCancel: () => void
-}) {
-  const [title, setTitle] = useState(section.title)
-  const inputRef = useRef<HTMLInputElement | null>(null)
-  useEffect(() => {
-    if (window.matchMedia('(pointer: fine)').matches) {
-      inputRef.current?.focus({ preventScroll: true })
-      inputRef.current?.select()
-    }
-  }, [])
-  return (
-    <input
-      ref={inputRef}
-      name="section-title"
-      aria-label="分组名称"
-      autoComplete="off"
-      maxLength={RUNTIME_PROTOCOL_LIMITS.canvasTitleCharacters}
-      value={title}
-      onChange={(event) => setTitle(event.target.value)}
-      onPointerDown={(event) => event.stopPropagation()}
-      onBlur={() => onCommit(title)}
-      onKeyDown={(event) => {
-        event.stopPropagation()
-        if (event.key === 'Enter') onCommit(title)
-        if (event.key === 'Escape') onCancel()
-      }}
-      className="h-7 w-48 border border-[var(--color-border-focus)] bg-[var(--color-bg-base)] px-2 text-[12px] text-[var(--color-text-base)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
-    />
-  )
-}
-
-function DeleteCanvasObjectsDialog({ count, onCancel, onConfirm }: {
-  count: number
-  onCancel: () => void
-  onConfirm: () => void
-}) {
-  const ref = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
-    const dialog = ref.current
-    if (!dialog) return
-    return activateBodyModal(dialog)
-  }, [])
-  return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center overscroll-contain bg-[var(--alpha-dark-30)] p-[max(1rem,env(safe-area-inset-bottom))]" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel() }}>
-      <div ref={ref} role="alertdialog" aria-modal="true" aria-labelledby="canvas-delete-title" aria-describedby="canvas-delete-description" tabIndex={-1} onKeyDown={(event) => { if (event.key === 'Escape') onCancel(); trapModalTab(event.nativeEvent, event.currentTarget) }} className="w-full max-w-sm border border-[var(--color-border-base)] bg-[var(--color-bg-base)] p-5 shadow-[var(--elevation-overlay)]">
-        <h2 id="canvas-delete-title" className="text-[15px] font-semibold text-[var(--color-text-base)]">将 {count} 个对象移出画布？</h2>
-        <p id="canvas-delete-description" className="mt-2 text-[12px] leading-5 text-[var(--color-text-muted)]">设计稿快照不会被覆盖，可使用撤销恢复此次操作。</p>
-        <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={onCancel} className="h-9 border border-[var(--color-border-base)] px-3 text-[12px] text-[var(--color-text-base)] hover:bg-[var(--alpha-dark-4)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]">取消</button>
-          <button type="button" onClick={onConfirm} className="h-9 bg-[var(--color-state-danger-fg)] px-3 text-[12px] font-medium text-white hover:opacity-90 focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]">移出画布</button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function selectionObjectRefs(
-  frames: readonly CanvasFrame[],
-  sections: readonly CanvasSection[],
-  selectedFrameIds: ReadonlySet<string>,
-  selectedSectionIds: ReadonlySet<string>,
-): CanvasObjectRef[] {
-  return [
-    ...frames.filter((frame) => (
-      selectedFrameIds.has(frame.frameId)
-      && (!frame.sectionId || !selectedSectionIds.has(frame.sectionId))
-    )).map(frameObjectRef),
-    ...sections.filter((section) => selectedSectionIds.has(section.sectionId)).map(sectionObjectRef),
-  ]
-}
-
-function frameObjectRef(frame: CanvasFrame) {
-  return { kind: 'frame' as const, id: frame.frameId, updatedAt: frame.updatedAt }
-}
-
-function sectionObjectRef(section: CanvasSection) {
-  return { kind: 'section' as const, id: section.sectionId, updatedAt: section.updatedAt }
-}
-
-function clampMenuAxis(value: number, maximum: number): number {
-  return Math.max(
-    CONTEXT_MENU_VIEWPORT_GUTTER_PX,
-    Math.min(value, maximum),
-  )
-}
-
-function menuItems(root: HTMLElement | null): HTMLButtonElement[] {
-  if (!root) return []
-  return [...root.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)')]
 }
