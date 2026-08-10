@@ -1,7 +1,7 @@
 import { memo, useMemo } from 'react'
 import type { MessageOutcome, Part } from '../../../types'
 import { buildBlocks, hasConclusionText } from './buildBlocks'
-import { MarkdownBody } from '../MarkdownBody'
+import { AsyncMarkdownBody } from '../AsyncMarkdownBody.js'
 import { splitTaskActivity } from './splitTaskActivity'
 import { TaskActivityCard } from './TaskActivityCard'
 import type { Block } from './types'
@@ -95,7 +95,7 @@ function ContentBlock({
   if (block.kind === 'text') {
     return (
       <div data-component="text-part" className="my-1.5">
-        <MarkdownBody text={block.text} />
+        <AsyncMarkdownBody text={block.text} />
         {showCursor && (
           <span className="stream-caret" aria-hidden />
         )}

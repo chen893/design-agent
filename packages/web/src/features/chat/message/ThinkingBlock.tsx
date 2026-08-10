@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Brain, ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
-import { MarkdownBody } from '../MarkdownBody'
+import { AsyncMarkdownBody } from '../AsyncMarkdownBody.js'
 
 /**
  * 思考块：默认折叠；流式时 shimmer「思考中…」；结束后「思考了 Ns」。
@@ -101,7 +101,7 @@ export function ThinkingBlock({
       >
         <div className="accordion-collapsible-inner">
           <div ref={bodyRef} className="thinking-body">
-            <MarkdownBody text={text} />
+            <AsyncMarkdownBody text={text} />
             {isThinking && open && <span className="stream-caret" aria-hidden />}
           </div>
         </div>
