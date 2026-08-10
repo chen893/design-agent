@@ -5,8 +5,6 @@ import { DatabaseSync } from 'node:sqlite'
 import {
   ActiveRunStatusSchema,
   AgentEventSchema,
-  CanvasGenerationBatchSchema,
-  CanvasGenerationIntentSchema,
   ChatSessionSchema,
   RUNTIME_PROTOCOL_LIMITS,
   RunDiagnosticDataSchema,
@@ -48,19 +46,13 @@ import {
   sameAgentTaskKind,
   type AgentTaskSelection,
 } from './agent-task-selection.js'
-import { planCanvasGenerationTargets } from './canvas-generation-targets.js'
 import {
   projectAgentPart,
   sanitizeAgentEvent,
 } from './runtime-public-projection.js'
 import {
   canvasAttachmentsForIntent,
-  canvasFrameBase,
-  canvasFrameContentUrl,
-  canvasIntentDigest,
   normalizeCanvasEvent,
-  sameCanvasFrameProjection,
-  type CanvasEvent,
 } from './runtime-canvas-projection.js'
 import {
   ACTIVE_STATES,
@@ -74,7 +66,6 @@ import {
 } from './runtime-terminal-projection.js'
 import { migrateRuntimeSchema } from './runtime-schema.js'
 import type {
-  CanvasProjectionRow,
   EventRow,
   MessageRow,
   QuestionRow,
@@ -100,6 +91,7 @@ import {
 } from './runtime-question-store.js'
 import { RuntimeMessageStore } from './runtime-message-store.js'
 import { RuntimeCanvasStore } from './runtime-canvas-store.js'
+import { RuntimeCanvasGenerationStore } from './runtime-canvas-generation-store.js'
 
 const DEFAULT_EVENT_RETENTION_COUNT = 10_000
 const DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 5_000
@@ -181,6 +173,7 @@ export class RuntimeStore {
   private readonly questions: RuntimeQuestionStore
   private readonly messages: RuntimeMessageStore
   private readonly canvas: RuntimeCanvasStore
+  private readonly canvasGenerations: RuntimeCanvasGenerationStore
 
   constructor(path: string, options: RuntimeStoreOptions = {}) {
     this.options = {
@@ -216,6 +209,14 @@ export class RuntimeStore {
       database: this.database,
       transaction: (operation) => this.transaction(operation),
       requireSession: (sessionId) => this.requireSessionRecord(sessionId),
+      appendEvent: (sessionId, turnId, event) => this.appendEvent(sessionId, turnId, event),
+    })
+    this.canvasGenerations = new RuntimeCanvasGenerationStore({
+      database: this.database,
+      canvas: this.canvas,
+      transaction: (operation) => this.transaction(operation),
+      getTurn: (turnId) => this.getTurn(turnId),
+      requireTurn: (turnId) => this.requireTurn(turnId),
       appendEvent: (sessionId, turnId, event) => this.appendEvent(sessionId, turnId, event),
     })
     this.questions = new RuntimeQuestionStore({
@@ -424,7 +425,7 @@ export class RuntimeStore {
           attachments: canvasAttachmentsForIntent(intent),
           createdAt: now,
         }
-        this.putCanvasGeneration(generation)
+        this.canvasGenerations.put(generation)
         this.appendEvent(input.sessionId, turnId, {
           type: 'canvas.generation.upsert',
           data: { generation },
@@ -707,7 +708,7 @@ export class RuntimeStore {
         summary: summary ?? assistant.summary,
         completedAt,
       })
-      this.settleCanvasGenerationForTurn(current, input.state, summary, completedAt)
+      this.canvasGenerations.settleForTurn(current, input.state, summary, completedAt)
 
       const continued = Boolean(this.database.prepare(`
         SELECT 1 FROM turns WHERE session_id = ? AND state = 'queued' LIMIT 1
@@ -1043,7 +1044,7 @@ export class RuntimeStore {
   }
 
   private resolveCanvasDependenciesForTurn(row: TurnRow): void {
-    const generation = this.canvasGenerationForTurn(row.id)
+    const generation = this.canvasGenerations.forTurn(row.id)
     if (!generation) return
     let blocked = false
     let changed = false
@@ -1074,7 +1075,7 @@ export class RuntimeStore {
       canvasRevision: this.canvas.snapshotRevision(row.session_id),
       ...(blocked && generation.state === 'planning' ? { state: 'blocked' as const } : {}),
     }
-    this.putCanvasGeneration(next)
+    this.canvasGenerations.put(next)
     this.appendEvent(row.session_id, row.id, {
       type: 'canvas.generation.upsert',
       data: { generation: next },
@@ -1239,11 +1240,11 @@ export class RuntimeStore {
       return event
     }
     if (event.type === 'canvas.page_generating') {
-      const frame = this.applyCanvasFrameEvent(turn, normalizeCanvasEvent(event))
+      const frame = this.canvasGenerations.applyFrameEvent(turn, normalizeCanvasEvent(event))
       return frame ? { type: 'canvas.frame.upsert', data: { frame } } : undefined
     }
     if (event.type === 'canvas.page_generated') {
-      const frame = this.applyCanvasFrameEvent(turn, normalizeCanvasEvent(event))
+      const frame = this.canvasGenerations.applyFrameEvent(turn, normalizeCanvasEvent(event))
       return frame ? { type: 'canvas.frame.upsert', data: { frame } } : undefined
     }
     if (event.type === 'error' && event.data.scope === 'tool') {
@@ -1251,125 +1252,6 @@ export class RuntimeStore {
       return { ...event, data: { ...event.data, error } }
     }
     return event
-  }
-
-  private applyCanvasFrameEvent(turn: RuntimeTurn, event: CanvasEvent): CanvasFrame | undefined {
-    const generation = this.canvasGenerationForTurn(turn.id)
-    const path = event.data.path
-    if (!generation?.targets || !path) return undefined
-    const target = generation.targets.find((candidate) => candidate.path === path)
-    if (!target) return undefined
-    const current = this.getCanvasFrame(turn.sessionId, target.frameId)
-    if (!current || current.status === 'archived') return undefined
-    const updatedAt = monotonicTimestamp(current.updatedAt)
-    const frame: CanvasFrame = event.type === 'canvas.page_generated'
-      ? {
-          ...canvasFrameBase(current),
-          title: current.title,
-          path,
-          status: 'done',
-          snapshotRevision: event.data.revision,
-          contentUrl: canvasFrameContentUrl(
-            turn.sessionId,
-            target.frameId,
-            path,
-            event.data.revision,
-          ),
-          ...(event.data.deviceType ? { deviceType: event.data.deviceType } : {}),
-          ...(event.data.previewFrame ? { previewFrame: event.data.previewFrame } : {}),
-          updatedAt,
-        }
-      : {
-          ...canvasFrameBase(current),
-          title: current.title,
-          path,
-          status: 'generating',
-          ...(current.status === 'generating' && current.baseContentUrl
-            ? { baseContentUrl: current.baseContentUrl }
-            : {}),
-          ...(event.data.deviceType ? { deviceType: event.data.deviceType } : {}),
-          ...(event.data.previewFrame ? { previewFrame: event.data.previewFrame } : {}),
-          updatedAt,
-        }
-    if (sameCanvasFrameProjection(current, frame)) return undefined
-    this.canvas.putFrame(frame)
-
-    const targetFrames = generation.targets.map((candidate) => (
-      candidate.frameId === frame.frameId
-        ? frame
-        : this.getCanvasFrame(turn.sessionId, candidate.frameId)
-    ))
-    const nextState = targetFrames.every((candidate) => candidate?.status === 'done')
-      ? 'publishing' as const
-      : 'generating' as const
-    if (generation.state !== nextState) {
-      const nextGeneration: CanvasGenerationBatch = { ...generation, state: nextState }
-      this.putCanvasGeneration(nextGeneration)
-      this.appendEvent(turn.sessionId, turn.id, {
-        type: 'canvas.generation.upsert',
-        data: { generation: nextGeneration },
-      })
-    }
-    return frame
-  }
-
-  private settleCanvasGenerationForTurn(
-    turn: RuntimeTurn,
-    turnState: FinishTurnInput['state'],
-    summary: string | undefined,
-    completedAt: number,
-  ): void {
-    const generation = this.canvasGenerationForTurn(turn.id)
-    if (!generation) return
-
-    const frames = (generation.targets ?? []).flatMap((target) => {
-      const frame = this.getCanvasFrame(turn.sessionId, target.frameId)
-      return frame ? [frame] : []
-    })
-    for (const current of frames) {
-      if (current.status === 'done' || current.status === 'error' || current.status === 'archived') {
-        continue
-      }
-      const frame: CanvasFrame = turnState === 'failed'
-        ? {
-            ...canvasFrameBase(current),
-            status: 'error',
-            error: (summary?.trim() || 'Canvas generation failed')
-              .slice(0, RUNTIME_PROTOCOL_LIMITS.canvasErrorCharacters),
-            updatedAt: monotonicTimestamp(current.updatedAt, completedAt),
-          }
-        : {
-            ...canvasFrameBase(current),
-            status: 'incomplete',
-            updatedAt: monotonicTimestamp(current.updatedAt, completedAt),
-          }
-      this.canvas.putFrame(frame)
-      this.appendEvent(turn.sessionId, turn.id, {
-        type: 'canvas.frame.upsert',
-        data: { frame },
-      })
-    }
-
-    const completedFrames = (generation.targets ?? []).map((target) => (
-      this.getCanvasFrame(turn.sessionId, target.frameId)
-    ))
-    const state: CanvasGenerationBatch['state'] = turnState === 'succeeded'
-      && completedFrames.length > 0
-      && completedFrames.every((frame) => frame?.status === 'done')
-      ? 'succeeded'
-      : turnState === 'cancelled' || turnState === 'interrupted'
-        ? 'interrupted'
-        : 'failed'
-    const settled: CanvasGenerationBatch = {
-      ...generation,
-      state,
-      completedAt,
-    }
-    this.putCanvasGeneration(settled)
-    this.appendEvent(turn.sessionId, turn.id, {
-      type: 'canvas.generation.upsert',
-      data: { generation: settled },
-    })
   }
 
   getCanvasFrame(sessionId: string, frameId: string): CanvasFrame | undefined {
@@ -1405,107 +1287,25 @@ export class RuntimeStore {
   }
 
   listCanvasGenerations(sessionId: string): CanvasGenerationBatch[] {
-    const rows = this.database.prepare(`
-      SELECT body_json FROM generation_batches WHERE session_id = ? ORDER BY created_at, rowid
-    `).all(sessionId) as CanvasProjectionRow[]
-    return rows.map((row) => CanvasGenerationBatchSchema.parse(JSON.parse(row.body_json)))
+    return this.canvasGenerations.list(sessionId)
   }
 
   canvasGenerationForTurn(turnId: string): CanvasGenerationBatch | undefined {
-    const row = this.database.prepare(`
-      SELECT body_json FROM generation_batches WHERE turn_id = ?
-    `).get(turnId) as CanvasProjectionRow | undefined
-    if (row) return CanvasGenerationBatchSchema.parse(JSON.parse(row.body_json))
-    const turn = this.getTurn(turnId)
-    return turn?.intent.type === 'recover'
-      ? this.canvasGenerationForTurn(turn.intent.sourceTurnId)
-      : undefined
+    return this.canvasGenerations.forTurn(turnId)
   }
 
   markCanvasGenerationAwaitingConfirmation(
     turnId: string,
     intentInput: CanvasGenerationIntent,
   ): CanvasGenerationBatch {
-    return this.transaction(() => {
-      const generation = this.requireCanvasGenerationForTurn(turnId)
-      const intent = CanvasGenerationIntentSchema.parse(intentInput)
-      const intentDigest = canvasIntentDigest(intent)
-      if (
-        generation.intentDigest
-        && (generation.intentDigest !== intentDigest || generation.state !== 'awaiting_confirmation')
-      ) {
-        throw new Error('Canvas generation already has a different declaration')
-      }
-      const next: CanvasGenerationBatch = {
-        ...generation,
-        state: 'awaiting_confirmation',
-        intent,
-        intentDigest,
-      }
-      this.putCanvasGeneration(next)
-      this.appendEvent(next.sessionId, turnId, {
-        type: 'canvas.generation.upsert',
-        data: { generation: next },
-      })
-      return next
-    })
+    return this.canvasGenerations.markAwaitingConfirmation(turnId, intentInput)
   }
 
   acceptCanvasGenerationIntent(
     turnId: string,
     intentInput: CanvasGenerationIntent,
   ): CanvasGenerationManifest {
-    return this.transaction(() => {
-      const generation = this.requireCanvasGenerationForTurn(turnId)
-      const intent = CanvasGenerationIntentSchema.parse(intentInput)
-      const intentDigest = canvasIntentDigest(intent)
-      if (generation.intentDigest && generation.intentDigest !== intentDigest) {
-        throw new Error('Canvas generation already has a different declaration')
-      }
-      if (generation.targets?.length) {
-        return { generationId: generation.generationId, targets: generation.targets }
-      }
-      if (generation.state !== 'planning' && generation.state !== 'awaiting_confirmation') {
-        throw new Error(`Canvas generation cannot accept an intent in state ${generation.state}`)
-      }
-
-      const planned = planCanvasGenerationTargets({
-        generationId: generation.generationId,
-        sessionId: generation.sessionId,
-        intent,
-        existingFrames: this.listCanvasFrames(generation.sessionId),
-        existingSections: this.listCanvasSections(generation.sessionId),
-        now: Date.now(),
-        createId: randomUUID,
-      })
-      const accepted: CanvasGenerationBatch = {
-        ...generation,
-        state: 'accepted',
-        intent,
-        intentDigest,
-        targets: planned.targets,
-      }
-      this.putCanvasGeneration(accepted)
-      for (const section of planned.sections) this.canvas.putSection(section)
-      for (const frame of planned.frames) this.canvas.putFrame(frame)
-      this.appendEvent(accepted.sessionId, turnId, {
-        type: 'canvas.generation.upsert',
-        data: { generation: accepted },
-      })
-      for (const section of planned.sections) {
-        this.appendEvent(accepted.sessionId, turnId, {
-          type: 'canvas.section.upsert',
-          data: { section },
-        })
-      }
-      for (const frame of planned.frames) {
-        this.appendEvent(accepted.sessionId, turnId, {
-          type: 'canvas.frame.upsert',
-          data: { frame },
-        })
-      }
-      return { generationId: accepted.generationId, targets: planned.targets }
-    })
+    return this.canvasGenerations.acceptIntent(turnId, intentInput)
   }
 
   retryCanvasGeneration(
@@ -1513,49 +1313,14 @@ export class RuntimeStore {
     retryTurnId: string,
     state: 'accepted' | 'generating',
   ): CanvasGenerationBatch {
-    return this.transaction(() => {
-      const generation = this.requireCanvasGeneration(generationId)
-      const retryTurn = this.requireTurn(retryTurnId)
-      if (retryTurn.sessionId !== generation.sessionId || retryTurn.intent.type !== 'recover') {
-        throw new Error('Canvas generation retry must belong to a recovery turn in the same session')
-      }
-      if (generation.state !== 'failed' && generation.state !== 'interrupted') {
-        throw new Error(`Canvas generation cannot retry from state ${generation.state}`)
-      }
-      for (const target of generation.targets ?? []) {
-        const current = this.getCanvasFrame(generation.sessionId, target.frameId)
-        if (!current || current.status === 'done' || current.status === 'archived') continue
-        const source = current.parentFrameId
-          ? this.getCanvasFrame(generation.sessionId, current.parentFrameId)
-          : undefined
-        const frame: CanvasFrame = {
-          ...canvasFrameBase(current),
-          status: 'generating',
-          ...(source?.status === 'done' ? { baseContentUrl: source.contentUrl } : {}),
-          updatedAt: monotonicTimestamp(current.updatedAt),
-        }
-        this.canvas.putFrame(frame)
-        this.appendEvent(generation.sessionId, retryTurnId, {
-          type: 'canvas.frame.upsert',
-          data: { frame },
-        })
-      }
-      const { completedAt: _completedAt, ...generationBase } = generation
-      const retried: CanvasGenerationBatch = { ...generationBase, state }
-      this.putCanvasGeneration(retried)
-      this.appendEvent(generation.sessionId, retryTurnId, {
-        type: 'canvas.generation.upsert',
-        data: { generation: retried },
-      })
-      return retried
-    })
+    return this.canvasGenerations.retry(generationId, retryTurnId, state)
   }
 
   markCanvasGenerationMaterialized(
     generationId: string,
     eventTurnId?: string,
   ): CanvasGenerationBatch {
-    return this.updateCanvasGenerationState(generationId, 'generating', eventTurnId)
+    return this.canvasGenerations.markMaterialized(generationId, eventTurnId)
   }
 
   failCanvasGeneration(
@@ -1563,90 +1328,7 @@ export class RuntimeStore {
     reason: string,
     eventTurnId?: string,
   ): CanvasGenerationBatch {
-    return this.transaction(() => {
-      const generation = this.requireCanvasGeneration(generationId)
-      const ownerTurnId = eventTurnId ?? generation.turnId
-      const error = reason.trim().slice(0, RUNTIME_PROTOCOL_LIMITS.canvasErrorCharacters)
-        || 'Canvas target materialization failed'
-      for (const target of generation.targets ?? []) {
-        const current = this.getCanvasFrame(generation.sessionId, target.frameId)
-        if (!current || current.status === 'done' || current.status === 'archived') continue
-        const frame: CanvasFrame = {
-          ...canvasFrameBase(current),
-          status: 'error',
-          error,
-          updatedAt: monotonicTimestamp(current.updatedAt),
-        }
-        this.canvas.putFrame(frame)
-        this.appendEvent(generation.sessionId, ownerTurnId, {
-          type: 'canvas.frame.upsert',
-          data: { frame },
-        })
-      }
-      const failed: CanvasGenerationBatch = {
-        ...generation,
-        state: 'failed',
-        completedAt: monotonicTimestamp(generation.createdAt),
-      }
-      this.putCanvasGeneration(failed)
-      this.appendEvent(generation.sessionId, ownerTurnId, {
-        type: 'canvas.generation.upsert',
-        data: { generation: failed },
-      })
-      return failed
-    })
-  }
-
-  private requireCanvasGenerationForTurn(turnId: string): CanvasGenerationBatch {
-    const generation = this.canvasGenerationForTurn(turnId)
-    if (!generation) throw new Error(`Canvas generation not found for turn: ${turnId}`)
-    return generation
-  }
-
-  private requireCanvasGeneration(generationId: string): CanvasGenerationBatch {
-    const row = this.database.prepare(`
-      SELECT body_json FROM generation_batches WHERE generation_id = ?
-    `).get(generationId) as CanvasProjectionRow | undefined
-    if (!row) throw new Error(`Canvas generation not found: ${generationId}`)
-    return CanvasGenerationBatchSchema.parse(JSON.parse(row.body_json))
-  }
-
-  private updateCanvasGenerationState(
-    generationId: string,
-    state: CanvasGenerationBatch['state'],
-    eventTurnId?: string,
-  ): CanvasGenerationBatch {
-    return this.transaction(() => {
-      const current = this.requireCanvasGeneration(generationId)
-      const generation: CanvasGenerationBatch = { ...current, state }
-      this.putCanvasGeneration(generation)
-      this.appendEvent(generation.sessionId, eventTurnId ?? generation.turnId, {
-        type: 'canvas.generation.upsert',
-        data: { generation },
-      })
-      return generation
-    })
-  }
-
-  private putCanvasGeneration(generation: CanvasGenerationBatch): void {
-    const validated = CanvasGenerationBatchSchema.parse(generation)
-    this.database.prepare(`
-      INSERT INTO generation_batches (
-        generation_id, session_id, turn_id, state, intent_digest, body_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(generation_id) DO UPDATE SET
-        state = excluded.state,
-        intent_digest = excluded.intent_digest,
-        body_json = excluded.body_json
-    `).run(
-      validated.generationId,
-      validated.sessionId,
-      validated.turnId,
-      validated.state,
-      validated.intentDigest ?? null,
-      JSON.stringify(validated),
-      validated.createdAt,
-    )
+    return this.canvasGenerations.fail(generationId, reason, eventTurnId)
   }
 
   private touchSession(sessionId: string, now: number): void {
