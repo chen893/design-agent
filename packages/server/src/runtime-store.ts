@@ -5,7 +5,6 @@ import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import {
-  AskUserQuestionItemsSchema,
   ActiveRunStatusSchema,
   AgentEventSchema,
   CanvasFrameSchema,
@@ -109,7 +108,6 @@ import type {
 } from './runtime-store-rows.js'
 import {
   publicSessionResult,
-  toPendingQuestion,
   toRuntimeAnsweredQuestion,
   toRuntimeSessionRecord,
   toRuntimeTurn,
@@ -119,8 +117,11 @@ import {
   byteLengthOfJson,
   generatedSessionTitle,
   textForIntent,
-  validateQuestionAnswers,
 } from './runtime-store-policy.js'
+import {
+  RuntimeQuestionStore,
+  type QuestionStoppingCloseReason,
+} from './runtime-question-store.js'
 
 const DEFAULT_EVENT_RETENTION_COUNT = 10_000
 const DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 5_000
@@ -206,17 +207,6 @@ const TOOL_STATE_TRANSITIONS: Record<ToolStateStatus, ReadonlySet<ToolStateStatu
   stopped: new Set(['stopped']),
 }
 
-type QuestionStoppingCloseReason = Exclude<
-  Extract<RuntimeEvent, { type: 'ask_user_question.closed' }>['data']['reason'],
-  'answered'
->
-
-const QUESTION_STOP_REASONS: Record<QuestionStoppingCloseReason, RuntimeStopReason> = {
-  cancelled: 'user',
-  timeout: 'question_timeout',
-  superseded: 'superseded',
-}
-
 export interface AdmitTurnInput {
   sessionId: string
   requestId: string
@@ -244,6 +234,7 @@ export class RuntimeAdmissionError extends Error {
 export class RuntimeStore {
   private readonly database: DatabaseSync
   private readonly options: ResolvedRuntimeStoreOptions
+  private readonly questions: RuntimeQuestionStore
 
   constructor(path: string, options: RuntimeStoreOptions = {}) {
     this.options = {
@@ -274,6 +265,13 @@ export class RuntimeStore {
       this.database.close()
       throw error
     }
+    this.questions = new RuntimeQuestionStore({
+      database: this.database,
+      transaction: (operation) => this.transaction(operation),
+      requireTurn: (turnId) => this.requireTurn(turnId),
+      requireSession: (sessionId) => this.requireSession(sessionId),
+      appendEvent: (sessionId, turnId, event) => this.appendEvent(sessionId, turnId, event),
+    })
   }
 
   close(): void {
@@ -770,7 +768,7 @@ export class RuntimeStore {
           ...(continued ? { continued: true } : {}),
         },
       })
-      this.closePendingQuestion(turnId, input.state === 'interrupted' ? 'superseded' : 'cancelled')
+      this.questions.closePendingQuestion(turnId, input.state === 'interrupted' ? 'superseded' : 'cancelled')
       this.touchSession(current.sessionId, completedAt)
       return this.requireTurn(turnId)
     })
@@ -797,164 +795,34 @@ export class RuntimeStore {
     items: AskUserQuestionItem[],
     expiresAt: number,
   ): PendingQuestion {
-    return this.transaction(() => {
-      const turn = this.requireTurn(turnId)
-      if (turn.state !== 'starting' && turn.state !== 'running') {
-        throw new Error(`Turn no longer accepts questions: ${turnId}`)
-      }
-      this.closePendingQuestion(turnId, 'superseded')
-      const validatedItems = AskUserQuestionItemsSchema.parse(items)
-      const question: PendingQuestion = {
-        id: randomUUID(),
-        sessionId: turn.sessionId,
-        turnId,
-        items: validatedItems.map((item) => ({ ...item, id: randomUUID() })),
-        expiresAt,
-      }
-      this.database.prepare(`
-        INSERT INTO questions (
-          id, session_id, turn_id, items_json, status, expires_at, created_at
-        ) VALUES (?, ?, ?, ?, 'pending', ?, ?)
-      `).run(
-        question.id,
-        question.sessionId,
-        question.turnId,
-        JSON.stringify(question.items),
-        question.expiresAt,
-        Date.now(),
-      )
-      const waiting = this.database.prepare(`
-        UPDATE turns SET state = 'waiting_for_user'
-        WHERE id = ? AND state IN ('starting', 'running')
-      `).run(turnId)
-      if (Number(waiting.changes) !== 1) {
-        throw new Error(`Turn could not enter waiting_for_user: ${turnId}`)
-      }
-      this.setQuestionRunStatus(turn, 'waiting_for_user')
-      this.appendEvent(turn.sessionId, turnId, {
-        type: 'ask_user_question',
-        data: {
-          questionId: question.id,
-          questions: question.items,
-          expiresAt,
-        },
-      })
-      return question
-    })
+    return this.questions.openQuestion(turnId, items, expiresAt)
   }
 
   answerQuestion(
     questionId: string,
     answers: QuestionAnswer[],
   ): { question: PendingQuestion; sdkAnswers: string[] } | undefined {
-    return this.transaction(() => {
-      const row = this.database.prepare(`
-        SELECT * FROM questions
-        WHERE id = ? AND status = 'pending'
-      `).get(questionId) as QuestionRow | undefined
-      if (!row) return undefined
-      const now = Date.now()
-      if (row.expires_at <= now) {
-        const expired = this.database.prepare(`
-          UPDATE questions SET status = 'closed', closed_at = ?
-          WHERE id = ? AND status = 'pending'
-        `).run(now, questionId)
-        if (Number(expired.changes) === 1) {
-          this.stopTurnAfterQuestion(row.turn_id, 'question_timeout')
-          this.appendEvent(row.session_id, row.turn_id, {
-            type: 'ask_user_question.closed',
-            data: { questionId, reason: 'timeout' },
-          })
-        }
-        return undefined
-      }
-
-      const question = toPendingQuestion(row)
-      const orderedAnswers = validateQuestionAnswers(answers, question.items)
-      if (!orderedAnswers) return undefined
-
-      const changed = this.database.prepare(`
-        UPDATE questions
-        SET status = 'answered', answers_json = ?, closed_at = ?
-        WHERE id = ? AND status = 'pending'
-      `).run(JSON.stringify(answers), now, questionId)
-      if (Number(changed.changes) !== 1) return undefined
-      const resumed = this.database.prepare(`
-        UPDATE turns SET state = 'running'
-        WHERE id = ? AND state = 'waiting_for_user'
-      `).run(row.turn_id)
-      if (Number(resumed.changes) !== 1) {
-        throw new Error(`Question turn is no longer waiting for an answer: ${row.turn_id}`)
-      }
-      this.setQuestionRunStatus(this.requireTurn(row.turn_id), 'requesting')
-      this.appendEvent(row.session_id, row.turn_id, {
-        type: 'ask_user_question.closed',
-        data: { questionId, reason: 'answered' },
-      })
-      return {
-        question,
-        sdkAnswers: orderedAnswers.map((values) => values.join(', ')),
-      }
-    })
+    return this.questions.answerQuestion(questionId, answers)
   }
 
   pendingQuestion(sessionId: string): PendingQuestion | undefined {
-    const row = this.database.prepare(`
-      SELECT * FROM questions
-      WHERE session_id = ? AND status = 'pending' AND expires_at > ?
-      ORDER BY rowid DESC LIMIT 1
-    `).get(sessionId, Date.now()) as QuestionRow | undefined
-    return row ? toPendingQuestion(row) : undefined
+    return this.questions.pendingQuestion(sessionId)
   }
 
   getQuestion(questionId: string): PendingQuestion | undefined {
-    const row = this.database.prepare(`
-      SELECT * FROM questions WHERE id = ? AND status = 'pending' AND expires_at > ?
-    `).get(questionId, Date.now()) as QuestionRow | undefined
-    return row ? toPendingQuestion(row) : undefined
+    return this.questions.getQuestion(questionId)
   }
 
-  closeQuestion(
-    questionId: string,
-    reason: QuestionStoppingCloseReason,
-  ): boolean {
-    return this.transaction(() => {
-      const row = this.database.prepare(`
-        SELECT * FROM questions WHERE id = ? AND status = 'pending'
-      `).get(questionId) as QuestionRow | undefined
-      if (!row) return false
-      const changed = this.database.prepare(`
-        UPDATE questions SET status = 'closed', closed_at = ?
-        WHERE id = ? AND status = 'pending'
-      `).run(Date.now(), questionId)
-      if (Number(changed.changes) !== 1) return false
-      this.stopTurnAfterQuestion(row.turn_id, QUESTION_STOP_REASONS[reason])
-      this.appendEvent(row.session_id, row.turn_id, {
-        type: 'ask_user_question.closed',
-        data: { questionId, reason },
-      })
-      return true
-    })
+  closeQuestion(questionId: string, reason: QuestionStoppingCloseReason): boolean {
+    return this.questions.closeQuestion(questionId, reason)
   }
 
   answeredQuestionsForSession(sessionId: string): RuntimeAnsweredQuestion[] {
-    this.requireSession(sessionId)
-    const rows = this.database.prepare(`
-      SELECT * FROM questions
-      WHERE session_id = ? AND status = 'answered' AND answers_json IS NOT NULL
-      ORDER BY rowid
-    `).all(sessionId) as QuestionRow[]
-    return rows.map((row) => toRuntimeAnsweredQuestion(row))
+    return this.questions.answeredQuestionsForSession(sessionId)
   }
 
   answeredQuestionsForTurn(turnId: string): RuntimeAnsweredQuestion[] {
-    this.requireTurn(turnId)
-    const rows = this.database.prepare(`
-      SELECT * FROM questions
-      WHERE turn_id = ? AND status = 'answered' AND answers_json IS NOT NULL
-      ORDER BY rowid
-    `).all(turnId) as QuestionRow[]
-    return rows.map((row) => toRuntimeAnsweredQuestion(row))
+    return this.questions.answeredQuestionsForTurn(turnId)
   }
 
   bootstrap(sessionId: string): SessionBootstrap {
@@ -1499,34 +1367,6 @@ export class RuntimeStore {
       return { ...event, data: { ...event.data, error } }
     }
     return event
-  }
-
-  private setQuestionRunStatus(
-    turn: RuntimeTurn,
-    phase: 'waiting_for_user' | 'requesting',
-  ): void {
-    const now = Date.now()
-    const row = this.database.prepare(`
-      SELECT run_status_json FROM turns WHERE id = ?
-    `).get(turn.id) as Pick<TurnRow, 'run_status_json'>
-    const previous = row.run_status_json
-      ? ActiveRunStatusSchema.parse(JSON.parse(row.run_status_json)).status
-      : undefined
-    const status = {
-      phase,
-      health: 'healthy' as const,
-      lastTransportAt: phase === 'requesting' ? now : (previous?.lastTransportAt ?? now),
-      lastProgressAt: phase === 'requesting' ? now : (previous?.lastProgressAt ?? now),
-    }
-    const snapshot = ActiveRunStatusSchema.parse({
-      turnId: turn.id,
-      updatedAt: now,
-      status,
-    })
-    this.database.prepare(`
-      UPDATE turns SET run_status_json = ? WHERE id = ?
-    `).run(JSON.stringify(snapshot), turn.id)
-    this.appendEvent(turn.sessionId, turn.id, { type: 'run.status', data: status })
   }
 
   private applyToolError(
@@ -2350,31 +2190,6 @@ export class RuntimeStore {
       })),
     }
     return createHash('sha256').update(JSON.stringify(snapshot)).digest('hex')
-  }
-
-  private closePendingQuestion(
-    turnId: string,
-    reason: Extract<RuntimeEvent, { type: 'ask_user_question.closed' }>['data']['reason'],
-  ): void {
-    const row = this.database.prepare(`
-      SELECT * FROM questions WHERE turn_id = ? AND status = 'pending' LIMIT 1
-    `).get(turnId) as QuestionRow | undefined
-    if (!row) return
-    this.database.prepare(`
-      UPDATE questions SET status = 'closed', closed_at = ? WHERE id = ? AND status = 'pending'
-    `).run(Date.now(), row.id)
-    this.appendEvent(row.session_id, turnId, {
-      type: 'ask_user_question.closed',
-      data: { questionId: row.id, reason },
-    })
-  }
-
-  private stopTurnAfterQuestion(turnId: string, reason: RuntimeStopReason): void {
-    this.database.prepare(`
-      UPDATE turns
-      SET state = 'stopping', stop_reason = COALESCE(stop_reason, ?)
-      WHERE id = ? AND state IN ('waiting_for_user', 'stopping')
-    `).run(reason, turnId)
   }
 
   private touchSession(sessionId: string, now: number): void {
