@@ -14,7 +14,6 @@
 import {
   query,
   type Options,
-  type SDKMessage,
 } from '@anthropic-ai/claude-agent-sdk'
 import { resolve } from 'node:path'
 import {
@@ -39,21 +38,19 @@ import {
   type AgentTaskKind,
 } from './agent-definitions.js'
 import { resolveDesignLibrary } from './design-libraries.js'
-import { handleSDKMessage, type SdkMessageContext } from './sdk-message-handler.js'
+import type { SdkMessageContext } from './sdk-message-handler.js'
 import { sanitizePublicToolError } from './part-builders.js'
 import type { AgentHost, AgentHostEmitResult } from './host.js'
 import {
-  scanAndEmitPageGenerated,
   recordHtmlFileBaselines,
   snapshotHtmlFilesInWorkspace,
 } from './workspace-scanner.js'
 import { readProjectDeviceType } from './project-device.js'
-import { createPromptQueue, type PromptQueue } from './prompt-queue.js'
+import { createPromptQueue } from './prompt-queue.js'
 import {
   toolError,
   type AgentEvent,
   type AskUserQuestionItem,
-  type DesignDeviceType,
 } from '@design-agent/shared'
 import { ToolFailureGuard } from './tool-failure-guard.js'
 import type { AgentExecutionConfig } from './agent-execution-config.js'
@@ -72,24 +69,16 @@ import {
 import type { ClaudeTelemetryContext } from './claude-telemetry.js'
 import type { AskUserInterruption } from './tool-permission.js'
 import { buildSdkOptions, type SdkOptionsArgs } from './sdk-options.js'
+import { consumeMessageStream } from './agent-stream.js'
+import type { AbortReason, AgentRunDoneResult } from './agent-run-types.js'
 
 export { createPermissionGate } from './tool-permission.js'
 export { buildSdkOptions } from './sdk-options.js'
+export type { AbortReason, AgentRunDoneResult } from './agent-run-types.js'
 
 // ============================================================================
 // 主入口：runDesignAgent
 // ============================================================================
-
-type AgentRunResultBase = {
-  summary?: string
-  providerSessionId?: string
-  providerContextIdentity?: string
-}
-
-export type AgentRunDoneResult =
-  | (AgentRunResultBase & { status: 'succeeded' })
-  | (AgentRunResultBase & { status: 'interrupted'; reason: AbortReason })
-  | (AgentRunResultBase & { status: 'failed'; failure: AgentRunFailure })
 
 export interface AgentRunOptions {
   sessionId: string
@@ -135,8 +124,6 @@ export interface AgentRunOptions {
 // 本系统每次 runDesignAgent = 一条用户消息对应的一次 query。
 // steer 会中断当前 run，再用同一 providerSessionId 启动 successor query；禁止
 // 在同一 query 内注入 follow-up，以免 SDK 权限控制通道在切换 turn 时失效。
-
-export type AbortReason = 'user' | 'superseded' | 'error' | 'watchdog' | 'shutdown'
 
 export interface AgentRunHandle {
   /** Force-close the SDK query, kill its CLI child process, and await all mutating MCP work. */
@@ -627,227 +614,4 @@ export function runDesignAgent(opts: AgentRunOptions): AgentRunHandle {
 /** Observe a stream completion without creating an ignored rejected Promise. */
 export function observeRunSettled(settled: Promise<void>, onSettled: () => void): void {
   void settled.then(onSettled, onSettled)
-}
-
-// ============================================================================
-// 消息流消费
-// ============================================================================
-
-interface ConsumeStreamArgs {
-  q: AsyncIterable<SDKMessage> & { streamInput: (stream: AsyncIterable<any>) => Promise<void>; interrupt?: () => Promise<unknown> }
-  sessionId: string
-  assistantMessageId: string
-  workspacePath: string
-  generatedFiles: Map<string, string>
-  toolUseMap: Map<string, string>
-  toolPartIds: Map<string, string>
-  toolInputMap: Map<string, Record<string, unknown>>
-  streamParts: SdkMessageContext['streamParts']
-  reasoningStartedAt: Map<string, number>
-  reportedToolErrorIds: Set<string>
-  projectDeviceType: { current: DesignDeviceType }
-  canvasScannerLimits: import('./workspace-scanner.js').CanvasScannerLimits
-  publishableCanvasPaths: () => ReadonlySet<string>
-  waitingForUser: { current: boolean }
-  host: AgentHost
-  providerSessionIdRef: { current: string | null }
-  designTaskContextIdentity?: string
-  terminalLatch: AgentTerminalLatch
-  completionGate: HostCompletionGate
-  onProviderSessionId: (providerSessionId: string) => void | Promise<void>
-  promptQueue: PromptQueue
-  getInterruptReason: () => AbortReason | null
-  onInterrupt: (reason: AbortReason) => void
-  getToolLoopFailure: () => string | null
-  executionConfig: AgentExecutionConfig
-  progressTracker: SdkRunProgressTracker
-}
-
-/**
- * 消费 SDK 消息流。
- *
- * 返回 settled promise：在 for-await 循环真正结束 + 所有资源清理完成后 resolve。
- * 这让 interrupt() 能 await 真正的清理完成（参考 opencode RunCoordinator.interrupt
- * 等待 Fiber 清理的模式）。
- *
- * 清理路径统一在 finally 块：无论正常结束/中断/错误/看门狗，都执行相同清理。
- */
-function consumeMessageStream(args: ConsumeStreamArgs): Promise<AgentRunDoneResult> {
-  const {
-    q, sessionId, assistantMessageId, workspacePath, generatedFiles, toolUseMap,
-    toolPartIds, toolInputMap, streamParts, reasoningStartedAt, reportedToolErrorIds,
-    projectDeviceType, canvasScannerLimits, publishableCanvasPaths,
-    waitingForUser, host, providerSessionIdRef, terminalLatch, completionGate,
-    onProviderSessionId,
-    promptQueue, getInterruptReason, onInterrupt, getToolLoopFailure,
-    executionConfig, progressTracker,
-  } = args
-
-  const onEvent = (e: AgentEvent) => host.emit(e)
-  const streamAssistantUuid = { current: null as string | null }
-  const loggedStreamKinds = new Set<string>()
-
-  const recordRunFailure = (failure: AgentRunFailure): boolean => {
-    if (!terminalLatch.fail(failure)) return false
-    host.emit({
-      type: 'error',
-      data: {
-        scope: 'run',
-        error: {
-          v: 1,
-          code: failure.kind === 'tool_loop' ? 'AGENT_TOOL_LOOP' : 'AGENT_FAILED',
-          message: failure.message,
-        },
-      },
-    })
-    return true
-  }
-
-  const onToolControlStreamClosed = (
-    toolUseId: string,
-    toolName: string,
-    detail: string,
-  ): void => {
-    // A superseding steer or an explicit stop already owns the terminal state.
-    if (getInterruptReason() !== null) return
-    const failure: AgentRunFailure = {
-      kind: 'control_stream',
-      message: '工具授权连接已中断，本轮已停止',
-      detail,
-    }
-    if (!recordRunFailure(failure)) return
-    console.error(
-      `[agent] SDK control stream closed during ${toolName} (${toolUseId}); stopping query`,
-    )
-    onInterrupt('error')
-  }
-
-  const scanTimer = setInterval(() => {
-    const newCount = scanAndEmitPageGenerated(
-      workspacePath,
-      generatedFiles,
-      onEvent,
-      projectDeviceType.current,
-      executionConfig,
-      publishableCanvasPaths(),
-    )
-    if (newCount > 0) {
-      console.log(`[agent:periodic-scan] found ${newCount} new HTML file(s)`)
-    }
-  }, executionConfig.canvasScanIntervalMs)
-
-  const watchdogTimer = setInterval(() => {
-    if (progressTracker.poll(waitingForUser.current).hardStalled) {
-      const idleMs = Date.now() - progressTracker.lastProgressAt
-      console.error(`[agent:watchdog] no progress for ${Math.round(idleMs / 1000)}s, aborting session ${sessionId}`)
-      recordRunFailure({
-        kind: 'watchdog',
-        message: `长时间无进展，已自动停止`,
-        detail: `${Math.round(idleMs / 1000)}s without SDK activity`,
-      })
-      args.onInterrupt('watchdog')
-    }
-  }, executionConfig.watchdogPollIntervalMs)
-
-  const resultBase = (): AgentRunResultBase => ({
-    ...(providerSessionIdRef.current ? { providerSessionId: providerSessionIdRef.current } : {}),
-    ...(args.designTaskContextIdentity
-      ? { providerContextIdentity: args.designTaskContextIdentity }
-      : {}),
-  })
-
-  const donePayload = (): AgentRunDoneResult => {
-    const reason = getInterruptReason()
-    if (reason === 'user' || reason === 'superseded' || reason === 'shutdown') {
-      return { ...resultBase(), status: 'interrupted', reason }
-    }
-    const terminal = terminalLatch.current
-    if (terminal?.status === 'failed') {
-      return {
-        ...resultBase(),
-        status: 'failed',
-        failure: terminal.failure,
-        summary: terminal.failure.message,
-      }
-    }
-    if (terminal?.status === 'succeeded') {
-      return { ...resultBase(), status: 'succeeded', summary: terminal.summary }
-    }
-    const failure: AgentRunFailure = {
-      kind: 'provider_error',
-      message: '模型连接结束但没有返回终态',
-    }
-    recordRunFailure(failure)
-    return { ...resultBase(), status: 'failed', failure, summary: failure.message }
-  }
-
-  return (async () => {
-    try {
-      for await (const message of q) {
-        progressTracker.observe(message)
-        // 可观测：确认网关/SDK 是否把 stream_event（含 thinking_delta）交给迭代器
-        if (message.type === 'stream_event') {
-          const ev = (message as { event?: { type?: string; delta?: { type?: string } } }).event
-          const key = ev?.delta?.type || ev?.type || 'stream_event'
-          if (!loggedStreamKinds.has(key)) {
-            loggedStreamKinds.add(key)
-            console.log(`[agent:stream] saw ${key} session=${sessionId}`)
-          }
-        }
-        await handleSDKMessage(message, {
-          designSessionId: sessionId,
-          assistantMessageId,
-          onEvent,
-          onProviderSessionId,
-          generatedFiles,
-          workspacePath,
-          toolUseMap,
-          toolPartIds,
-          toolInputMap,
-          streamParts,
-          reasoningStartedAt,
-          reportedToolErrorIds,
-          streamAssistantUuid,
-          promptQueue,
-          projectDeviceType,
-          canvasScannerLimits,
-          publishableCanvasPaths,
-          providerSessionId: providerSessionIdRef,
-          terminalLatch,
-          completionGate,
-          getInterruptReason,
-          getToolLoopFailure,
-          onToolControlStreamClosed,
-        })
-      }
-      console.log(`[agent] SDK query completed for session ${sessionId}`)
-      console.log(`[agent] tracked canvas files: ${Array.from(generatedFiles.keys()).join(', ') || 'none'}`)
-      const reason = getInterruptReason()
-      if (reason === 'user' || reason === 'superseded' || reason === 'shutdown') {
-        console.log(`[agent] SDK query stopped by ${reason} for session ${sessionId}`)
-      }
-      return donePayload()
-    } catch (err) {
-      const e = err as Error & { name?: string }
-      const reason = getInterruptReason()
-
-      if (getToolLoopFailure()) {
-        console.log(`[agent] SDK query stopped by tool failure guard for session ${sessionId}`)
-      } else if (reason !== null) {
-        console.log(`[agent] SDK query stopped by ${reason} for session ${sessionId} (via exception)`)
-      } else {
-        console.error(`[agent] SDK query error for session ${sessionId}:`, e.message)
-        recordRunFailure({
-          kind: 'agent_error',
-          message: 'Agent 执行失败',
-          detail: e.message,
-        })
-      }
-      return donePayload()
-    } finally {
-      clearInterval(watchdogTimer)
-      clearInterval(scanTimer)
-      promptQueue.done()
-    }
-  })()
 }
