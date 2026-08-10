@@ -1,8 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo, memo, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Send, Loader2, Square, Check, ChevronDown, ChevronUp, X, Copy, ArrowDown, Monitor, Layers, Palette, Sparkles, Plus } from 'lucide-react'
+import { Send, Loader2, Square, Check, ChevronDown, X, Copy, ArrowDown, Monitor, Layers, Palette, Sparkles, Plus } from 'lucide-react'
 import type {
-  AskUserQuestionItem,
   CanvasFrame,
   CanvasSection,
   ChatSession,
@@ -21,9 +20,12 @@ import { resolveActiveDesignSkill, storedDesignSkillId } from '../skills/designS
 import { BrandMark } from '../../shared/ui/BrandMark'
 import { RunStatusBar } from './RunStatusBar'
 import type { RuntimeConnection } from './run-status-presentation'
-
-/** AskUserQuestion「其他/自定义」选项占位（提交时替换为自由文本） */
-const CUSTOM_OPTION = '__custom__'
+import { QuestionsPanel } from './questions-panel.js'
+import {
+  areAllQuestionsAnswered,
+  CUSTOM_OPTION,
+  normalizeQuestionAnswers,
+} from './question-answer.js'
 
 export type CanvasSelectionItem = {
   kind: 'frame' | 'section'
@@ -132,13 +134,11 @@ export function Workspace({
 
   async function handleSubmitAnswers() {
     if (!pendingQuestion || answering) return
-    const answers = pendingQuestion.items.map((q, i) => {
-      const selected = questionAnswers[i] || []
-      const mapped = selected.map((label) =>
-        label === CUSTOM_OPTION ? (customTexts[i] || '').trim() : label,
-      ).filter(Boolean)
-      return { itemId: q.id, values: q.multiSelect ? mapped : mapped.slice(0, 1) }
-    })
+    const answers = normalizeQuestionAnswers(
+      pendingQuestion.items,
+      questionAnswers,
+      customTexts,
+    )
     if (answers.some(answer => answer.values.length === 0)) return
     setAnswering(true)
     try {
@@ -216,16 +216,7 @@ export function Workspace({
     ...canvasSections.map((section) => [section.sectionId, section.title] as const),
   ]), [canvasFrames, canvasSections])
   const allQuestionsAnswered = pendingQuestion
-    ? pendingQuestion.items.every((_, i) => {
-        const custom = (customTexts[i] || '').trim()
-        if (custom) return true
-        const selected = questionAnswers[i] || []
-        if (selected.length === 0) return false
-        if (selected.includes(CUSTOM_OPTION)) {
-          return custom.length > 0
-        }
-        return true
-      })
+    ? areAllQuestionsAnswered(pendingQuestion.items, questionAnswers, customTexts)
     : false
 
   const canSend = !composerEmpty && !sending
@@ -1148,281 +1139,3 @@ const MessageRow = memo(function MessageRow({ message, streaming, canvasTitleByI
     </div>
   )
 })
-
-// ════════════════════════════════════════════════════════════════════════════
-// 问题面板 — Claude Code 风格 AskUserQuestion（扁平行 + 键盘提示）
-// ════════════════════════════════════════════════════════════════════════════
-
-const CUSTOM_MAX_LEN = 500
-
-function QuestionsPanel({
-  questions, answers, customTexts, onSelect, onCustomText, onSubmit, onCancel, canSubmit, submitting,
-}: {
-  questions: AskUserQuestionItem[]
-  answers: string[][]
-  customTexts: string[]
-  onSelect: (questionIndex: number, label: string, multiSelect: boolean) => void
-  onCustomText: (questionIndex: number, text: string) => void
-  onSubmit: () => void
-  onCancel: () => void
-  canSubmit: boolean
-  submitting?: boolean
-}) {
-  const [tab, setTab] = useState(0)
-  /** 键盘高亮行：0..options.length-1 为预设，options.length 为「其他」 */
-  const [focusIdx, setFocusIdx] = useState(0)
-  const panelRef = useRef<HTMLDivElement>(null)
-  const otherInputRef = useRef<HTMLInputElement>(null)
-  const total = questions.length
-
-  useEffect(() => {
-    setTab(0)
-    setFocusIdx(0)
-  }, [questions])
-
-  const current = Math.min(tab, total - 1)
-  const q = questions[current]
-  const multi = q?.multiSelect ?? false
-  const selected = answers[current] || []
-  const customText = customTexts[current] || ''
-  const customPicked = selected.includes(CUSTOM_OPTION) || customText.trim().length > 0
-  const optionCount = q?.options.length ?? 0
-  const rowCount = optionCount + 1 // + 其他
-  const isLast = current >= total - 1
-  const currentAnswered = (() => {
-    if (!q) return false
-    if (customText.trim()) return true
-    const sel = selected.filter((l) => l !== CUSTOM_OPTION)
-    return sel.length > 0
-  })()
-
-  const goNext = useCallback(() => {
-    if (isLast) {
-      if (canSubmit && !submitting) onSubmit()
-      return
-    }
-    if (!currentAnswered) return
-    setTab((t) => Math.min(t + 1, total - 1))
-    setFocusIdx(0)
-  }, [isLast, canSubmit, submitting, onSubmit, currentAnswered, total])
-
-  const goPrev = useCallback(() => {
-    setTab((t) => Math.max(t - 1, 0))
-    setFocusIdx(0)
-  }, [])
-
-  const pickFocused = useCallback(() => {
-    if (!q) return
-    if (focusIdx >= optionCount) {
-      otherInputRef.current?.focus()
-      return
-    }
-    const opt = q.options[focusIdx]
-    if (opt) onSelect(current, opt.label, multi)
-  }, [q, focusIdx, optionCount, onSelect, current, multi])
-
-  useEffect(() => {
-    const el = panelRef.current
-    if (!el) return
-    el.focus({ preventScroll: true })
-  }, [current, questions])
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (submitting) return
-      const target = e.target as HTMLElement | null
-      const inOther = target === otherInputRef.current
-        || otherInputRef.current?.contains(target ?? null)
-
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        onCancel()
-        return
-      }
-
-      if (e.key === 'Enter' && !e.shiftKey) {
-        if (inOther && !customText.trim() && !currentAnswered) return
-        e.preventDefault()
-        goNext()
-        return
-      }
-
-      if (inOther) return
-
-      if (e.key === 'ArrowDown') {
-        e.preventDefault()
-        setFocusIdx((i) => Math.min(i + 1, rowCount - 1))
-        return
-      }
-      if (e.key === 'ArrowUp') {
-        e.preventDefault()
-        setFocusIdx((i) => Math.max(i - 1, 0))
-        return
-      }
-      if (e.key === ' ' || e.key === 'Spacebar') {
-        e.preventDefault()
-        pickFocused()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [
-    submitting, onCancel, goNext, pickFocused, rowCount, customText, currentAnswered,
-  ])
-
-  // 切题后若 focus 越界则归零
-  useEffect(() => {
-    setFocusIdx((i) => Math.min(i, Math.max(0, rowCount - 1)))
-  }, [rowCount, current])
-
-  if (!q) return null
-
-  const primaryLabel = submitting ? '提交中…' : isLast ? '提交' : '下一步'
-  const primaryDisabled = submitting || (isLast ? !canSubmit : !currentAnswered)
-
-  return (
-    <div
-      ref={panelRef}
-      tabIndex={-1}
-      data-component="ask-user-card"
-      className="ask-user-card animate-slide-in outline-none"
-      role="dialog"
-      aria-label={q.question}
-    >
-      <div data-slot="ask-user-header">
-        <div data-slot="ask-user-title-block">
-          {q.header && <div data-slot="ask-user-header-label">{q.header}</div>}
-          <h2 data-slot="ask-user-question">{q.question}</h2>
-          {multi && <div data-slot="ask-user-hint">可多选</div>}
-        </div>
-        <div data-slot="ask-user-header-actions">
-          {total > 1 && (
-            <div data-slot="ask-user-stepper" role="group" aria-label="问题进度">
-              <button
-                type="button"
-                data-slot="ask-user-step-btn"
-                onClick={goPrev}
-                disabled={current <= 0}
-                aria-label="上一题"
-              >
-                <ChevronUp size={14} aria-hidden="true" />
-              </button>
-              <span data-slot="ask-user-step-label">{current + 1} of {total}</span>
-              <button
-                type="button"
-                data-slot="ask-user-step-btn"
-                onClick={() => {
-                  if (currentAnswered) goNext()
-                }}
-                disabled={current >= total - 1 || !currentAnswered}
-                aria-label="下一题"
-              >
-                <ChevronDown size={14} aria-hidden="true" />
-              </button>
-            </div>
-          )}
-          <button
-            type="button"
-            data-slot="ask-user-close"
-            onClick={onCancel}
-            disabled={!!submitting}
-            aria-label="取消提问"
-          >
-            <X size={16} strokeWidth={1.75} aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-
-      <div data-slot="ask-user-options" role="listbox" aria-multiselectable={multi || undefined}>
-        {q.options.map((opt, i) => {
-          const picked = selected.includes(opt.label)
-          const focused = focusIdx === i
-          return (
-            <button
-              key={opt.label}
-              type="button"
-              role="option"
-              aria-selected={picked}
-              data-slot="ask-user-option"
-              data-picked={picked ? 'true' : undefined}
-              data-focused={focused ? 'true' : undefined}
-              onClick={() => {
-                setFocusIdx(i)
-                onSelect(current, opt.label, multi)
-              }}
-              onMouseEnter={() => setFocusIdx(i)}
-            >
-              <span data-slot="ask-user-option-main">
-                <span data-slot="ask-user-option-label">{opt.label}</span>
-                {opt.description && (
-                  <span data-slot="ask-user-option-desc" title={opt.description}>
-                    {opt.description}
-                  </span>
-                )}
-              </span>
-              {multi && picked && (
-                <Check size={14} data-slot="ask-user-option-check" aria-hidden="true" />
-              )}
-              {focused && !multi && (
-                <span data-slot="ask-user-option-keys" aria-hidden="true">
-                  <span data-slot="ask-kbd-mini">↑</span>
-                  <span data-slot="ask-kbd-mini">↓</span>
-                </span>
-              )}
-            </button>
-          )
-        })}
-      </div>
-
-      <div
-        data-slot="ask-user-other"
-        data-focused={focusIdx === optionCount ? 'true' : undefined}
-        data-picked={customPicked ? 'true' : undefined}
-        onClick={() => {
-          setFocusIdx(optionCount)
-          otherInputRef.current?.focus()
-        }}
-      >
-        <span data-slot="ask-user-other-label">其他</span>
-        <input
-          ref={otherInputRef}
-          id={`ask-user-other-${current}`}
-          name="ask-user-other"
-          data-slot="ask-user-other-input"
-          type="text"
-          value={customText}
-          maxLength={CUSTOM_MAX_LEN}
-          placeholder="请输入"
-          aria-label="其他答案"
-          onChange={(e) => onCustomText(current, e.target.value)}
-          onFocus={() => setFocusIdx(optionCount)}
-        />
-        <span data-slot="ask-user-other-count">
-          {customText.length}/{CUSTOM_MAX_LEN}
-        </span>
-      </div>
-
-      <div data-slot="ask-user-footer">
-        <button
-          type="button"
-          data-slot="ask-user-btn-cancel"
-          onClick={onCancel}
-          disabled={!!submitting}
-        >
-          取消
-          <kbd data-slot="ask-kbd">ESC</kbd>
-        </button>
-        <button
-          type="button"
-          data-slot="ask-user-btn-primary"
-          onClick={goNext}
-          disabled={primaryDisabled}
-        >
-          {submitting && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
-          {primaryLabel}
-          {!submitting && <kbd data-slot="ask-kbd" data-on-dark="true">↵</kbd>}
-        </button>
-      </div>
-    </div>
-  )
-}
