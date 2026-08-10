@@ -281,21 +281,9 @@ successor 切换已经正确执行时，SDK 仍会返回
 
 ### PREVIEW-001 资源路径解析
 
-**结论：原问题仅部分成立，不构成当前主路径 bug。**
+**结论：旧 `srcdoc` 路径已经退役，不构成当前主路径 bug。**
 
-`packages/web/src/features/canvas/preview-base.ts:30` 的最小探针：
-
-```text
-assets/a.png            -> /api/sessions/s1/workspace/project/assets/a.png
-./assets/a.png          -> /api/sessions/s1/workspace/project/assets/a.png
-../assets/a.png         -> /api/sessions/s1/workspace/project/assets/a.png
-/assets/a.png           -> /assets/a.png
-../assets/a.png?v=1#x   -> /api/sessions/s1/workspace/project/assets/a.png?v=1#x
-https://cdn/x.png       -> unchanged
-#hero                   -> unchanged
-```
-
-`../assets`、query/hash 已正确；当前 `solo-design` 也强制 pages 使用 `../assets/...`。只有根绝对 `/assets/...` 未重写，而它不属于当前 skill 的合法输出，因此这是兼容性/防御性增强，不是正常主路径 bug。不得采用会拒绝前导 `..` 的旧 normalize 实现，否则会破坏当前真实项目。
+早期探针针对 `features/canvas/preview-base.ts` 的 HTML 重写逻辑，但当前 Canvas iframe 直接使用 Server 提供的 `frame.contentUrl`，该 helper 已无生产或测试引用并被删除。资源路径问题应在 Server 生成的页面 URL 和真实 iframe 加载链路验证，不应重新引入客户端字符串重写兼容层。
 
 ### PATH-001 写工具没有绑定本轮 workspace
 
@@ -378,7 +366,7 @@ node --loader /tmp/evil.mjs /tmp/scan-minimal.mjs
 | SessionStore | `packages/agent-core/src/session-store/index.ts` |
 | 运行协调/AskUser | `packages/server/src/agent-state.ts`、`routes/sessions.ts`、`session-lifecycle.ts`、`session-hygiene.ts` |
 | 前端会话/SSE | `packages/web/src/app/useSessionWorkspace.ts`、`shared/hooks/useSessionRoute.ts`、`shared/api/client.ts` |
-| 画布/展示 | `packages/web/src/features/chat/useAgentEvents.ts`、`Workspace.tsx`、`app/App.tsx`、`features/canvas/PreviewCanvas.tsx`、`preview-base.ts` |
+| 画布/展示 | `packages/web/src/features/chat/useAgentEvents.ts`、`Workspace.tsx`、`app/App.tsx`、`features/canvas/PreviewCanvas.tsx` |
 | 路径安全 | `packages/agent-core/src/agent.ts`、`mcp-tools.ts`、`host-tools.ts`、`bash-script-policy.ts`、`packages/server/src/routes/files.ts` |
 | 错误契约 | `packages/shared/src/errors.ts`、`packages/server/src/routes/settings.ts`、`routes/skills.ts`、前端错误边界 |
 
