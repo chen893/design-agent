@@ -20,7 +20,7 @@ const MAX_DESIGN_BYTES = 5 * 1024 * 1024
 const PROJECT_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const HTML_SRC_RE = /^pages\/([a-z0-9]+(?:-[a-z0-9]+)*)\.html$/
 
-export type WorkspacePageReference = {
+type WorkspacePageReference = {
   declaredPageId: string
   title?: string
   htmlSrc: string

@@ -7,7 +7,7 @@ import { discoverWorkspaceDesignProjects } from './workspace-projects.js'
 
 const VALID: DesignDeviceType[] = ['desktop', 'tablet', 'mobile', 'freeSize']
 
-export function normalizeDesignDeviceType(raw: unknown): DesignDeviceType {
+function normalizeDesignDeviceType(raw: unknown): DesignDeviceType {
   if (typeof raw === 'string' && (VALID as string[]).includes(raw)) {
     return raw as DesignDeviceType
   }

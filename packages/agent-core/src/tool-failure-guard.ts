@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 
 export type ToolFailureGuardMode = 'off' | 'observe' | 'enforce'
 export type ToolFailureKind = 'permission' | 'execution'
-export type StableFailureReason =
+type StableFailureReason =
   | 'path_not_found'
   | 'path_denied'
   | 'command_exit_nonzero'
@@ -76,7 +76,7 @@ function normalizedOperationValue(value: unknown): unknown {
 }
 
 /** Group retries by the resource or operation they affect, not incidental payload bytes. */
-export function computeToolOperationKey(
+function computeToolOperationKey(
   toolName: string,
   input: Record<string, unknown>,
 ): string {
@@ -93,7 +93,7 @@ export function computeToolOperationKey(
   return digest(`${toolName}:${stableJson(identity)}`)
 }
 
-export function normalizeStableFailureReason(error: string): StableFailureReason {
+function normalizeStableFailureReason(error: string): StableFailureReason {
   if (/permission|denied|not allowed|outside|越界|拒绝/i.test(error)) return 'path_denied'
   if (/not found|no such file|enoent|不存在/i.test(error)) return 'path_not_found'
   if (/invalid|validation|required|参数|格式/i.test(error)) return 'invalid_input'

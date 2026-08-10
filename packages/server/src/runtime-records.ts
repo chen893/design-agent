@@ -139,9 +139,7 @@ export const RuntimeTurnSchema: z.ZodType<RuntimeTurn> = z.object({
   }
 })
 
-export type RuntimeQuestionStatus = 'pending' | 'answered' | 'closed'
-
-export interface RuntimeQuestionAnswer {
+interface RuntimeQuestionAnswer {
   itemId: string
   values: string[]
 }

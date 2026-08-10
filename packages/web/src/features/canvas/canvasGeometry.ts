@@ -11,7 +11,7 @@ export function frameRect(frame: CanvasFrame): CanvasRect {
   return { x: frame.x, y: frame.y, width: frame.width, height: frame.height }
 }
 
-export function sectionRect(section: CanvasSection): CanvasRect {
+function sectionRect(section: CanvasSection): CanvasRect {
   return { x: section.x, y: section.y, width: section.width, height: section.height }
 }
 

@@ -15,7 +15,7 @@ const RestartContextTurns = PositiveInteger
   .min(RESTART_CONTEXT_LIMITS.minTurns)
   .max(RESTART_CONTEXT_LIMITS.maxTurns)
 
-export const RuntimeConfigSchema = z.object({
+const RuntimeConfigSchema = z.object({
   port: Port.default(5181),
   httpJsonBodyLimitBytes: PositiveInteger.default(1024 * 1024),
   maxSessions: PositiveInteger.default(50),

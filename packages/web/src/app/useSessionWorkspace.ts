@@ -20,7 +20,7 @@ import { useRuntimeEventStream } from './use-runtime-event-stream.js'
 import { useSessionQuestions } from './use-session-questions.js'
 import { createPromptTurnIntent, createSteerTurnIntent } from './turn-intent.js'
 
-export type { PendingConfirm, SessionAgentApi, ToastShow } from './session-workspace-types.js'
+export type { PendingConfirm, SessionAgentApi } from './session-workspace-types.js'
 
 export function useSessionWorkspace(opts: SessionWorkspaceOptions) {
   const {

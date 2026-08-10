@@ -30,7 +30,7 @@ interface LockSnapshot {
   inode: number
 }
 
-export type RuntimeOwnerProcessStatus = 'alive' | 'absent' | 'unknown'
+type RuntimeOwnerProcessStatus = 'alive' | 'absent' | 'unknown'
 
 export interface RuntimeOwnerLockDependencies {
   createToken?: () => string

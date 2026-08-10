@@ -23,7 +23,7 @@ import type { AgentTaskKind } from './agent-definitions.js'
 import { McpOperationLatch } from './mcp-operation-latch.js'
 import { HostCompletionGate } from './host-completion.js'
 
-export type HostProjectValidationEntry =
+type HostProjectValidationEntry =
   | { project: string; ok: false; error: string }
   | { project: string; ok: boolean; report: ReturnType<typeof validateHostContract> }
 

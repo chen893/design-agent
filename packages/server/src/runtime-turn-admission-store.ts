@@ -27,7 +27,7 @@ export interface AdmitTurnInput {
   intent: TurnIntent
 }
 
-export type RuntimeAdmissionErrorCode =
+type RuntimeAdmissionErrorCode =
   | 'REQUEST_ID_CONFLICT'
   | 'INVALID_RECOVERY_SOURCE'
   | 'INVALID_STEER_CONTEXT'

@@ -32,7 +32,7 @@ import { ProjectAssetSchema } from './skill-md.js'
 import { discoverWorkspaceDesignProjects } from './workspace-projects.js'
 import type { ResolvedDesignSkill } from './design-skills.js'
 
-export type CreateDesignPageInput = {
+type CreateDesignPageInput = {
   slug: string
   title: string
   previewDeviceType?: DesignDeviceType
@@ -48,14 +48,14 @@ export type CreateDesignProjectInput = {
   projectAssets?: CreateDesignProjectAssetInput[]
 }
 
-export type CreateDesignProjectAssetInput = {
+type CreateDesignProjectAssetInput = {
   sourceRoot: string
   source: string
   path: string
   href: string
 }
 
-export type InstalledProjectAsset = {
+type InstalledProjectAsset = {
   source: string
   path: string
   href: string
@@ -80,7 +80,7 @@ export type PrepareDesignProjectAssetsResult =
       error: string
     }
 
-export type CreateDesignProjectPageResult = {
+type CreateDesignProjectPageResult = {
   pageId: string
   title: string
   htmlSrc: string

@@ -12,7 +12,7 @@ import {
   type DesignDeviceType,
 } from '@design-agent/shared'
 
-export type HostContractIssue = {
+type HostContractIssue = {
   level: 'error' | 'warning'
   code: string
   path?: string

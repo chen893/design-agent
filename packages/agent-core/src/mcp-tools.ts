@@ -17,7 +17,7 @@ const AspectRatioSchema = z.enum([
 const DEFAULT_IMAGE_ROLE = 'critical-hero' as const
 
 export const IMAGE_MCP_SERVER_ID = 'design_agent'
-export const IMAGE_MCP_TOOL_ID = 'generate_image'
+const IMAGE_MCP_TOOL_ID = 'generate_image'
 export const IMAGE_TOOL_NAME = `mcp__${IMAGE_MCP_SERVER_ID}__${IMAGE_MCP_TOOL_ID}` as const
 
 function defaultAspectForRole(role: string): MiniMaxAspectRatio {

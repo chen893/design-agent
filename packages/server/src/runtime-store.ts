@@ -88,7 +88,6 @@ export {
 } from './runtime-turn-admission-store.js'
 export type {
   AdmitTurnInput,
-  RuntimeAdmissionErrorCode,
 } from './runtime-turn-admission-store.js'
 export type { RunDiagnosticRecord } from './runtime-diagnostic-store.js'
 export { AgentEventBudgetExceededError } from './runtime-agent-event-store.js'

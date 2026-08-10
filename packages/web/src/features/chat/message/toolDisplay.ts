@@ -7,7 +7,7 @@ export function basename(filePath: string | undefined): string | undefined {
 }
 
 /** 时间线展示用短路径：去掉本机绝对前缀 */
-export function shortDisplayPath(filePath: string | undefined): string | undefined {
+function shortDisplayPath(filePath: string | undefined): string | undefined {
   if (!filePath) return undefined
   const normalized = filePath.replace(/\\/g, '/')
   const markers = ['/.data/sessions/', '/workspace/', '/skills/', '/assets/design-libraries/', '/packages/']

@@ -6,7 +6,7 @@ import { cn } from '../lib/cn.js'
 export const Dialog = DialogPrimitive.Root
 export const DialogClose = DialogPrimitive.Close
 
-export function DialogOverlay({
+function DialogOverlay({
   className,
   ...props
 }: ComponentProps<typeof DialogPrimitive.Overlay>) {

@@ -1,14 +1,9 @@
 /** 清洗 think 标签与零宽字符（保留首尾空白，供流式碎片拼接） */
-export function scrubTextKeepWs(s: string): string {
+function scrubTextKeepWs(s: string): string {
   return s
     .replace(/<\/?think>/gi, '')
     .replace(/<\/?redacted_thinking>/gi, '')
     .replace(/\u200b/g, '')
-}
-
-/** 清洗思考/正文里的 think 标签与零宽字符 */
-export function scrubText(s: string): string {
-  return scrubTextKeepWs(s).trim()
 }
 
 /**

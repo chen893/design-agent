@@ -77,10 +77,8 @@ function createRuntimeContext() {
     return {
       runtimeStore: store,
       canvasArtifactStore: artifacts,
-      canvasGenerationService: canvasGenerations,
       eventHub: events,
       sessionService: new SessionService(store),
-      agentRuntimeState: runtimeState,
       runCoordinator: coordinator,
       turnTelemetry: telemetry,
       releaseRuntimeOwnership() {
@@ -105,10 +103,8 @@ const runtimeContext = createRuntimeContext()
 export const {
   runtimeStore,
   canvasArtifactStore,
-  canvasGenerationService,
   eventHub,
   sessionService,
-  agentRuntimeState,
   runCoordinator,
   turnTelemetry,
   releaseRuntimeOwnership,

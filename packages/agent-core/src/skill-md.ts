@@ -8,7 +8,7 @@ function isPortableRelativePath(value: string): boolean {
     && value.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..')
 }
 
-export function expectedProjectAssetHref(path: string): string {
+function expectedProjectAssetHref(path: string): string {
   return `../${path}`
 }
 
@@ -48,7 +48,7 @@ const SkillFrontmatterSchema = z.object({
     .optional(),
 }).passthrough()
 
-export type SkillProjectAsset = z.infer<typeof ProjectAssetSchema>
+type SkillProjectAsset = z.infer<typeof ProjectAssetSchema>
 
 export interface SkillMetadata {
   name?: string

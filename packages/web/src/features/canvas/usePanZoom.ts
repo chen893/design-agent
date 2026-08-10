@@ -7,7 +7,7 @@ const VIEWPORT_PADDING = 24
 const WHEEL_ZOOM_FACTOR = 1.1
 const BUTTON_ZOOM_FACTOR = 1.2
 
-export interface CanvasViewport {
+interface CanvasViewport {
   x: number
   y: number
   zoom: number
