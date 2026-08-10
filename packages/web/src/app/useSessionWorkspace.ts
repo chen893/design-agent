@@ -1,62 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError } from '../shared/api/client'
 import type {
-  CanvasAttachment,
   ChatSession,
   DesignLibrary,
   Message,
-  PendingQuestion,
-  RuntimeEvent,
   SessionBootstrap,
   Turn,
   QuestionAnswer,
 } from '../types'
-import type { CanvasProjection } from '../features/canvas/canvasReducer'
 import { getMockData } from '../features/chat/fixtures/mock-data'
-import { codeToastMessage, errorToastMessage } from '../shared/lib/errors'
+import { errorToastMessage } from '../shared/lib/errors'
 import { startRetriableLoad } from '../shared/lib/retry'
 import { resolveActiveDesignSkill } from '../features/skills/designSkillSelection'
 import type { RuntimeConnection } from '../features/chat/run-status-presentation'
+import type {
+  PendingConfirm,
+  SessionWorkspaceOptions,
+} from './session-workspace-types.js'
+import { useRuntimeEventStream } from './use-runtime-event-stream.js'
 
-export type ToastShow = (
-  type: 'error' | 'success' | 'info',
-  message: string,
-  detail?: string,
-) => void
+export type { PendingConfirm, SessionAgentApi, ToastShow } from './session-workspace-types.js'
 
-/** Agent 能力切片：会话动作需要的画布 / SSE 接口（由 App 注入） */
-export type SessionAgentApi = {
-  clearCanvas: () => void
-  setCanvasProjection: (projection: CanvasProjection) => void
-  setPendingQuestion: (question: PendingQuestion | null) => void
-  getPendingQuestion: () => PendingQuestion | null
-  applyBootstrap: (bootstrap: SessionBootstrap) => void
-  handleRuntimeEvent: (event: RuntimeEvent) => void
-}
-
-/** 应用内确认弹窗请求（替代 window.confirm） */
-export type PendingConfirm = {
-  title: string
-  message: string
-  confirmLabel?: string
-  danger?: boolean
-  action: 'stop-and-new-session'
-}
-
-const EVENT_RECONNECT_BASE_MS = 1_000
-const EVENT_RECONNECT_MAX_MS = 10_000
-
-export function useSessionWorkspace(opts: {
-  isDemo: boolean
-  isEmptyMode: boolean
-  showToast: ToastShow
-  agent: SessionAgentApi
-  pushSessionRoute: (id: string) => void
-  setMobileSidebarOpen?: (open: boolean) => void
-  /** 新建/删除会话时重置右栏等面板状态（hadCanvasContent、rightPanelOpen） */
-  onResetPanels?: () => void
-  getCanvasAttachments?: () => CanvasAttachment[]
-}) {
+export function useSessionWorkspace(opts: SessionWorkspaceOptions) {
   const {
     isDemo,
     isEmptyMode,
@@ -344,124 +309,20 @@ export function useSessionWorkspace(opts: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentSession?.id])
 
-  // Runtime events are replayed from the bootstrap cursor. Reconnects advance the query cursor,
-  // because the server intentionally treats `after` as the replay authority.
-  useEffect(() => {
-    if (!eventSubscription || isDemo) return
-    let cancelled = false
-    let unsubscribe: (() => void) | undefined
-    let reconnectTimer: ReturnType<typeof setTimeout> | undefined
-    let reconnectAttempt = 0
-    let disconnectToastShown = false
-    const { sessionId, generation } = eventSubscription
-
-    const isCurrent = () => !cancelled
-      && generation === sessionLoadGenRef.current
-      && currentSessionIdRef.current === sessionId
-
-    const scheduleReconnect = () => {
-      if (!isCurrent() || reconnectTimer) return
-      const delay = Math.min(
-        EVENT_RECONNECT_BASE_MS * (2 ** reconnectAttempt),
-        EVENT_RECONNECT_MAX_MS,
-      )
-      reconnectAttempt += 1
-      reconnectTimer = setTimeout(() => {
-        reconnectTimer = undefined
-        connect()
-      }, delay)
-    }
-
-    const handleDisconnect = (error?: Error) => {
-      if (!isCurrent()) return
-      if (error) console.error('Runtime event connection error:', error)
-      unsubscribe?.()
-      unsubscribe = undefined
-      setRuntimeConnection(navigator.onLine ? 'reconnecting' : 'offline')
-      if (!disconnectToastShown) {
-        disconnectToastShown = true
-        showToast(
-          'info',
-          codeToastMessage('SSE_DISCONNECTED'),
-          '后台可能仍在执行，正在从已确认的事件位置重连…',
-        )
-      }
-      scheduleReconnect()
-    }
-
-    function connect() {
-      if (!isCurrent()) return
-      unsubscribe?.()
-      setRuntimeConnection(reconnectAttempt > 0 ? 'reconnecting' : 'connecting')
-      unsubscribe = api.subscribeEvents(
-        sessionId,
-        eventCursorRef.current,
-        event => {
-          if (!isCurrent()) return
-          if (event.type === 'stream.reset') {
-            unsubscribe?.()
-            unsubscribe = undefined
-            setMessagesLoading(true)
-            void loadRuntimeBootstrap(sessionId, generation, {
-              allowCursorRewind: true,
-              restartEvents: true,
-            })
-              .catch((error) => {
-                if (!isCurrent()) return
-                console.error('Runtime bootstrap reset failed:', error)
-                scheduleReconnect()
-              })
-              .finally(() => {
-                if (isCurrent()) setMessagesLoading(false)
-              })
-            return
-          }
-          if (event.seq <= eventCursorRef.current) return
-          if (event.seq !== eventCursorRef.current + 1) {
-            handleDisconnect(new Error(
-              `运行时事件序号不连续: expected=${eventCursorRef.current + 1} actual=${event.seq}`,
-            ))
-            return
-          }
-          agentRef.current.handleRuntimeEvent(event)
-          eventCursorRef.current = event.seq
-          if (
-            event.type === 'message.upsert'
-            && event.data.message.role === 'assistant'
-            && event.turnId
-          ) {
-            activeTurnIdRef.current = event.turnId
-            setCurrentSession(prev => prev?.id === sessionId
-              ? { ...prev, activity: 'running' }
-              : prev)
-          }
-        },
-        handleDisconnect,
-        () => {
-          if (!isCurrent()) return
-          setRuntimeConnection('connected')
-          if (reconnectAttempt > 0) {
-            showToast('info', codeToastMessage('SSE_RECONNECT'))
-          }
-          reconnectAttempt = 0
-          disconnectToastShown = false
-        },
-      )
-    }
-
-    connect()
-
-    return () => {
-      cancelled = true
-      if (reconnectTimer) clearTimeout(reconnectTimer)
-      unsubscribe?.()
-    }
-  }, [
+  useRuntimeEventStream({
     eventSubscription,
     isDemo,
     loadRuntimeBootstrap,
     showToast,
-  ])
+    agentRef,
+    sessionLoadGenRef,
+    currentSessionIdRef,
+    activeTurnIdRef,
+    eventCursorRef,
+    setMessagesLoading,
+    setRuntimeConnection,
+    setCurrentSession,
+  })
 
   /** 按会话持久化设计系统选择（无会话时仅记本地，创建会话后写入） */
   async function handleSelectLibrary(id: string | undefined) {
