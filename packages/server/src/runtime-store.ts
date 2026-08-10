@@ -17,7 +17,6 @@ import {
   ChatSessionSchema,
   MessageSchema,
   RUNTIME_PROTOCOL_LIMITS,
-  PendingQuestionSchema,
   RunDiagnosticDataSchema,
   RuntimeEventSchema,
   SSEEventSchema,
@@ -37,26 +36,20 @@ import {
   type CanvasSection,
   type ChatSession,
   type Message,
-  type MessageOutcome,
   type Part,
   type PendingQuestion,
   type QuestionAnswer,
-  type RecoveryMode,
   type RunDiagnosticData,
   type RuntimeEvent,
   type SessionBootstrap,
   type SSEEvent,
-  type SessionResultReason,
   type Turn,
   type TurnIntent,
-  type TurnState,
   type ToolErrorBody,
   type UserMessage,
 } from '@design-agent/shared'
 import {
   RuntimeStopReasonSchema,
-  RuntimeTurnFailureSchema,
-  RuntimeTurnSchema,
   type RuntimeAnsweredQuestion,
   type RuntimeSessionRecord,
   type RuntimeStopReason,
@@ -102,6 +95,32 @@ import {
   type FinishTurnInput,
 } from './runtime-terminal-projection.js'
 import { migrateRuntimeSchema } from './runtime-schema.js'
+import type {
+  CanvasOperationRow,
+  CanvasProjectionRow,
+  EventRow,
+  MessagePartChunkRow,
+  MessageRow,
+  QuestionRow,
+  RunDiagnosticRow,
+  SessionRow,
+  ToolErrorRow,
+  TurnRow,
+} from './runtime-store-rows.js'
+import {
+  publicSessionResult,
+  toPendingQuestion,
+  toRuntimeAnsweredQuestion,
+  toRuntimeSessionRecord,
+  toRuntimeTurn,
+} from './runtime-store-projection.js'
+import {
+  assertAgentEventOwnership,
+  byteLengthOfJson,
+  generatedSessionTitle,
+  textForIntent,
+  validateQuestionAnswers,
+} from './runtime-store-policy.js'
 
 const DEFAULT_EVENT_RETENTION_COUNT = 10_000
 const DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 5_000
@@ -110,7 +129,6 @@ const DEFAULT_MAX_QUEUED_INTENT_BYTES = 256 * 1024
 const DEFAULT_MAX_QUEUED_BYTES_PER_SESSION = 2 * 1024 * 1024
 const DEFAULT_MAX_AGENT_EVENT_BYTES_PER_TURN = 8 * 1024 * 1024
 const DEFAULT_SESSION_TITLE = '新建设计'
-const GENERATED_SESSION_TITLE_CHARACTERS = 24
 
 export interface RuntimeStoreOptions {
   busyTimeoutMs?: number
@@ -144,60 +162,6 @@ export type EventCursorStatus =
       reason: 'cursor_expired' | 'cursor_ahead'
     }
 
-type SessionRow = {
-  id: string
-  title: string
-  title_is_auto: number
-  created_at: number
-  updated_at: number
-  workspace_path: string
-  design_library_id: string | null
-  design_skill_id: string | null
-  last_event_seq: number
-  next_admission_seq: number
-}
-
-type TurnRow = {
-  id: string
-  session_id: string
-  admission_seq: number
-  predecessor_turn_id: string | null
-  request_id: string
-  intent_json: string
-  state: TurnState
-  stop_reason: RuntimeStopReason | null
-  user_message_id: string | null
-  assistant_message_id: string
-  provider_session_id: string | null
-  trace_id: string | null
-  root_span_id: string | null
-  recovery_mode: RecoveryMode
-  failure_json: string | null
-  result_reason: SessionResultReason | null
-  agent_event_bytes: number
-  run_status_json: string | null
-  created_at: number
-  started_at: number | null
-  completed_at: number | null
-}
-
-type MessageRow = {
-  id: string
-  session_id: string
-  turn_id: string
-  role: Message['role']
-  body_json: string
-}
-
-type CanvasOperationRow = {
-  operation_id: string
-  session_id: string
-  sequence: number
-  state: 'applied' | 'undone' | 'discarded'
-  body_json: string
-  created_at: number
-}
-
 const CanvasProjectionPatchSchema = z.object({
   frames: z.array(z.object({
     id: z.string().uuid(),
@@ -222,35 +186,6 @@ const CanvasOperationRecordSchema = z.object({
 }).strict()
 type CanvasOperationRecord = z.infer<typeof CanvasOperationRecordSchema>
 
-type QuestionRow = {
-  id: string
-  session_id: string
-  turn_id: string
-  items_json: string
-  status: 'pending' | 'answered' | 'closed'
-  answers_json: string | null
-  expires_at: number
-}
-
-type EventRow = {
-  seq: number
-  session_id: string
-  turn_id: string | null
-  type: SSEEvent['type']
-  data_json: string
-  occurred_at: number
-}
-
-type RunDiagnosticRow = {
-  id: number
-  session_id: string
-  turn_id: string
-  data_json: string
-  occurred_at: number
-  trace_id: string | null
-  span_id: string | null
-}
-
 export interface RunDiagnosticRecord {
   id: number
   sessionId: string
@@ -259,21 +194,6 @@ export interface RunDiagnosticRecord {
   traceId?: string
   spanId?: string
   diagnostic: RunDiagnosticData
-}
-
-type MessagePartChunkRow = {
-  part_id: string
-  field: 'text' | 'reasoning'
-  delta: string
-}
-
-type ToolErrorRow = {
-  tool_use_id: string
-  body_json: string
-}
-
-type CanvasProjectionRow = {
-  body_json: string
 }
 
 type ToolStateStatus = Extract<Part, { type: 'tool' }>['state']['status']
@@ -399,7 +319,7 @@ export class RuntimeStore {
 
   getSessionRecord(id: string): RuntimeSessionRecord | undefined {
     const row = this.getSessionRow(id)
-    return row ? this.toSession(row) : undefined
+    return row ? toRuntimeSessionRecord(row) : undefined
   }
 
   requireSessionRecord(id: string): RuntimeSessionRecord {
@@ -412,7 +332,7 @@ export class RuntimeStore {
     const rows = this.database.prepare(`
       SELECT * FROM sessions ORDER BY updated_at DESC, rowid DESC
     `).all() as SessionRow[]
-    return rows.map((row) => this.toSession(row))
+    return rows.map((row) => toRuntimeSessionRecord(row))
   }
 
   updateSession(
@@ -669,19 +589,19 @@ export class RuntimeStore {
       SELECT * FROM turns WHERE session_id = ? AND state IN (${placeholders})
     ORDER BY admission_seq DESC LIMIT 1
     `).get(sessionId, ...ACTIVE_STATES) as TurnRow | undefined
-    return row ? this.toTurn(row) : undefined
+    return row ? toRuntimeTurn(row) : undefined
   }
 
   getTurn(turnId: string): RuntimeTurn | undefined {
     const row = this.database.prepare('SELECT * FROM turns WHERE id = ?').get(turnId) as TurnRow | undefined
-    return row ? this.toTurn(row) : undefined
+    return row ? toRuntimeTurn(row) : undefined
   }
 
   turnsForSession(sessionId: string): RuntimeTurn[] {
     const rows = this.database.prepare(`
       SELECT * FROM turns WHERE session_id = ? ORDER BY admission_seq
     `).all(sessionId) as TurnRow[]
-    return rows.map((row) => this.toTurn(row))
+    return rows.map((row) => toRuntimeTurn(row))
   }
 
   agentTaskContextForTurn(turnId: string, maxTurns: number): AgentTaskContextWindow {
@@ -767,8 +687,8 @@ export class RuntimeStore {
         ...selectedRows.map((row) => row.id),
       ) as QuestionRow[]
       return {
-        turns: selectedRows.map((row) => this.toTurn(row)),
-        answeredQuestions: questionRows.map((row) => this.toAnsweredQuestion(row)),
+        turns: selectedRows.map((row) => toRuntimeTurn(row)),
+        answeredQuestions: questionRows.map((row) => toRuntimeAnsweredQuestion(row)),
         truncated,
       }
     })
@@ -949,7 +869,7 @@ export class RuntimeStore {
         return undefined
       }
 
-      const question = this.toQuestion(row)
+      const question = toPendingQuestion(row)
       const orderedAnswers = validateQuestionAnswers(answers, question.items)
       if (!orderedAnswers) return undefined
 
@@ -984,14 +904,14 @@ export class RuntimeStore {
       WHERE session_id = ? AND status = 'pending' AND expires_at > ?
       ORDER BY rowid DESC LIMIT 1
     `).get(sessionId, Date.now()) as QuestionRow | undefined
-    return row ? this.toQuestion(row) : undefined
+    return row ? toPendingQuestion(row) : undefined
   }
 
   getQuestion(questionId: string): PendingQuestion | undefined {
     const row = this.database.prepare(`
       SELECT * FROM questions WHERE id = ? AND status = 'pending' AND expires_at > ?
     `).get(questionId, Date.now()) as QuestionRow | undefined
-    return row ? this.toQuestion(row) : undefined
+    return row ? toPendingQuestion(row) : undefined
   }
 
   closeQuestion(
@@ -1024,7 +944,7 @@ export class RuntimeStore {
       WHERE session_id = ? AND status = 'answered' AND answers_json IS NOT NULL
       ORDER BY rowid
     `).all(sessionId) as QuestionRow[]
-    return rows.map((row) => this.toAnsweredQuestion(row))
+    return rows.map((row) => toRuntimeAnsweredQuestion(row))
   }
 
   answeredQuestionsForTurn(turnId: string): RuntimeAnsweredQuestion[] {
@@ -1034,7 +954,7 @@ export class RuntimeStore {
       WHERE turn_id = ? AND status = 'answered' AND answers_json IS NOT NULL
       ORDER BY rowid
     `).all(turnId) as QuestionRow[]
-    return rows.map((row) => this.toAnsweredQuestion(row))
+    return rows.map((row) => toRuntimeAnsweredQuestion(row))
   }
 
   bootstrap(sessionId: string): SessionBootstrap {
@@ -1042,7 +962,7 @@ export class RuntimeStore {
       this.requireSession(sessionId)
       const turns = (this.database.prepare(`
         SELECT * FROM turns WHERE session_id = ? ORDER BY admission_seq
-      `).all(sessionId) as TurnRow[]).map((row) => toPublicTurn(this.toTurn(row)))
+      `).all(sessionId) as TurnRow[]).map((row) => toPublicTurn(toRuntimeTurn(row)))
       const messages = (this.database.prepare(`
         SELECT messages.* FROM messages
         INNER JOIN turns
@@ -1162,7 +1082,7 @@ export class RuntimeStore {
       ORDER BY session_id, admission_seq
     `).all() as TurnRow[]
     return rows.map((row) => {
-      const turn = this.toTurn(row)
+      const turn = toRuntimeTurn(row)
       return this.finishTurn(turn.id, reconciliationResultFor(turn))
     })
   }
@@ -1183,7 +1103,7 @@ export class RuntimeStore {
     const row = this.database.prepare(`
       SELECT * FROM turns WHERE session_id = ? AND request_id = ?
     `).get(sessionId, requestId) as TurnRow | undefined
-    return row ? this.toTurn(row) : undefined
+    return row ? toRuntimeTurn(row) : undefined
   }
 
   private getSessionRow(sessionId: string): SessionRow | undefined {
@@ -2463,76 +2383,6 @@ export class RuntimeStore {
     `).run(now, sessionId)
   }
 
-  private toTurn(row: TurnRow): RuntimeTurn {
-    return RuntimeTurnSchema.parse({
-      id: row.id,
-      sessionId: row.session_id,
-      admissionSeq: row.admission_seq,
-      ...(row.predecessor_turn_id ? { predecessorTurnId: row.predecessor_turn_id } : {}),
-      requestId: row.request_id,
-      intent: TurnIntentSchema.parse(JSON.parse(row.intent_json)),
-      state: row.state,
-      ...(row.stop_reason ? { stopReason: row.stop_reason } : {}),
-      ...(row.user_message_id ? { userMessageId: row.user_message_id } : {}),
-      assistantMessageId: row.assistant_message_id,
-      ...(row.provider_session_id ? { providerSessionId: row.provider_session_id } : {}),
-      ...(row.trace_id ? { traceId: row.trace_id } : {}),
-      ...(row.root_span_id ? { rootSpanId: row.root_span_id } : {}),
-      recoveryMode: row.recovery_mode,
-      ...(row.failure_json
-        ? { failure: RuntimeTurnFailureSchema.parse(JSON.parse(row.failure_json)) }
-        : {}),
-      ...(row.result_reason ? { resultReason: row.result_reason } : {}),
-      createdAt: row.created_at,
-      ...(row.started_at !== null ? { startedAt: row.started_at } : {}),
-      ...(row.completed_at !== null ? { completedAt: row.completed_at } : {}),
-    })
-  }
-
-  private toQuestion(row: QuestionRow): PendingQuestion {
-    return PendingQuestionSchema.parse({
-      id: row.id,
-      sessionId: row.session_id,
-      turnId: row.turn_id,
-      items: JSON.parse(row.items_json),
-      expiresAt: row.expires_at,
-    })
-  }
-
-  private toAnsweredQuestion(row: QuestionRow): RuntimeAnsweredQuestion {
-    if (row.status !== 'answered' || !row.answers_json) {
-      throw new Error(`Question is not answered: ${row.id}`)
-    }
-    const question = this.toQuestion(row)
-    const answers = JSON.parse(row.answers_json) as unknown
-    const orderedAnswers = validateQuestionAnswers(
-      Array.isArray(answers) ? answers as QuestionAnswer[] : [],
-      question.items,
-    )
-    if (!orderedAnswers) throw new Error(`Stored question answers are invalid: ${row.id}`)
-    return {
-      id: row.id,
-      turnId: row.turn_id,
-      items: question.items.map((item) => ({ id: item.id, question: item.question })),
-      answers: question.items.map((item, index) => ({
-        itemId: item.id,
-        values: orderedAnswers[index]!,
-      })),
-    }
-  }
-
-  private toSession(row: SessionRow): RuntimeSessionRecord {
-    return {
-      id: row.id,
-      title: row.title,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-      workspacePath: row.workspace_path,
-      ...(row.design_library_id ? { designLibrary: row.design_library_id } : {}),
-      ...(row.design_skill_id ? { designSkillId: row.design_skill_id } : {}),
-    }
-  }
-
   private toPublicSession(row: SessionRow): ChatSession {
     const latest = this.database.prepare(`
       SELECT * FROM turns
@@ -2564,83 +2414,4 @@ export class RuntimeStore {
     }
     return ChatSessionSchema.parse(session)
   }
-}
-
-function generatedSessionTitle(prompt: string): string {
-  const title = prompt.trim()
-  if (title.length <= GENERATED_SESSION_TITLE_CHARACTERS) return title
-  return `${title.slice(0, GENERATED_SESSION_TITLE_CHARACTERS)}...`
-}
-
-function textForIntent(intent: TurnIntent): string {
-  if (intent.type === 'steer') return intent.text
-  if (intent.type === 'prompt') return intent.task.prompt
-  return ''
-}
-
-function byteLengthOfJson(value: unknown): number {
-  const serialized = JSON.stringify(value)
-  if (serialized === undefined) throw new Error('Agent event is not JSON serializable')
-  return Buffer.byteLength(serialized, 'utf8')
-}
-
-function assertAgentEventOwnership(turn: RuntimeTurn, event: AgentEvent): void {
-  if (event.type === 'part.upsert' || event.type === 'part.delta') {
-    if (event.data.messageId !== turn.assistantMessageId) {
-      throw new Error('Agent part event does not belong to the active turn')
-    }
-    return
-  }
-  if (
-    event.type === 'canvas.page_generating'
-    || event.type === 'canvas.page_generated'
-    || event.type === 'run.status'
-    || event.type === 'run.diagnostic'
-    || event.type === 'error'
-  ) return
-}
-
-function publicSessionResult(row: TurnRow): ChatSession['lastResult'] {
-  if (!TERMINAL_STATES.includes(row.state) || !row.result_reason || row.completed_at === null) {
-    throw new Error(`Terminal session projection is incomplete: ${row.id}`)
-  }
-  const failure = row.failure_json
-    ? RuntimeTurnFailureSchema.parse(JSON.parse(row.failure_json))
-    : undefined
-  const outcome: MessageOutcome = row.state === 'succeeded'
-    ? 'ok'
-    : row.state === 'failed'
-      ? 'error'
-      : 'aborted'
-  return {
-    outcome,
-    reason: row.result_reason,
-    ...(failure?.message ? { message: failure.message } : {}),
-    completedAt: row.completed_at,
-  }
-}
-
-function validateQuestionAnswers(
-  answers: QuestionAnswer[],
-  items: PendingQuestion['items'],
-): string[][] | undefined {
-  if (!Array.isArray(answers) || answers.length !== items.length) return undefined
-  const byItem = new Map<string, string[]>()
-  for (const answer of answers) {
-    if (!answer || typeof answer.itemId !== 'string' || byItem.has(answer.itemId)) {
-      return undefined
-    }
-    if (!Array.isArray(answer.values) || answer.values.length === 0) return undefined
-    const values = answer.values.map((value) => typeof value === 'string' ? value.trim() : '')
-    if (values.some((value) => !value) || new Set(values).size !== values.length) return undefined
-    byItem.set(answer.itemId, values)
-  }
-
-  const ordered: string[][] = []
-  for (const item of items) {
-    const values = byItem.get(item.id)
-    if (!values || (!item.multiSelect && values.length !== 1)) return undefined
-    ordered.push(values)
-  }
-  return ordered
 }
