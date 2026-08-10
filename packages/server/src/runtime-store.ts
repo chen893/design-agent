@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -27,7 +26,6 @@ import {
   type SessionBootstrap,
   type SSEEvent,
   type Turn,
-  type TurnIntent,
   type UserMessage,
 } from '@design-agent/shared'
 import {
@@ -45,10 +43,7 @@ import {
   projectAgentPart,
   sanitizeAgentEvent,
 } from './runtime-public-projection.js'
-import {
-  canvasAttachmentsForIntent,
-  normalizeCanvasEvent,
-} from './runtime-canvas-projection.js'
+import { normalizeCanvasEvent } from './runtime-canvas-projection.js'
 import {
   ACTIVE_STATES,
   TERMINAL_STATES,
@@ -71,8 +66,6 @@ import {
 import {
   assertAgentEventOwnership,
   byteLengthOfJson,
-  generatedSessionTitle,
-  textForIntent,
 } from './runtime-store-policy.js'
 import {
   RuntimeQuestionStore,
@@ -90,9 +83,20 @@ import {
   RuntimeTurnStore,
   type AgentTaskContextWindow,
 } from './runtime-turn-store.js'
+import {
+  RuntimeTurnAdmissionStore,
+  type AdmitTurnInput,
+} from './runtime-turn-admission-store.js'
 
 export type { EventCursorStatus } from './runtime-event-store.js'
 export type { AgentTaskContextWindow } from './runtime-turn-store.js'
+export {
+  RuntimeAdmissionError,
+} from './runtime-turn-admission-store.js'
+export type {
+  AdmitTurnInput,
+  RuntimeAdmissionErrorCode,
+} from './runtime-turn-admission-store.js'
 
 const DEFAULT_EVENT_RETENTION_COUNT = 10_000
 const DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 5_000
@@ -128,30 +132,6 @@ export interface RunDiagnosticRecord {
   diagnostic: RunDiagnosticData
 }
 
-export interface AdmitTurnInput {
-  sessionId: string
-  requestId: string
-  intent: TurnIntent
-}
-
-export type RuntimeAdmissionErrorCode =
-  | 'REQUEST_ID_CONFLICT'
-  | 'INVALID_RECOVERY_SOURCE'
-  | 'INVALID_STEER_CONTEXT'
-  | 'INVALID_CANVAS_ATTACHMENT'
-  | 'QUEUE_CAPACITY_EXCEEDED'
-  | 'INTENT_TOO_LARGE'
-
-export class RuntimeAdmissionError extends Error {
-  constructor(
-    readonly code: RuntimeAdmissionErrorCode,
-    message: string,
-  ) {
-    super(message)
-    this.name = 'RuntimeAdmissionError'
-  }
-}
-
 export class RuntimeStore {
   private readonly database: DatabaseSync
   private readonly options: ResolvedRuntimeStoreOptions
@@ -162,6 +142,7 @@ export class RuntimeStore {
   private readonly sessions: RuntimeSessionStore
   private readonly events: RuntimeEventStore
   private readonly turns: RuntimeTurnStore
+  private readonly admissions: RuntimeTurnAdmissionStore
 
   constructor(path: string, options: RuntimeStoreOptions = {}) {
     this.options = {
@@ -217,6 +198,20 @@ export class RuntimeStore {
       requireTurn: (turnId) => this.requireTurn(turnId),
       appendEvent: (sessionId, turnId, event) => this.appendEvent(sessionId, turnId, event),
     })
+    this.admissions = new RuntimeTurnAdmissionStore({
+      database: this.database,
+      transaction: (operation) => this.transaction(operation),
+      maxQueuedTurnsPerSession: this.options.maxQueuedTurnsPerSession,
+      maxQueuedIntentBytes: this.options.maxQueuedIntentBytes,
+      maxQueuedBytesPerSession: this.options.maxQueuedBytesPerSession,
+      sessions: this.sessions,
+      messages: this.messages,
+      canvas: this.canvas,
+      canvasGenerations: this.canvasGenerations,
+      turns: this.turns,
+      agentTaskSelectionForRow: (row) => this.agentTaskSelectionForTurnRow(row),
+      appendEvent: (sessionId, turnId, event) => this.appendEvent(sessionId, turnId, event),
+    })
     this.questions = new RuntimeQuestionStore({
       database: this.database,
       transaction: (operation) => this.transaction(operation),
@@ -270,126 +265,7 @@ export class RuntimeStore {
   }
 
   admitTurn(input: AdmitTurnInput): { turn: RuntimeTurn; admitted: boolean } {
-    return this.transaction(() => {
-      const session = this.requireSession(input.sessionId)
-      const intent = TurnIntentSchema.parse(input.intent)
-      const existing = this.findTurnByRequest(input.sessionId, input.requestId)
-      if (existing) {
-        if (JSON.stringify(existing.intent) !== JSON.stringify(intent)) {
-          throw new RuntimeAdmissionError(
-            'REQUEST_ID_CONFLICT',
-            'requestId is already associated with a different intent',
-          )
-        }
-        return { turn: existing, admitted: false }
-      }
-      this.assertSteerContext(input.sessionId, intent)
-      this.assertRecoverySource(input.sessionId, intent)
-      this.assertCanvasAttachments(input.sessionId, intent)
-      const intentJson = JSON.stringify(intent)
-      this.assertQueueCapacity(input.sessionId, intentJson)
-
-      const now = Date.now()
-      const turnId = randomUUID()
-      const userMessageId = intent.type === 'recover' ? undefined : randomUUID()
-      const assistantMessageId = randomUUID()
-      const predecessor = this.latestTurnRow(input.sessionId)
-      const hasEarlierWork = Boolean(this.database.prepare(`
-        SELECT 1 FROM turns
-        WHERE session_id = ?
-          AND state IN ('queued', 'starting', 'running', 'waiting_for_user', 'stopping')
-        LIMIT 1
-      `).get(input.sessionId))
-      const sequenceRow = this.database.prepare(`
-        UPDATE sessions
-        SET next_admission_seq = next_admission_seq + 1
-        WHERE id = ?
-        RETURNING next_admission_seq
-      `).get(input.sessionId) as { next_admission_seq: number } | undefined
-      if (!sequenceRow) throw new Error(`Session not found: ${input.sessionId}`)
-
-      this.database.prepare(`
-        INSERT INTO turns (
-          id, session_id, admission_seq, predecessor_turn_id, request_id,
-          intent_json, state, user_message_id, assistant_message_id,
-          recovery_mode, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, 'none', ?)
-      `).run(
-        turnId,
-        input.sessionId,
-        sequenceRow.next_admission_seq,
-        predecessor?.id ?? null,
-        input.requestId,
-        intentJson,
-        userMessageId ?? null,
-        assistantMessageId,
-        now,
-      )
-
-      if (intent.type === 'prompt') {
-        const task = intent.task
-        const nextTitle = this.sessions.isAutoTitle(input.sessionId)
-          ? generatedSessionTitle(task.prompt)
-          : session.title
-        this.database.prepare(`
-          UPDATE sessions
-          SET title = ?, title_is_auto = 0,
-              design_skill_id = ?, design_library_id = ?,
-              updated_at = MAX(updated_at, ?)
-          WHERE id = ?
-        `).run(
-          nextTitle,
-          task.kind === 'design' ? task.skillId : session.designSkillId ?? null,
-          task.kind === 'design' ? task.designLibraryId ?? null : session.designLibrary ?? null,
-          now,
-          input.sessionId,
-        )
-      }
-
-      if (userMessageId) {
-        const canvasAttachments = canvasAttachmentsForIntent(intent)
-        const message: UserMessage = {
-          id: userMessageId,
-          sessionId: input.sessionId,
-          role: 'user',
-          text: textForIntent(intent),
-          createdAt: now,
-          delivery: hasEarlierWork ? 'queued' : 'accepted',
-          ...(canvasAttachments.length > 0 ? { canvasAttachments } : {}),
-        }
-        this.messages.putMessage(turnId, message)
-        this.appendEvent(input.sessionId, turnId, {
-          type: 'message.upsert',
-          data: { message },
-        })
-      }
-
-      const admittedRow = this.database.prepare('SELECT * FROM turns WHERE id = ?')
-        .get(turnId) as TurnRow | undefined
-      if (
-        intent.type !== 'recover'
-        && admittedRow
-        && this.agentTaskSelectionForTurnRow(admittedRow).taskKind === 'design'
-      ) {
-        const generation: CanvasGenerationBatch = {
-          generationId: randomUUID(),
-          sessionId: input.sessionId,
-          turnId,
-          canvasRevision: this.canvas.snapshotRevision(input.sessionId),
-          state: 'planning',
-          attachments: canvasAttachmentsForIntent(intent),
-          createdAt: now,
-        }
-        this.canvasGenerations.put(generation)
-        this.appendEvent(input.sessionId, turnId, {
-          type: 'canvas.generation.upsert',
-          data: { generation },
-        })
-      }
-
-      this.sessions.touch(input.sessionId, now)
-      return { turn: this.requireTurn(turnId), admitted: true }
-    })
+    return this.admissions.admit(input)
   }
 
   claimNextTurn(sessionId: string): RuntimeTurn | undefined {
@@ -721,119 +597,6 @@ export class RuntimeStore {
     } catch (error) {
       this.database.exec('ROLLBACK')
       throw error
-    }
-  }
-
-  private findTurnByRequest(sessionId: string, requestId: string): RuntimeTurn | undefined {
-    const row = this.database.prepare(`
-      SELECT * FROM turns WHERE session_id = ? AND request_id = ?
-    `).get(sessionId, requestId) as TurnRow | undefined
-    return row ? toRuntimeTurn(row) : undefined
-  }
-
-  private latestTurnRow(sessionId: string): TurnRow | undefined {
-    return this.database.prepare(`
-      SELECT * FROM turns WHERE session_id = ? ORDER BY admission_seq DESC LIMIT 1
-    `).get(sessionId) as TurnRow | undefined
-  }
-
-  private assertRecoverySource(sessionId: string, intent: TurnIntent): void {
-    if (intent.type !== 'recover') return
-    const source = this.getTurn(intent.sourceTurnId)
-    const latest = this.latestTurnRow(sessionId)
-    if (
-      !source
-      || source.sessionId !== sessionId
-      || latest?.id !== source.id
-      || (source.state !== 'failed' && source.state !== 'interrupted')
-      || (source.recoveryMode !== 'resume' && source.recoveryMode !== 'restart_with_context')
-    ) {
-      throw new RuntimeAdmissionError(
-        'INVALID_RECOVERY_SOURCE',
-        'Recovery source must be a recoverable failed or interrupted turn in the same session',
-      )
-    }
-  }
-
-  private assertSteerContext(sessionId: string, intent: TurnIntent): void {
-    if (intent.type !== 'steer') return
-    const prompt = this.database.prepare(`
-      SELECT 1 FROM turns
-      WHERE session_id = ? AND json_extract(intent_json, '$.type') = 'prompt'
-      LIMIT 1
-    `).get(sessionId)
-    if (!prompt) {
-      throw new RuntimeAdmissionError(
-        'INVALID_STEER_CONTEXT',
-        'A steer turn requires an earlier prompt in the same session',
-      )
-    }
-  }
-
-  private assertQueueCapacity(sessionId: string, intentJson: string): void {
-    const intentBytes = Buffer.byteLength(intentJson, 'utf8')
-    if (intentBytes > this.options.maxQueuedIntentBytes) {
-      throw new RuntimeAdmissionError(
-        'INTENT_TOO_LARGE',
-        `Turn intent exceeds ${this.options.maxQueuedIntentBytes} bytes`,
-      )
-    }
-    const row = this.database.prepare(`
-      SELECT
-        COUNT(*) AS queued_count,
-        COALESCE(SUM(LENGTH(CAST(intent_json AS BLOB))), 0) AS queued_bytes
-      FROM turns
-      WHERE session_id = ? AND state = 'queued'
-    `).get(sessionId) as { queued_count: number; queued_bytes: number }
-    if (
-      row.queued_count >= this.options.maxQueuedTurnsPerSession
-      || row.queued_bytes + intentBytes > this.options.maxQueuedBytesPerSession
-    ) {
-      throw new RuntimeAdmissionError(
-        'QUEUE_CAPACITY_EXCEEDED',
-        'Session turn queue capacity exceeded',
-      )
-    }
-  }
-
-  private assertCanvasAttachments(sessionId: string, intent: TurnIntent): void {
-    for (const attachment of canvasAttachmentsForIntent(intent)) {
-      if (attachment.kind === 'canvas_section') {
-        const section = this.listCanvasSections(sessionId)
-          .find((candidate) => candidate.sectionId === attachment.sectionId)
-        const currentMembers = this.listCanvasFrames(sessionId).filter((frame) => (
-          frame.sectionId === attachment.sectionId && frame.status !== 'archived'
-        ))
-        if (
-          !section
-          || currentMembers.length !== attachment.members.length
-          || currentMembers.some((frame) => frame.status !== 'done')
-          || !attachment.members.every((member) => {
-          const frame = this.getCanvasFrame(sessionId, member.frameId)
-          return frame?.status === 'done'
-            && frame.sectionId === attachment.sectionId
-            && frame.snapshotRevision === member.snapshotRevision
-          })
-        ) {
-          throw new RuntimeAdmissionError(
-            'INVALID_CANVAS_ATTACHMENT',
-            'Canvas Section attachment is not available in this session',
-          )
-        }
-        continue
-      }
-      const frame = this.getCanvasFrame(sessionId, attachment.frameId)
-      const valid = 'snapshotRevision' in attachment
-        ? frame?.status === 'done'
-          && frame.snapshotRevision === attachment.snapshotRevision
-        : frame?.status === 'generating'
-          && frame.generationId === attachment.producingGenerationId
-      if (!valid) {
-        throw new RuntimeAdmissionError(
-          'INVALID_CANVAS_ATTACHMENT',
-          'Canvas Frame attachment is not available in this session',
-        )
-      }
     }
   }
 
