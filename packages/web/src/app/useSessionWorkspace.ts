@@ -6,7 +6,6 @@ import type {
   Message,
   SessionBootstrap,
   Turn,
-  QuestionAnswer,
 } from '../types'
 import { getMockData } from '../features/chat/fixtures/mock-data'
 import { errorToastMessage } from '../shared/lib/errors'
@@ -18,6 +17,8 @@ import type {
   SessionWorkspaceOptions,
 } from './session-workspace-types.js'
 import { useRuntimeEventStream } from './use-runtime-event-stream.js'
+import { useSessionQuestions } from './use-session-questions.js'
+import { createPromptTurnIntent, createSteerTurnIntent } from './turn-intent.js'
 
 export type { PendingConfirm, SessionAgentApi, ToastShow } from './session-workspace-types.js'
 
@@ -324,6 +325,13 @@ export function useSessionWorkspace(opts: SessionWorkspaceOptions) {
     setCurrentSession,
   })
 
+  const { handleAnswer, handleCancelQuestion } = useSessionQuestions({
+    currentSession,
+    currentSessionIdRef,
+    agentRef,
+    showToast,
+  })
+
   /** 按会话持久化设计系统选择（无会话时仅记本地，创建会话后写入） */
   async function handleSelectLibrary(id: string | undefined) {
     setSelectedLibrary(id)
@@ -539,11 +547,7 @@ export function useSessionWorkspace(opts: SessionWorkspaceOptions) {
         const result = await api.submitTurn(
           session.id,
           crypto.randomUUID(),
-          {
-            type: 'steer',
-            text,
-            ...(canvasAttachments.length ? { canvasAttachments } : {}),
-          },
+          createSteerTurnIntent(text, canvasAttachments),
         )
         applySessionSnapshot(result.session)
         return
@@ -551,25 +555,16 @@ export function useSessionWorkspace(opts: SessionWorkspaceOptions) {
 
       const lib = resourcePack ?? selectedLibrary
       const skillId = resolveActiveDesignSkill(designSkills, selectedDesignSkill)?.id
-      if (!isSkillAuthoring && !skillId) {
-        throw new Error('默认 Design Skill 尚未加载')
-      }
-
       const canvasAttachments = isSkillAuthoring
         ? []
         : getCanvasAttachmentsRef.current?.() ?? []
-      const intent = isSkillAuthoring
-        ? { type: 'prompt' as const, task: { kind: 'skill_authoring' as const, prompt: text } }
-        : {
-            type: 'prompt' as const,
-            task: {
-              kind: 'design' as const,
-              prompt: text,
-              skillId: skillId!,
-              ...(lib ? { designLibraryId: lib } : {}),
-              ...(canvasAttachments.length ? { canvasAttachments } : {}),
-            },
-          }
+      const intent = createPromptTurnIntent({
+        text,
+        taskKind,
+        skillId,
+        designLibraryId: lib,
+        canvasAttachments,
+      })
       const result = await api.submitTurn(session.id, crypto.randomUUID(), intent)
       applySessionSnapshot(result.session)
     } catch (err) {
@@ -625,40 +620,6 @@ export function useSessionWorkspace(opts: SessionWorkspaceOptions) {
       throw error
     } finally {
       if (sendOperationRef.current === operation) setSending(false)
-    }
-  }
-
-  async function handleAnswer(answers: QuestionAnswer[]) {
-    const question = agentRef.current.getPendingQuestion()
-    if (!question || !currentSession) return
-    const sessionId = currentSession.id
-    try {
-      await api.answerQuestion(sessionId, question.id, answers)
-      if (currentSessionIdRef.current === sessionId) {
-        agentRef.current.setPendingQuestion(null)
-      }
-    } catch (err) {
-      if (currentSessionIdRef.current === sessionId) {
-        showToast('error', errorToastMessage(err, '提交答案失败'))
-      }
-      throw err
-    }
-  }
-
-  async function handleCancelQuestion() {
-    const question = agentRef.current.getPendingQuestion()
-    if (!question || !currentSession) return
-    const sessionId = currentSession.id
-    try {
-      await api.cancelQuestion(sessionId, question.id)
-      if (currentSessionIdRef.current === sessionId) {
-        agentRef.current.setPendingQuestion(null)
-      }
-    } catch (error) {
-      if (currentSessionIdRef.current === sessionId) {
-        showToast('error', errorToastMessage(error, '取消问题失败'))
-      }
-      throw error
     }
   }
 
