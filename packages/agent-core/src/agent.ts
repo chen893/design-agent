@@ -15,13 +15,10 @@ import {
   query,
   type Options,
   type SDKMessage,
-  type Settings,
   type CanUseTool,
   type HookCallback,
 } from '@anthropic-ai/claude-agent-sdk'
-import { existsSync, readFileSync } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
-import { homedir } from 'node:os'
+import { isAbsolute, resolve } from 'node:path'
 import {
   PROJECT_CLAUDE_DIR,
 } from './paths.js'
@@ -98,96 +95,7 @@ import {
   buildClaudeProcessEnvironment,
   type ClaudeTelemetryContext,
 } from './claude-telemetry.js'
-
-// ============================================================================
-// 仅提取项目级 settings 中的运行参数；Skill 使用隔离的只读上下文快照。
-// ============================================================================
-
-function loadIsolatedSdkConfig(executionConfig: AgentExecutionConfig): {
-  settings: Settings
-  env: Record<string, string>
-} {
-  const settings: Settings = {
-    permissions: { defaultMode: 'default' },
-    model: 'sonnet',
-  }
-  const runtimeEnv: Record<string, string> = {}
-
-  // 优先读取项目级 .claude/settings.json，回退到 ~/.claude/settings.json
-  const projectSettingsPath = join(PROJECT_CLAUDE_DIR, 'settings.json')
-  const userSettingsPath = join(homedir(), '.claude', 'settings.json')
-
-  const settingsPath = existsSync(projectSettingsPath) ? projectSettingsPath : userSettingsPath
-  console.log(`[agent] reading settings from: ${settingsPath}`)
-
-  if (existsSync(settingsPath)) {
-    try {
-      const raw = JSON.parse(readFileSync(settingsPath, 'utf-8')) as Record<string, unknown>
-      const env = (raw.env as Record<string, string>) || {}
-      const ALLOWED_ENV_KEYS = [
-        'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL',
-        'ANTHROPIC_REASONING_MODEL',
-        'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME',
-        'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL_NAME',
-        'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL_NAME',
-        'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
-        // SDK 流式看门狗（默认启用，300s 流空闲则中止并重试）
-        'CLAUDE_ENABLE_STREAM_WATCHDOG', 'CLAUDE_STREAM_IDLE_TIMEOUT_MS',
-        // SDK 重试策略（默认 10 次，上限 15）
-        'CLAUDE_CODE_MAX_RETRIES', 'CLAUDE_CODE_RETRY_WATCHDOG',
-        // 后台子 Agent 停滞超时（默认 600s，仅 run_in_background 生效）
-        'CLAUDE_ASYNC_AGENT_STALL_TIMEOUT_MS',
-      ]
-      for (const k of ALLOWED_ENV_KEYS) {
-        if (env[k]) runtimeEnv[k] = env[k]
-      }
-    } catch (e) {
-      console.warn(`[agent] failed to read ${settingsPath}:`, (e as Error).message)
-    }
-  }
-
-  runtimeEnv.API_TIMEOUT_MS = String(executionConfig.apiTimeoutMs)
-
-  return { settings, env: runtimeEnv }
-}
-
-/** 从 settings.json 读取 Agent 运行时配置（模型、推理强度等） */
-function loadAgentRuntimeConfig(executionConfig: AgentExecutionConfig): {
-  sdkSettings: Settings
-  sdkEnv: Record<string, string>
-  model: string
-  effort: string
-  thinking: { type: 'adaptive' } | { type: 'disabled' }
-} {
-  const isolated = loadIsolatedSdkConfig(executionConfig)
-
-  let model = 'sonnet'
-  let effort = 'high'
-  let alwaysThinking = true
-
-  const projectSettingsPath = join(PROJECT_CLAUDE_DIR, 'settings.json')
-  const userSettingsPath = join(homedir(), '.claude', 'settings.json')
-  const settingsPath = existsSync(projectSettingsPath) ? projectSettingsPath : userSettingsPath
-
-  if (existsSync(settingsPath)) {
-    try {
-      const raw = JSON.parse(readFileSync(settingsPath, 'utf-8')) as Record<string, unknown>
-      if (typeof raw.model === 'string') model = raw.model
-      if (typeof raw.effortLevel === 'string') effort = raw.effortLevel
-      if (raw.alwaysThinkingEnabled === false) alwaysThinking = false
-    } catch {
-      // 解析失败时使用默认值
-    }
-  }
-
-  return {
-    sdkSettings: isolated.settings,
-    sdkEnv: isolated.env,
-    model,
-    effort,
-    thinking: alwaysThinking ? { type: 'adaptive' } : { type: 'disabled' },
-  }
-}
+import { loadAgentRuntimeConfig } from './agent-runtime-config.js'
 
 // ============================================================================
 // 权限审批（方案 §4.5）
