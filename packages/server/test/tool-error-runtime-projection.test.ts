@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { messageForToolErrorCode } from '@design-agent/shared'
 import { RuntimeStore } from '../src/runtime-store.js'
+import { sanitizePublicToolText } from '../src/runtime-public-projection.js'
 
 let root = ''
 let store: RuntimeStore
@@ -261,8 +262,7 @@ describe('public tool text path redaction', () => {
     ['redacts a Windows drive path', 'failed C:/private/a.txt', 'failed [path]'],
     ['redacts a UNC path', 'failed \\\\server\\share\\a.txt', 'failed [path]'],
     ['redacts file URIs', 'failed file:///private/a.txt', 'failed [path]'],
-  ])('%s', async (_name, input, expected) => {
-    const { sanitizePublicToolText } = await import('../src/runtime-store.js')
+  ])('%s', (_name, input, expected) => {
     expect(sanitizePublicToolText(input, '/workspace-root', 1_000)).toBe(expected)
   })
 })
