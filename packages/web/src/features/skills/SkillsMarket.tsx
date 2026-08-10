@@ -1,8 +1,17 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { X, Check, Trash2, Loader2, Blocks, Sparkles } from 'lucide-react'
 import { api } from '../../shared/api/client'
 import type { DesignSkillInfo } from '../../types'
 import { errorToastMessage } from '../../shared/lib/errors'
+import { Button } from '../../shared/ui/button.js'
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '../../shared/ui/dialog.js'
 import { resolveActiveDesignSkill, storedDesignSkillId } from './designSkillSelection'
 
 const ConfirmDialog = lazy(async () => {
@@ -36,8 +45,6 @@ export function SkillsMarket({
   const [loading, setLoading] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [pendingUninstall, setPendingUninstall] = useState<DesignSkillInfo | null>(null)
-  const dialogRef = useRef<HTMLDivElement>(null)
-  const triggerRef = useRef<HTMLElement | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -54,48 +61,6 @@ export function SkillsMarket({
     if (!open) return
     void load()
   }, [load, open])
-
-  useEffect(() => {
-    if (!open) return
-    triggerRef.current = document.activeElement as HTMLElement
-    const timer = setTimeout(() => dialogRef.current?.focus(), 0)
-    return () => clearTimeout(timer)
-  }, [open])
-
-  function handleClose() {
-    triggerRef.current?.focus()
-    onClose()
-  }
-
-  function handleKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
-    if (e.key === 'Escape') {
-      if (pendingUninstall) {
-        setPendingUninstall(null)
-        return
-      }
-      handleClose()
-      return
-    }
-    if (e.key !== 'Tab') return
-    const focusables = dialogRef.current?.querySelectorAll<HTMLElement>(
-      'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])',
-    )
-    if (!focusables || focusables.length === 0) return
-    const enabled = Array.from(focusables).filter(el => !el.hasAttribute('disabled'))
-    if (enabled.length === 0) return
-    const first = enabled[0]
-    const last = enabled[enabled.length - 1]
-    const active = document.activeElement as HTMLElement | null
-    if (e.shiftKey) {
-      if (active === first || !dialogRef.current?.contains(active)) {
-        e.preventDefault()
-        last.focus()
-      }
-    } else if (active === last || !dialogRef.current?.contains(active)) {
-      e.preventDefault()
-      first.focus()
-    }
-  }
 
   async function confirmUninstall() {
     const skill = pendingUninstall
@@ -117,7 +82,7 @@ export function SkillsMarket({
   }
 
   function handleCreate() {
-    handleClose()
+    onClose()
     onCreateDesignSkill?.()
   }
 
@@ -129,43 +94,39 @@ export function SkillsMarket({
 
   return (
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="设计 Skill">
-        <div
-          className="absolute inset-0"
-          onClick={handleClose}
-          aria-hidden="true"
-          data-component="dialog-overlay"
-        />
-        <div
-          ref={dialogRef}
-          tabIndex={-1}
-          onKeyDown={handleKeyDown}
-          data-component="dialog"
-          className="relative z-10 flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden outline-none isolate"
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) onClose()
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          className="flex max-h-[88vh] max-w-2xl flex-col overflow-hidden p-0 isolate"
+          onEscapeKeyDown={(event) => {
+            if (!pendingUninstall) return
+            event.preventDefault()
+            setPendingUninstall(null)
+          }}
         >
-          <div className="flex shrink-0 items-center justify-between px-5 py-3.5">
+          <DialogHeader className="flex shrink-0 flex-row items-center justify-between px-5 py-3.5">
             <div className="flex items-center gap-2.5">
               <div className="flex h-7 w-7 items-center justify-center rounded-[var(--radius-md)] bg-[var(--color-bg-layer-2)] text-[var(--color-text-muted)]">
                 <Blocks size={14} aria-hidden="true" />
               </div>
               <div>
-                <div className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--color-text-base)]">设计 Skill</div>
-                <div className="text-[11px] text-[var(--color-text-faint)]">
+                <DialogTitle className="text-[14px]">设计 Skill</DialogTitle>
+                <DialogDescription className="text-[11px] leading-normal text-[var(--color-text-faint)]">
                   选用版本或自定义；创建走对话，不粘贴 SKILL.md
-                </div>
+                </DialogDescription>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handleClose}
-              data-component="icon-button"
-              data-variant="ghost-muted"
-              data-size="large"
-              aria-label="关闭"
-            >
-              <X size={16} aria-hidden="true" />
-            </button>
-          </div>
+            <DialogClose asChild>
+              <Button type="button" variant="ghost-muted" size="icon" aria-label="关闭设计 Skill">
+                <X size={16} aria-hidden="true" />
+              </Button>
+            </DialogClose>
+          </DialogHeader>
 
           <div data-component="divider" className="mx-5" />
 
@@ -198,18 +159,18 @@ export function SkillsMarket({
                               {skill.summary || skill.description || skill.id}
                             </div>
                           </div>
-                          <button
+                          <Button
                             type="button"
+                            variant={selected ? 'ghost-muted' : 'outline'}
+                            size="small"
                             disabled={!skill.selectable || selected || busyId === skill.id}
                             onClick={() => onSelectDesignSkill?.(storedDesignSkillId(skill))}
-                            data-component="button"
-                            data-variant={selected ? 'ghost-muted' : 'outline'}
-                            data-size="small"
+                            aria-label={selected ? `当前使用 ${skill.label || skill.name}` : undefined}
                           >
                             {selected
                               ? <Check size={12} aria-hidden="true" />
                               : skill.selectable ? '使用' : '不可用'}
-                          </button>
+                          </Button>
                         </li>
                       )
                     })}
@@ -238,29 +199,28 @@ export function SkillsMarket({
                               </div>
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5">
-                              <button
+                              <Button
                                 type="button"
+                                variant={selected ? 'ghost-muted' : 'outline'}
+                                size="small"
                                 disabled={!skill.selectable || selected || busyId === skill.id}
                                 onClick={() => onSelectDesignSkill?.(skill.id)}
-                                data-component="button"
-                                data-variant={selected ? 'ghost-muted' : 'outline'}
-                                data-size="small"
+                                aria-label={selected ? `当前使用 ${skill.label || skill.name}` : undefined}
                               >
                                 {selected
                                   ? <Check size={12} aria-hidden="true" />
                                   : skill.selectable ? '使用' : '不可用'}
-                              </button>
-                              <button
+                              </Button>
+                              <Button
                                 type="button"
+                                variant="ghost-muted"
+                                size="icon"
                                 disabled={busyId === skill.id}
                                 onClick={() => setPendingUninstall(skill)}
-                                data-component="icon-button"
-                                data-variant="ghost-muted"
-                                data-size="normal"
-                                aria-label={`卸载 ${skill.name}`}
+                                aria-label={`卸载 ${skill.label || skill.name}`}
                               >
-                                <Trash2 size={14} />
-                              </button>
+                                <Trash2 size={14} aria-hidden="true" />
+                              </Button>
                             </div>
                           </li>
                         )
@@ -282,22 +242,20 @@ export function SkillsMarket({
                     </div>
                   </div>
                   <div>
-                    <button
+                    <Button
                       type="button"
+                      variant="contrast"
                       onClick={handleCreate}
-                      data-component="button"
-                      data-variant="contrast"
-                      data-size="normal"
                     >
                       用对话创建
-                    </button>
+                    </Button>
                   </div>
                 </section>
               </div>
             )}
           </div>
-        </div>
-      </div>
+        </DialogContent>
+      </Dialog>
 
       {pendingUninstall && (
         <Suspense fallback={null}>
