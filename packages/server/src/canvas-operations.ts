@@ -7,6 +7,7 @@ import {
   type CanvasSection,
   type CanvasSectionObjectRef,
 } from '@design-agent/shared'
+import { layoutSectionAroundFrames } from './canvas-section-layout.js'
 
 export interface CanvasProjectionPatch {
   frames: Array<{ id: string; value: CanvasFrame | null }>
@@ -215,7 +216,7 @@ export function planCanvasOperation(input: {
     for (const oldSectionId of oldSectionIds) {
       resizeSection(oldSectionId, frames, sections, input.now, setSection)
     }
-    const section = sectionAroundFrames({
+    const section = layoutSectionAroundFrames({
       sectionId,
       sessionId: input.sessionId,
       title: input.command.title ?? nextGroupTitle(sections.values()),
@@ -394,7 +395,7 @@ function resizeSection(
     setSection(sectionId, null)
     return
   }
-  setSection(sectionId, sectionAroundFrames({
+  setSection(sectionId, layoutSectionAroundFrames({
     sectionId,
     sessionId: section.sessionId,
     title: section.title,
@@ -402,32 +403,6 @@ function resizeSection(
     now,
     createdAt: section.createdAt,
   }))
-}
-
-function sectionAroundFrames(input: {
-  sectionId: string
-  sessionId: string
-  title: string
-  frames: readonly CanvasFrame[]
-  now: number
-  createdAt?: number
-}): CanvasSection {
-  const left = Math.min(...input.frames.map((frame) => frame.x))
-  const top = Math.min(...input.frames.map((frame) => frame.y))
-  const right = Math.max(...input.frames.map((frame) => frame.x + frame.width))
-  const bottom = Math.max(...input.frames.map((frame) => frame.y + frame.height))
-  return {
-    sectionId: input.sectionId,
-    sessionId: input.sessionId,
-    title: input.title,
-    x: left - CANVAS_LAYOUT.sectionSidePadding,
-    y: top - CANVAS_LAYOUT.sectionHeaderSpace,
-    width: right - left + CANVAS_LAYOUT.sectionSidePadding * 2,
-    height: bottom - top + CANVAS_LAYOUT.sectionHeaderSpace
-      + CANVAS_LAYOUT.sectionSidePadding,
-    createdAt: input.createdAt ?? input.now,
-    updatedAt: input.now,
-  }
 }
 
 function projectionPatch<TFrame extends CanvasFrame, TSection extends CanvasSection>(
