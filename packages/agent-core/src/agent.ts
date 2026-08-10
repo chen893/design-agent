@@ -21,20 +21,15 @@ import {
   PROJECT_CLAUDE_DIR,
 } from './paths.js'
 import {
-  createImageToolsServer,
-  IMAGE_MCP_SERVER_ID,
   IMAGE_TOOL_NAME,
 } from './mcp-tools.js'
 import {
-  createHostToolsServer,
   DESIGN_HOST_TOOL_NAMES,
   SKILL_AUTHORING_HOST_TOOL_NAMES,
 } from './host-tools.js'
 import {
   prepareDesignSkillForRun,
   prepareDesignSkillContextView,
-  listResolvedDesignSkills,
-  type ResolvedDesignSkill,
 } from './design-skills.js'
 import {
   buildAdditionalDirectories,
@@ -59,7 +54,6 @@ import {
   type AgentEvent,
   type AskUserQuestionItem,
   type DesignDeviceType,
-  type ToolErrorCode,
 } from '@design-agent/shared'
 import { ToolFailureGuard } from './tool-failure-guard.js'
 import type { AgentExecutionConfig } from './agent-execution-config.js'
@@ -72,24 +66,15 @@ import { SdkRunProgressTracker } from './sdk-run-progress.js'
 import { McpOperationLatch } from './mcp-operation-latch.js'
 import { HostCompletionGate } from './host-completion.js'
 import {
-  discoverHostOwnedProjectAssetPaths,
-} from './host-contract-scaffold.js'
-import {
   deliverRunResultAfterCleanup,
   forcedCleanupFence,
 } from './run-completion-fence.js'
-import {
-  buildClaudeProcessEnvironment,
-  type ClaudeTelemetryContext,
-} from './claude-telemetry.js'
-import { loadAgentRuntimeConfig } from './agent-runtime-config.js'
-import {
-  createPermissionGate,
-  createToolFailureHooks,
-  type AskUserInterruption,
-} from './tool-permission.js'
+import type { ClaudeTelemetryContext } from './claude-telemetry.js'
+import type { AskUserInterruption } from './tool-permission.js'
+import { buildSdkOptions, type SdkOptionsArgs } from './sdk-options.js'
 
 export { createPermissionGate } from './tool-permission.js'
+export { buildSdkOptions } from './sdk-options.js'
 
 // ============================================================================
 // 主入口：runDesignAgent
@@ -642,184 +627,6 @@ export function runDesignAgent(opts: AgentRunOptions): AgentRunHandle {
 /** Observe a stream completion without creating an ignored rejected Promise. */
 export function observeRunSettled(settled: Promise<void>, onSettled: () => void): void {
   void settled.then(onSettled, onSettled)
-}
-
-// ============================================================================
-// SDK Options 构建
-// ============================================================================
-
-interface SdkOptionsArgs {
-  sessionId: string
-  workspacePath: string
-  systemPrompt: string
-  additionalDirectories: string[]
-  allowedReadRoots: string[]
-  designSkill?: ResolvedDesignSkill
-  taskKind: AgentTaskKind
-  onAskUserQuestion: (questions: AskUserQuestionItem[]) => Promise<string[]>
-  onAskUserInterruption: (interruption: AskUserInterruption) => void
-  waitingForUser: { current: boolean }
-  toolFailureGuard: ToolFailureGuard
-  onToolError: (
-    toolUseId: string,
-    code: ToolErrorCode,
-    message: string,
-    attempt: number | undefined,
-  ) => void
-  onToolLoopDetected: (message: string) => void
-  executionConfig: AgentExecutionConfig
-  telemetry?: ClaudeTelemetryContext
-  spawnClaudeCodeProcess?: Options['spawnClaudeCodeProcess']
-  mcpOperations?: McpOperationLatch
-  completionGate: HostCompletionGate
-  declareCanvasGenerationIntent: NonNullable<AgentHost['declareCanvasGenerationIntent']>
-  allowedWriteRoots: () => readonly string[]
-  resume?: string
-}
-
-const READ_ONLY_DISCOVERY_TOOLS = ['Read', 'Grep', 'Glob'] as const
-const DESIGN_BUILTIN_TOOLS = [
-  ...READ_ONLY_DISCOVERY_TOOLS,
-  'Write',
-  'Edit',
-  'AskUserQuestion',
-  'TaskCreate',
-  'TaskUpdate',
-  'TaskGet',
-  'TaskList',
-] as const
-const SKILL_AUTHORING_BUILTIN_TOOLS = [
-  ...READ_ONLY_DISCOVERY_TOOLS,
-  'AskUserQuestion',
-] as const
-const DISALLOWED_BUILTIN_TOOLS = ['Bash', 'Skill'] as const
-function toolsForTask(taskKind: AgentTaskKind): {
-  builtins: string[]
-  host: string[]
-  exposed: Set<string>
-} {
-  const builtins = taskKind === 'skill_authoring'
-    ? [...SKILL_AUTHORING_BUILTIN_TOOLS]
-    : [...DESIGN_BUILTIN_TOOLS]
-  const host = taskKind === 'skill_authoring'
-    ? [...SKILL_AUTHORING_HOST_TOOL_NAMES]
-    : [...DESIGN_HOST_TOOL_NAMES]
-  const taskSpecific = taskKind === 'design' ? [IMAGE_TOOL_NAME] : []
-  return {
-    builtins,
-    host,
-    exposed: new Set([...builtins, ...host, ...taskSpecific]),
-  }
-}
-
-export function buildSdkOptions(args: SdkOptionsArgs): Options {
-  const runtime = loadAgentRuntimeConfig(args.executionConfig)
-  const taskTools = toolsForTask(args.taskKind)
-  const hostOwnedProjectAssetPaths = args.taskKind === 'design'
-    ? [...new Set([
-        ...(args.designSkill?.projectAssets.map((asset) => asset.path) ?? []),
-        ...discoverHostOwnedProjectAssetPaths(args.workspacePath, listResolvedDesignSkills()),
-      ])]
-    : []
-
-  const processEnvironment = buildClaudeProcessEnvironment(
-    {
-      ...process.env,
-      ...runtime.sdkEnv,
-    },
-    args.telemetry,
-  )
-
-  return {
-    // 工作目录
-    cwd: args.workspacePath,
-    ...(args.resume ? { resume: args.resume } : {}),
-    systemPrompt: args.taskKind === 'skill_authoring'
-      ? args.systemPrompt
-      : {
-      type: 'preset',
-      preset: 'claude_code',
-      append: args.systemPrompt,
-      excludeDynamicSections: true,
-    } as any,
-    tools: taskTools.builtins,
-    // Bare denies remove these tools from model context. `tools` and
-    // `allowedTools` alone do not form a deny boundary in the SDK.
-    disallowedTools: [...DISALLOWED_BUILTIN_TOOLS],
-    mcpServers: {
-      host: createHostToolsServer(args.workspacePath, {
-        taskKind: args.taskKind,
-        mcpOperations: args.mcpOperations,
-        completionGate: args.completionGate,
-        declareCanvasGenerationIntent: args.declareCanvasGenerationIntent,
-      }),
-      ...(args.taskKind === 'design'
-        ? {
-            [IMAGE_MCP_SERVER_ID]: createImageToolsServer({
-              workspacePath: args.workspacePath,
-              mcpOperations: args.mcpOperations,
-              hostOwnedProjectAssetPaths,
-              allowedWriteRoots: args.allowedWriteRoots,
-            }),
-          }
-        : {}),
-    },
-    strictMcpConfig: true,
-    permissionMode: 'default',
-    hooks: createToolFailureHooks({
-      guard: args.toolFailureGuard,
-      sessionId: args.sessionId,
-      policy: {
-        workspacePath: args.workspacePath,
-        allowedReadRoots: args.allowedReadRoots,
-        allowedToolNames: taskTools.exposed,
-        hostOwnedProjectAssetPaths,
-        allowedWriteRoots: args.allowedWriteRoots,
-      },
-      onToolError: args.onToolError,
-      onToolLoopDetected: args.onToolLoopDetected,
-    }),
-    canUseTool: createPermissionGate({
-      workspacePath: args.workspacePath,
-      allowedReadRoots: args.allowedReadRoots,
-      allowedToolNames: taskTools.exposed,
-      hostOwnedProjectAssetPaths,
-      allowedWriteRoots: args.allowedWriteRoots,
-      onAskUserQuestion: args.onAskUserQuestion,
-      onAskUserInterruption: args.onAskUserInterruption,
-      waitingForUser: args.waitingForUser,
-      toolFailureGuard: args.toolFailureGuard,
-      onToolError: args.onToolError,
-      onToolLoopDetected: args.onToolLoopDetected,
-    }),
-    sandbox: {
-      enabled: true,
-      autoAllowBashIfSandboxed: false,
-      failIfUnavailable: true,
-      allowUnsandboxedCommands: false,
-      filesystem: {
-        allowWrite: [args.workspacePath],
-      },
-    } as any,
-    model: runtime.model as any,
-    effort: runtime.effort as any,
-    thinking: runtime.thinking as any,
-    maxTurns: args.executionConfig.maxTurns,
-    agentProgressSummaries: true,
-    includePartialMessages: true,
-    settingSources: [] as any,
-    settings: runtime.sdkSettings,
-    additionalDirectories: args.additionalDirectories,
-    ...(args.spawnClaudeCodeProcess ? { spawnClaudeCodeProcess: args.spawnClaudeCodeProcess } : {}),
-    env: {
-      ...processEnvironment,
-      CLAUDE_CONFIG_DIR: PROJECT_CLAUDE_DIR,
-    },
-    stderr: (data: string) => {
-      const trimmed = data.trim()
-      if (trimmed) console.log(`[agent:stderr] ${trimmed}`)
-    },
-  }
 }
 
 // ============================================================================
