@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { cn } from '../src/shared/lib/cn.js'
 import { Button } from '../src/shared/ui/button.js'
+import { Switch } from '../src/shared/ui/switch.js'
 
 describe('shared UI primitives', () => {
   it('merges conflicting utility classes predictably', () => {
@@ -30,5 +31,16 @@ describe('shared UI primitives', () => {
 
     expect(markup.startsWith('<a ')).toBe(true)
     expect(markup).not.toContain('<button')
+  })
+
+  it('renders an accessible controlled switch', () => {
+    const markup = renderToStaticMarkup(
+      <Switch checked aria-label="始终启用思考" />,
+    )
+
+    expect(markup).toContain('role="switch"')
+    expect(markup).toContain('aria-checked="true"')
+    expect(markup).toContain('data-state="checked"')
+    expect(markup).toContain('aria-label="始终启用思考"')
   })
 })

@@ -1,8 +1,20 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { X, Loader2, Check, Settings as SettingsIcon, Eye, EyeOff } from 'lucide-react'
 import { api } from '../../shared/api/client'
 import { errorToastMessage } from '../../shared/lib/errors'
+import { Button } from '../../shared/ui/button.js'
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../../shared/ui/dialog.js'
+import { Switch } from '../../shared/ui/switch.js'
 import type { AppSettings } from '../../types'
+import { buildSettingsUpdate } from './settings-update.js'
 
 interface Props {
   open: boolean
@@ -28,8 +40,6 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
   const [showToken, setShowToken] = useState(false)
   const [apiToken, setApiToken] = useState('')
   const [clearApiToken, setClearApiToken] = useState(false)
-  const dialogRef = useRef<HTMLDivElement>(null)
-  const triggerRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
     if (!open) return
@@ -47,105 +57,46 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
       .finally(() => setLoading(false))
   }, [open, showToast])
 
-  useEffect(() => {
-    if (!open) return
-    triggerRef.current = document.activeElement as HTMLElement
-    const timer = setTimeout(() => dialogRef.current?.focus(), 0)
-    return () => {
-      clearTimeout(timer)
-    }
-  }, [open])
-
-  function handleClose() {
-    triggerRef.current?.focus()
-    onClose()
-  }
-
-  function handleKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
-    if (e.key === 'Escape') {
-      handleClose()
-      return
-    }
-    if (e.key !== 'Tab') return
-    const focusables = dialogRef.current?.querySelectorAll<HTMLElement>(
-      'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])',
-    )
-    if (!focusables || focusables.length === 0) return
-    const enabled = Array.from(focusables).filter(el => !el.hasAttribute('disabled'))
-    if (enabled.length === 0) return
-    const first = enabled[0]
-    const last = enabled[enabled.length - 1]
-    const active = document.activeElement as HTMLElement | null
-    if (e.shiftKey) {
-      if (active === first || !dialogRef.current?.contains(active)) {
-        e.preventDefault()
-        last.focus()
-      }
-    } else if (active === last || !dialogRef.current?.contains(active)) {
-      e.preventDefault()
-      first.focus()
-    }
-  }
-
   async function handleSave() {
     setSaving(true)
     try {
-      const replacement = apiToken.trim()
-      await api.saveSettings({
-        model: settings.model,
-        apiBaseUrl: settings.apiBaseUrl,
-        effortLevel: settings.effortLevel,
-        alwaysThinking: settings.alwaysThinking,
-        apiToken: clearApiToken
-          ? { action: 'clear' }
-          : replacement
-            ? { action: 'replace', value: replacement }
-            : { action: 'keep' },
-      })
+      await api.saveSettings(buildSettingsUpdate({ settings, apiToken, clearApiToken }))
       showToast('success', '配置已保存')
-      handleClose()
-    } catch (err) {
-      showToast('error', `保存失败: ${(err as Error).message}`)
+      onClose()
+    } catch (error: unknown) {
+      showToast('error', errorToastMessage(error, '保存配置失败'))
     } finally {
       setSaving(false)
     }
   }
 
-  if (!open) return null
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="配置">
-      <div
-        className="absolute inset-0"
-        onClick={handleClose}
-        aria-hidden="true"
-        data-component="dialog-overlay"
-      />
-      <div
-        ref={dialogRef}
-        tabIndex={-1}
-        onKeyDown={handleKeyDown}
-        data-component="dialog"
-        className="relative flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden outline-none"
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose()
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        className="flex max-h-[88vh] max-w-lg flex-col overflow-hidden p-0"
       >
-        <div className="flex shrink-0 items-center justify-between px-5 py-3.5">
+        <DialogHeader className="flex shrink-0 flex-row items-center justify-between px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <div className="flex h-7 w-7 items-center justify-center rounded-[var(--radius-md)] bg-[var(--color-bg-layer-2)] text-[var(--color-text-muted)]">
               <SettingsIcon size={14} aria-hidden="true" />
             </div>
-            <div className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--color-text-base)]">配置</div>
+            <DialogTitle className="text-[14px]">配置</DialogTitle>
+            <DialogDescription className="sr-only">
+              设置模型、推理强度与 API 连接信息
+            </DialogDescription>
           </div>
-          <button
-            type="button"
-            onClick={handleClose}
-            data-component="icon-button"
-            data-variant="ghost-muted"
-            data-size="large"
-            aria-label="关闭配置"
-          >
-            <X size={16} aria-hidden="true" />
-          </button>
-        </div>
+          <DialogClose asChild>
+            <Button type="button" variant="ghost-muted" size="icon" aria-label="关闭配置">
+              <X size={16} aria-hidden="true" />
+            </Button>
+          </DialogClose>
+        </DialogHeader>
 
         <div data-component="divider" className="mx-5" />
 
@@ -156,8 +107,9 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
             </div>
           ) : (
             <div className="flex flex-col gap-4">
-              <Field label="模型" hint="Claude Code 内置 preset（sonnet / haiku / opus）">
+              <Field id="settings-model" label="模型" hint="Claude Code 内置 preset（sonnet / haiku / opus）">
                 <select
+                  id="settings-model"
                   value={settings.model}
                   onChange={(e) => setSettings(s => ({
                     ...s,
@@ -173,8 +125,9 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
                 </select>
               </Field>
 
-              <Field label="推理强度" hint="影响思考深度与耗时">
+              <Field id="settings-effort" label="推理强度" hint="影响思考深度与耗时">
                 <select
+                  id="settings-effort"
                   value={settings.effortLevel}
                   onChange={(e) => setSettings(s => ({
                     ...s,
@@ -197,28 +150,19 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
                     开启后每轮都会进行深度推理
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSettings(s => ({ ...s, alwaysThinking: !s.alwaysThinking }))}
-                  role="switch"
-                  aria-checked={settings.alwaysThinking}
+                <Switch
+                  checked={settings.alwaysThinking}
+                  onCheckedChange={(checked) => setSettings(s => ({
+                    ...s,
+                    alwaysThinking: checked,
+                  }))}
                   aria-label="始终启用思考"
-                  className={`relative h-5 w-9 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] focus-visible:ring-offset-2 ${
-                    settings.alwaysThinking
-                      ? 'bg-[var(--color-bg-contrast)]'
-                      : 'bg-[var(--color-bg-layer-3)]'
-                  }`}
-                >
-                  <span
-                    className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-[var(--color-bg-base)] shadow-sm transition-transform ${
-                      settings.alwaysThinking ? 'translate-x-4' : 'translate-x-0'
-                    }`}
-                  />
-                </button>
+                />
               </div>
 
-              <Field label="API 地址" hint="留空使用官方端点">
+              <Field id="settings-api-base-url" label="API 地址" hint="留空使用官方端点">
                 <input
+                  id="settings-api-base-url"
                   type="url"
                   inputMode="url"
                   name="apiBaseUrl"
@@ -234,6 +178,7 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
               </Field>
 
               <Field
+                id="settings-api-token"
                 label="API Token"
                 hint={clearApiToken
                   ? '保存后清除已配置的 Token'
@@ -243,6 +188,7 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
               >
                 <div className="relative">
                   <input
+                    id="settings-api-token"
                     type={showToken ? 'text' : 'password'}
                     name="apiToken"
                     autoComplete="off"
@@ -257,29 +203,33 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
                     data-component="input"
                     className={`${controlClass} settings-token-input`}
                   />
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost-muted"
+                    size="icon"
                     onClick={() => setShowToken(v => !v)}
-                    className="absolute inset-y-0 right-0 flex w-8 items-center justify-center text-[var(--color-text-faint)] transition-colors hover:text-[var(--color-text-base)]"
+                    className="absolute inset-y-0 right-0 h-full w-8 rounded-l-none"
                     aria-label={showToken ? '隐藏 Token' : '显示 Token'}
                     aria-pressed={showToken}
                   >
                     {showToken
                       ? <EyeOff size={14} strokeWidth={1.75} aria-hidden="true" />
                       : <Eye size={14} strokeWidth={1.75} aria-hidden="true" />}
-                  </button>
+                  </Button>
                 </div>
                 {settings.apiTokenConfigured ? (
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="small"
                     onClick={() => {
                       setApiToken('')
                       setClearApiToken((value) => !value)
                     }}
-                    className="mt-2 text-[12px] text-[var(--color-state-danger-fg)] hover:underline focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
+                    className="mt-1.5 h-auto self-start px-0 text-[12px] text-[var(--color-state-danger-fg)] hover:bg-transparent hover:underline"
                   >
                     {clearApiToken ? '保留已保存 Token' : '清除已保存 Token'}
-                  </button>
+                  </Button>
                 ) : null}
               </Field>
 
@@ -289,36 +239,46 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
 
         <div data-component="divider" className="mx-5" />
 
-        <div className="flex shrink-0 items-center justify-end gap-2 px-5 py-3">
-          <button
+        <DialogFooter className="shrink-0 px-5 py-3">
+          <DialogClose asChild>
+            <Button type="button" variant="ghost-muted">
+              取消
+            </Button>
+          </DialogClose>
+          <Button
             type="button"
-            onClick={handleClose}
-            className="rounded-[var(--radius-md)] px-3 py-1.5 text-[13px] text-[var(--color-text-muted)] transition-colors hover:bg-[var(--alpha-dark-4)] hover:text-[var(--color-text-base)]"
-          >
-            取消
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
+            variant="contrast"
+            onClick={() => { void handleSave() }}
             disabled={saving || loading}
-            className="flex h-7 items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--color-bg-contrast)] px-3 text-[13px] font-medium text-[var(--color-text-contrast)] shadow-[var(--elevation-button-contrast)] transition-[background,box-shadow] duration-200 ease-out hover:shadow-[var(--elevation-button-contrast-hover)] disabled:opacity-40"
           >
             {saving
               ? <Loader2 size={13} className="animate-spin" aria-hidden="true" />
               : <Check size={13} aria-hidden="true" />}
             保存
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+function Field({
+  id,
+  label,
+  hint,
+  children,
+}: {
+  id: string
+  label: string
+  hint?: string
+  children: ReactNode
+}) {
   return (
-    <label className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-1.5">
       <span className="flex flex-col gap-0.5">
-        <span className="text-[13px] font-medium text-[var(--color-text-base)]">{label}</span>
+        <label htmlFor={id} className="text-[13px] font-medium text-[var(--color-text-base)]">
+          {label}
+        </label>
         {hint ? (
           <span className="text-[11px] leading-snug text-[var(--color-text-faint)]" translate="no">
             {hint}
@@ -326,6 +286,6 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
         ) : null}
       </span>
       {children}
-    </label>
+    </div>
   )
 }
