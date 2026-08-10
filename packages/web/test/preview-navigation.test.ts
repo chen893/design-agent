@@ -7,6 +7,7 @@ import {
   parsePreviewNavigationMessage,
   resolvePreviewNavigationFrame,
   resolveWorkspaceHref,
+  withPreviewReload,
 } from '../src/features/canvas/preview-navigation'
 
 const SESSION_ID = '00000000-0000-4000-8000-000000000001'
@@ -61,6 +62,14 @@ describe('Frame preview navigation', () => {
       'draft-1/pages/home.html',
       '/draft-3/pages/detail.html',
     )).toBe('draft-3/pages/detail.html')
+  })
+
+  it('adds reload cache busting only to reloadable preview URLs', () => {
+    expect(withPreviewReload('/api/frame/1', 0)).toBe('/api/frame/1')
+    expect(withPreviewReload('data:text/html,preview', 3)).toBe('data:text/html,preview')
+    expect(withPreviewReload('/api/frame/1', 3)).toBe('/api/frame/1?reload=3')
+    expect(withPreviewReload('/api/frame/1?mode=preview', 3))
+      .toBe('/api/frame/1?mode=preview&reload=3')
   })
 })
 

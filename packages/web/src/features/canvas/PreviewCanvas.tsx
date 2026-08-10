@@ -39,6 +39,7 @@ import { highlightHtml } from './highlight'
 import {
   parsePreviewNavigationMessage,
   resolvePreviewNavigationFrame,
+  withPreviewReload,
 } from './preview-navigation'
 import { useFitToWidth } from './useFitToWidth'
 
@@ -387,7 +388,7 @@ function FramePreview({ frame, frames, reloadKey, onReload, onNavigate, onClose 
                   <iframe
                     ref={iframeRef}
                     key={`${frame.frameId}-${reloadKey}`}
-                    src={withReload(frame.contentUrl, reloadKey)}
+                    src={withPreviewReload(frame.contentUrl, reloadKey)}
                     onLoad={() => setIframeLoaded(true)}
                     className="h-full w-full border-0"
                     sandbox="allow-scripts allow-forms allow-popups"
@@ -428,9 +429,4 @@ function IconButton({ label, onClick, children, className = '', active = false, 
 
 function safeFilename(title: string): string {
   return title.trim().replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'design'
-}
-
-function withReload(contentUrl: string, reloadKey: number): string {
-  if (!reloadKey || contentUrl.startsWith('data:')) return contentUrl
-  return `${contentUrl}${contentUrl.includes('?') ? '&' : '?'}reload=${reloadKey}`
 }

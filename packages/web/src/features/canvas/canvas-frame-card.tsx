@@ -2,6 +2,7 @@ import { memo, type MouseEvent, type PointerEvent } from 'react'
 import { AlertCircle, FileCode, Loader2, Maximize2 } from 'lucide-react'
 import type { CanvasFrame } from '../../types.js'
 import { DEVICE_SIZES, toPreviewDevice } from '../../device.js'
+import { withPreviewReload } from './preview-navigation.js'
 
 export const CanvasFrameCard = memo(function CanvasFrameCard({
   frame,
@@ -72,7 +73,7 @@ export const CanvasFrameCard = memo(function CanvasFrameCard({
         {previewUrl ? (
           <iframe
             key={`${frame.frameId}-${reloadKey}`}
-            src={withReload(previewUrl, reloadKey)}
+            src={withPreviewReload(previewUrl, reloadKey)}
             className="pointer-events-none border-0"
             loading="lazy"
             style={{
@@ -205,9 +206,4 @@ function FrameIncomplete() {
       <span className="mt-2 text-[12px] text-[var(--color-text-muted)]">设计稿未完成</span>
     </div>
   )
-}
-
-function withReload(contentUrl: string, reloadKey: number): string {
-  if (!reloadKey || contentUrl.startsWith('data:')) return contentUrl
-  return `${contentUrl}${contentUrl.includes('?') ? '&' : '?'}reload=${reloadKey}`
 }

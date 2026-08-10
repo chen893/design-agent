@@ -46,3 +46,8 @@ export function resolveWorkspaceHref(sourcePath: string, href: string): string |
     return undefined
   }
 }
+
+export function withPreviewReload(contentUrl: string, reloadKey: number): string {
+  if (!reloadKey || contentUrl.startsWith('data:')) return contentUrl
+  return `${contentUrl}${contentUrl.includes('?') ? '&' : '?'}reload=${reloadKey}`
+}
