@@ -23,6 +23,7 @@ import type { CanvasArtifactSession, CanvasArtifactStore } from './canvas-revisi
 import type { CanvasGenerationService } from './canvas-generation-service.js'
 import type { RuntimeConfig } from './runtime-config.js'
 import type { TurnTelemetry, TurnTraceResult } from './turn-telemetry.js'
+import { buildCanvasContext, buildCanvasScopeQuestion } from './run-canvas-context.js'
 
 type AgentRunner = (options: AgentRunOptions) => AgentRunHandle
 
@@ -406,54 +407,12 @@ export class RunCoordinator {
   private canvasContextForTurn(turn: RuntimeTurn): string | undefined {
     const generation = this.dependencies.store.canvasGenerationForTurn(turn.id)
     if (!generation) return undefined
-    const allFrames = this.dependencies.store.listCanvasFrames(turn.sessionId)
-    const frameById = new Map(allFrames.map((frame) => [frame.frameId, frame]))
-    const frames = allFrames
-      .filter((frame) => frame.status !== 'archived')
-      .map((frame) => ({
-        frameId: frame.frameId,
-        title: frame.title,
-        logicalPageId: frame.logicalPageId,
-        projectId: frame.projectId,
-        path: frame.path,
-        status: frame.status,
-        sectionId: frame.sectionId,
-        parentFrameId: frame.parentFrameId,
-        generationId: frame.generationId,
-        baseSnapshotRevision: frame.baseSnapshotRevision,
-        ...('snapshotRevision' in frame ? { snapshotRevision: frame.snapshotRevision } : {}),
-        createdAt: frame.createdAt,
-        updatedAt: frame.updatedAt,
-      }))
-    const sections = this.dependencies.store.listCanvasSections(turn.sessionId)
-    const generationBatches = this.dependencies.store.listCanvasGenerations(turn.sessionId)
-      .filter((batch) => batch.targets?.length)
-      .map((batch) => {
-        const frameIds = batch.targets!.map((target) => target.frameId)
-        const unavailableFrameIds = frameIds.filter((frameId) => {
-          const frame = frameById.get(frameId)
-          return !frame || frame.status !== 'done'
-        })
-        return {
-          generationId: batch.generationId,
-          state: batch.state,
-          frameIds,
-          sectionIds: [...new Set(batch.targets!
-            .flatMap((target) => target.sectionId ? [target.sectionId] : []))],
-          isComplete: batch.state === 'succeeded' && unavailableFrameIds.length === 0,
-          ...(unavailableFrameIds.length ? { unavailableFrameIds } : {}),
-          createdAt: batch.createdAt,
-          completedAt: batch.completedAt,
-        }
-      })
-    return `<canvas_context selection_semantics="neutral" canvas_revision="${generation.canvasRevision}">
-${JSON.stringify({
-    attachments: generation.attachments,
-    availableFrames: frames,
-    sections,
-    generationBatches,
-  })}
-</canvas_context>`
+    return buildCanvasContext(
+      generation,
+      this.dependencies.store.listCanvasFrames(turn.sessionId),
+      this.dependencies.store.listCanvasSections(turn.sessionId),
+      this.dependencies.store.listCanvasGenerations(turn.sessionId),
+    )
   }
 
   private async declareCanvasGenerationIntent(
@@ -496,28 +455,10 @@ ${JSON.stringify({
     sessionId: string,
     intent: CanvasGenerationIntent,
   ): AskUserQuestionItem {
-    const frameById = new Map(
-      this.dependencies.store.listCanvasFrames(sessionId)
-        .map((frame) => [frame.frameId, frame]),
+    return buildCanvasScopeQuestion(
+      this.dependencies.store.listCanvasFrames(sessionId),
+      intent,
     )
-    const references = intent.references
-      .map((reference) => frameById.get(reference.frameId)?.title ?? reference.frameId)
-    const bases = intent.outputs.flatMap((output) => output.basedOn
-      ? [frameById.get(output.basedOn.frameId)?.title ?? output.basedOn.frameId]
-      : [])
-    const scope = [
-      references.length ? `参考：${references.join('、')}` : '',
-      bases.length ? `基于：${bases.join('、')}` : '',
-      `新增 ${intent.outputs.length} 个 Frame`,
-    ].filter(Boolean).join('；')
-    return {
-      header: '确认生成范围',
-      question: `${scope}。是否继续？`,
-      options: [
-        { label: '按此范围生成', description: '创建隔离草稿，源设计稿保持不变。' },
-        { label: '取消', description: '不创建任何新设计稿。' },
-      ],
-    }
   }
 
   private openQuestion(turn: RuntimeTurn, items: AskUserQuestionItem[]): Promise<string[]> {
