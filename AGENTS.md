@@ -35,7 +35,9 @@ pnpm observability:down      # 停止本地 Collector
 
 ## 编码风格
 
-使用严格模式 TypeScript、两个空格缩进、单引号、不写分号，本地模块的 ESM import 须包含 `.js`。React 组件使用 `PascalCase`，函数和变量使用 `camelCase`，文件名使用 kebab-case。仓库没有 lint 脚本；格式应与相邻文件保持一致。公开 payload 应使用 `shared` 中的 Zod schema 验证，不要使用类型断言代替验证。
+使用严格模式 TypeScript、两个空格缩进、单引号、不写分号，本地模块的 ESM import 须包含 `.js`。React 组件使用 `PascalCase`，函数和变量使用 `camelCase`，文件名使用 kebab-case。提交前必须通过 `pnpm lint`，并保持格式与相邻文件一致。公开 payload 应使用 `shared` 中的 Zod schema 验证，不要使用类型断言代替验证。
+
+Web 通用控件优先复用 `packages/web/src/shared/ui` 中的 shadcn/ui 原语；不要重复实现 Button、Dialog、Input、Select 等基础交互。不得运行 `shadcn init` 覆盖现有 token、暗色主题或 `index.css`。Canvas、流式聊天和运行状态属于领域组件，不做机械替换；低频模态界面应按需加载，并关注首屏 bundle 变化。
 
 ## 重构指南
 

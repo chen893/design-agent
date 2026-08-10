@@ -1,18 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../shared/api/client'
 import { Sidebar } from './Sidebar'
 import { TopBar } from './TopBar'
 import { Toast } from './Toast'
 import { Workspace, type CanvasSelectionItem } from '../features/chat/Workspace'
 import { PreviewCanvas } from '../features/canvas/PreviewCanvas'
-import { SkillsMarket } from '../features/skills/SkillsMarket'
 import { CREATE_DESIGN_SKILL_DRAFT } from '../features/skills/createSkillDraft'
-import { SettingsPage } from '../features/settings/SettingsPage'
 import { useAgentEvents } from '../features/chat/useAgentEvents'
 import { deriveTasksFromParts } from '../features/chat/TaskProgress'
 import { useSessionRoute } from '../shared/hooks/useSessionRoute'
 import { EmptyState } from '../shared/ui/EmptyState'
-import { ConfirmDialog } from '../shared/ui/ConfirmDialog'
 import { errorToastMessage } from '../shared/lib/errors'
 import { useSessionWorkspace, type SessionAgentApi } from './useSessionWorkspace'
 import type { Part } from '../types'
@@ -22,6 +19,19 @@ import type {
   CanvasOperationResult,
 } from '@design-agent/shared'
 import type { CanvasAttachment, CanvasFrame, CanvasSection } from '../types'
+
+const ConfirmDialog = lazy(async () => {
+  const module = await import('../shared/ui/ConfirmDialog.js')
+  return { default: module.ConfirmDialog }
+})
+const SettingsPage = lazy(async () => {
+  const module = await import('../features/settings/SettingsPage.js')
+  return { default: module.SettingsPage }
+})
+const SkillsMarket = lazy(async () => {
+  const module = await import('../features/skills/SkillsMarket.js')
+  return { default: module.SkillsMarket }
+})
 
 const WORKSPACE_LAYOUT = {
   desktopBreakpoint: 1_024,
@@ -738,36 +748,48 @@ export default function App() {
       </div>
 
       {/* 设计 Skill 弹窗 */}
-      <SkillsMarket
-        open={skillsOpen}
-        onClose={() => setSkillsOpen(false)}
-        onChanged={refreshDesignSkillsBadge}
-        showToast={showToast}
-        selectedDesignSkillId={selectedDesignSkill}
-        onSelectDesignSkill={setSelectedDesignSkill}
-        onDesignSkillsChanged={refreshDesignSkills}
-        onCreateDesignSkill={startCreateDesignSkill}
-      />
+      {skillsOpen && (
+        <Suspense fallback={null}>
+          <SkillsMarket
+            open
+            onClose={() => setSkillsOpen(false)}
+            onChanged={refreshDesignSkillsBadge}
+            showToast={showToast}
+            selectedDesignSkillId={selectedDesignSkill}
+            onSelectDesignSkill={setSelectedDesignSkill}
+            onDesignSkillsChanged={refreshDesignSkills}
+            onCreateDesignSkill={startCreateDesignSkill}
+          />
+        </Suspense>
+      )}
 
       {/* 配置弹窗 */}
-      <SettingsPage
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        showToast={showToast}
-      />
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsPage
+            open
+            onClose={() => setSettingsOpen(false)}
+            showToast={showToast}
+          />
+        </Suspense>
+      )}
 
       {toast && <Toast type={toast.type} message={toast.message} detail={toast.detail} onClose={closeToast} />}
 
-      <ConfirmDialog
-        open={!!pendingConfirm}
-        title={pendingConfirm?.title ?? ''}
-        message={pendingConfirm?.message ?? ''}
-        confirmLabel={pendingConfirm?.confirmLabel}
-        danger={pendingConfirm?.danger}
-        confirming={confirming}
-        onConfirm={() => { void handleConfirmAction() }}
-        onCancel={handleCancelConfirm}
-      />
+      {pendingConfirm && (
+        <Suspense fallback={null}>
+          <ConfirmDialog
+            open
+            title={pendingConfirm.title}
+            message={pendingConfirm.message}
+            confirmLabel={pendingConfirm.confirmLabel}
+            danger={pendingConfirm.danger}
+            confirming={confirming}
+            onConfirm={() => { void handleConfirmAction() }}
+            onCancel={handleCancelConfirm}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }

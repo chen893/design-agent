@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { X, Check, Trash2, Loader2, Blocks, Sparkles } from 'lucide-react'
 import { api } from '../../shared/api/client'
 import type { DesignSkillInfo } from '../../types'
-import { ConfirmDialog } from '../../shared/ui/ConfirmDialog'
 import { errorToastMessage } from '../../shared/lib/errors'
 import { resolveActiveDesignSkill, storedDesignSkillId } from './designSkillSelection'
+
+const ConfirmDialog = lazy(async () => {
+  const module = await import('../../shared/ui/ConfirmDialog.js')
+  return { default: module.ConfirmDialog }
+})
 
 interface Props {
   open: boolean
@@ -295,20 +299,20 @@ export function SkillsMarket({
         </div>
       </div>
 
-      <ConfirmDialog
-        open={!!pendingUninstall}
-        title="卸载设计 Skill？"
-        message={
-          pendingUninstall
-            ? `将删除「${pendingUninstall.label || pendingUninstall.name}」（${pendingUninstall.id}）。此操作不可撤销。`
-            : ''
-        }
-        confirmLabel="卸载"
-        danger
-        confirming={busyId === pendingUninstall?.id}
-        onConfirm={() => { void confirmUninstall() }}
-        onCancel={() => setPendingUninstall(null)}
-      />
+      {pendingUninstall && (
+        <Suspense fallback={null}>
+          <ConfirmDialog
+            open
+            title="卸载设计 Skill？"
+            message={`将删除「${pendingUninstall.label || pendingUninstall.name}」（${pendingUninstall.id}）。此操作不可撤销。`}
+            confirmLabel="卸载"
+            danger
+            confirming={busyId === pendingUninstall.id}
+            onConfirm={() => { void confirmUninstall() }}
+            onCancel={() => setPendingUninstall(null)}
+          />
+        </Suspense>
+      )}
     </>
   )
 }

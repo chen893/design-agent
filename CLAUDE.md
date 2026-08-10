@@ -168,6 +168,8 @@ API、run 和工具失败使用结构化的共享 schema 和稳定 code。内部
 - Host 项目创建和 Skill 安装使用 staging 加原子 rename。
 - 将 symlink 视为逃逸边界，而不是普通文件。
 - 操作限制应放入经过验证的配置，不要在路由/组件中引入局部常量。
+- Web 通用控件复用 `packages/web/src/shared/ui` 中的 shadcn/ui 原语；不要重复实现 Button、Dialog、Input、Select 等基础交互，也不要运行 `shadcn init` 覆盖现有设计 token。
+- Canvas、流式聊天和运行状态保留领域组件边界。低频模态界面按需加载，并在构建输出中核对首屏 bundle 变化。
 - 在行为所属的包中添加测试；共享契约变化时运行更广泛的检查。
 - 在脏工作区中保留用户已有改动；不要 reset 无关工作。
 

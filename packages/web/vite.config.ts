@@ -1,5 +1,7 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig, loadEnv, searchForWorkspaceRoot } from 'vite'
 import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
 
 const DEFAULT_WEB_PORT = 5180
 const DEFAULT_SERVER_ORIGIN = 'http://localhost:5181'
@@ -39,7 +41,12 @@ export default defineConfig(({ mode }) => {
 
   return {
     envDir,
-    plugins: [react()],
+    plugins: [react(), tailwindcss()],
+    resolve: {
+      alias: {
+        '@': fileURLToPath(new URL('./src', import.meta.url)),
+      },
+    },
     server: {
       port: webPort,
       host: true,
