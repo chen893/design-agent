@@ -26,7 +26,7 @@ import {
 } from './paths.js'
 import { parseSkillMd } from './skill-md.js'
 
-export type BuiltinDesignSkillId =
+type BuiltinDesignSkillId =
   | 'claude-design'
   | 'design-prompts'
   | 'design-taste-frontend'
@@ -34,7 +34,7 @@ export type BuiltinDesignSkillId =
   | 'od-craft'
   | 'vercel-design'
 
-export type BuiltinDesignSkillDef = {
+type BuiltinDesignSkillDef = {
   id: BuiltinDesignSkillId
   /** skills/ 下目录名（与 id 相同） */
   dirName: string
@@ -170,7 +170,7 @@ export function getBuiltinDesignSkillDef(id: string): BuiltinDesignSkillDef | un
   return BUILTIN_BY_ID.get(id as BuiltinDesignSkillId)
 }
 
-export function builtinDirForId(id: string): string | null {
+function builtinDirForId(id: string): string | null {
   const def = getBuiltinDesignSkillDef(id)
   if (!def) return null
   const dir = join(SKILLS_DIR, def.dirName)
@@ -187,7 +187,7 @@ export function isValidUserDesignSkillId(id: string): boolean {
   return true
 }
 
-export function isValidDesignSkillId(id: string): boolean {
+function isValidDesignSkillId(id: string): boolean {
   return isBuiltinDesignSkillId(id) || isValidUserDesignSkillId(id)
 }
 
@@ -329,7 +329,7 @@ export function listResolvedDesignSkills(): ResolvedDesignSkill[] {
   return resolved
 }
 
-export type InstallDesignSkillResult =
+type InstallDesignSkillResult =
   | { ok: true; path: string }
   | { ok: false; error: string }
 

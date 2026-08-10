@@ -22,7 +22,7 @@ import type { RuntimeConfig } from './runtime-config.js'
 
 type ObservabilityConfig = RuntimeConfig['observability']
 
-export interface TurnTraceStart {
+interface TurnTraceStart {
   turnId: string
   sessionId: string
   taskKind: 'design' | 'skill_authoring'
@@ -30,7 +30,7 @@ export interface TurnTraceStart {
   skillId?: string
 }
 
-export interface TurnTraceContext {
+interface TurnTraceContext {
   traceId: string
   spanId: string
   run<T>(operation: () => T): T

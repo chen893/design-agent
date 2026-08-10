@@ -30,7 +30,7 @@ type WorkspacePageReference = {
   previewFrame?: DesignPreviewFrame
 }
 
-export type WorkspaceDesignProject = {
+type WorkspaceDesignProject = {
   projectId: string
   projectDir: string
   designPath: string

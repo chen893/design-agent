@@ -11,7 +11,7 @@ import {
   type DesignSkillReferenceStore,
 } from '../design-skill-usage.js'
 
-export interface SkillsRouterDependencies {
+interface SkillsRouterDependencies {
   store: DesignSkillReferenceStore
   listSkills?: () => DesignSkillInfo[]
   uninstallSkill?: (skillId: string) => UninstallDesignSkillResult

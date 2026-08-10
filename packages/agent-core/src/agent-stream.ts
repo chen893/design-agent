@@ -20,7 +20,7 @@ import {
   type CanvasScannerLimits,
 } from './workspace-scanner.js'
 
-export interface ConsumeStreamArgs {
+interface ConsumeStreamArgs {
   q: AsyncIterable<SDKMessage> & {
     streamInput: (stream: AsyncIterable<any>) => Promise<void>
     interrupt?: () => Promise<unknown>

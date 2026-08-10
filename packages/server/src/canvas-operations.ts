@@ -14,7 +14,7 @@ export interface CanvasProjectionPatch {
   sections: Array<{ id: string; value: CanvasSection | null }>
 }
 
-export interface PlannedCanvasOperation {
+interface PlannedCanvasOperation {
   before: CanvasProjectionPatch
   after: CanvasProjectionPatch
   frameIds: string[]

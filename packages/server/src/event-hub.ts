@@ -1,4 +1,4 @@
-export interface RuntimeEventSubscriber {
+interface RuntimeEventSubscriber {
   notify(): void
   close(): void
 }

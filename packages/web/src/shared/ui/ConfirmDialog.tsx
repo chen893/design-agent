@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from './dialog.js'
 
-export type ConfirmDialogProps = {
+type ConfirmDialogProps = {
   open: boolean
   title: string
   message: string

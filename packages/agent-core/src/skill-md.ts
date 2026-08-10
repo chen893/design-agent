@@ -50,7 +50,7 @@ const SkillFrontmatterSchema = z.object({
 
 type SkillProjectAsset = z.infer<typeof ProjectAssetSchema>
 
-export interface SkillMetadata {
+interface SkillMetadata {
   name?: string
   description?: string
   projectAssets: SkillProjectAsset[]

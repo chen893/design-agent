@@ -81,15 +81,12 @@ import {
 } from './runtime-diagnostic-store.js'
 import { RuntimeAgentEventStore } from './runtime-agent-event-store.js'
 
-export type { EventCursorStatus } from './runtime-event-store.js'
-export type { AgentTaskContextWindow } from './runtime-turn-store.js'
 export {
   RuntimeAdmissionError,
 } from './runtime-turn-admission-store.js'
 export type {
   AdmitTurnInput,
 } from './runtime-turn-admission-store.js'
-export type { RunDiagnosticRecord } from './runtime-diagnostic-store.js'
 export { AgentEventBudgetExceededError } from './runtime-agent-event-store.js'
 
 const DEFAULT_EVENT_RETENTION_COUNT = 10_000
@@ -98,7 +95,7 @@ const DEFAULT_MAX_QUEUED_TURNS_PER_SESSION = 32
 const DEFAULT_MAX_QUEUED_INTENT_BYTES = 256 * 1024
 const DEFAULT_MAX_QUEUED_BYTES_PER_SESSION = 2 * 1024 * 1024
 const DEFAULT_MAX_AGENT_EVENT_BYTES_PER_TURN = 8 * 1024 * 1024
-export interface RuntimeStoreOptions {
+interface RuntimeStoreOptions {
   busyTimeoutMs?: number
   eventRetentionCount?: number
   maxQueuedTurnsPerSession?: number

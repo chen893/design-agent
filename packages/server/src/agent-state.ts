@@ -1,7 +1,7 @@
 import type { AbortReason, AgentRunHandle } from '@design-agent/agent-core'
 import { AppError, appError } from '@design-agent/shared'
 
-export interface RunningAgent {
+interface RunningAgent {
   runId: string
   status: 'starting' | 'running' | 'stopping' | 'terminating' | 'finalizing' | 'done'
   startedAt: number
@@ -17,7 +17,7 @@ export interface RunningAgent {
   finalizationOrigin?: Exclude<RunningAgent['status'], 'finalizing' | 'done'>
 }
 
-export interface RunInterruption {
+interface RunInterruption {
   runId: string
   forced: boolean
 }

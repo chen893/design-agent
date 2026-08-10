@@ -7,12 +7,12 @@ const SECRET_ASSIGNMENT_PATTERN = /((?:"?(?:authorization|x-api-key|api[_-]?key|
 const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=:-]+/gi
 const KNOWN_CREDENTIAL_PATTERN = /\b(?:sk-ant|sk-lf|pk-lf)-[A-Za-z0-9_-]+\b/g
 
-export interface DiagnosticRedaction {
+interface DiagnosticRedaction {
   value: string
   replacement: string
 }
 
-export interface ClaudeExitDiagnostic {
+interface ClaudeExitDiagnostic {
   code: number | null
   signal: NodeJS.Signals | null
   spawnError?: string

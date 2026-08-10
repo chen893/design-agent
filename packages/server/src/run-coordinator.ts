@@ -44,7 +44,7 @@ type PendingFinalization =
   | { kind: 'done'; turn: RuntimeTurn; result: AgentRunDoneResult }
   | { kind: 'start_failure'; turn: RuntimeTurn; error: Error }
 
-export interface RunCoordinatorDependencies {
+interface RunCoordinatorDependencies {
   store: RuntimeStore
   runtimeState: AgentRuntimeState
   events: EventNotifier

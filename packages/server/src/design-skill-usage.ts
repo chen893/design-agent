@@ -7,7 +7,7 @@ export interface DesignSkillReferenceStore {
   turnsForSession(sessionId: string): RuntimeTurn[]
 }
 
-export type DesignSkillReference =
+type DesignSkillReference =
   | {
       kind: 'session_selection'
       sessionId: string

@@ -39,7 +39,7 @@ type CreateDesignPageInput = {
   previewFrame?: DesignPreviewFrame
 }
 
-export type CreateDesignProjectInput = {
+type CreateDesignProjectInput = {
   workspacePath: string
   projectName: string
   deviceType?: DesignDeviceType
@@ -61,7 +61,7 @@ type InstalledProjectAsset = {
   href: string
 }
 
-export type PrepareDesignProjectAssetsInput = {
+type PrepareDesignProjectAssetsInput = {
   projectDir: string
   projectAssets: CreateDesignProjectAssetInput[]
 }
@@ -89,7 +89,7 @@ type CreateDesignProjectPageResult = {
   previewFrame: DesignPreviewFrame
 }
 
-export type CreateDesignProjectResult =
+type CreateDesignProjectResult =
   | {
       ok: true
       projectDir: string

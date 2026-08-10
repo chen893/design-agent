@@ -27,7 +27,7 @@ type HostProjectValidationEntry =
   | { project: string; ok: false; error: string }
   | { project: string; ok: boolean; report: ReturnType<typeof validateHostContract> }
 
-export interface HostProjectsValidationResult {
+interface HostProjectsValidationResult {
   ok: boolean
   reports: HostProjectValidationEntry[]
 }

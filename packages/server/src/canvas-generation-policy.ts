@@ -7,7 +7,7 @@ import type {
   CanvasSectionRef,
 } from '@design-agent/shared'
 
-export interface EvaluateCanvasGenerationIntentInput {
+interface EvaluateCanvasGenerationIntentInput {
   intent: CanvasGenerationIntent
   frames: readonly CanvasFrame[]
   sections: readonly CanvasSection[]
@@ -16,7 +16,7 @@ export interface EvaluateCanvasGenerationIntentInput {
   scopeExpansionApproved?: boolean
 }
 
-export type CanvasGenerationIntentDecision =
+type CanvasGenerationIntentDecision =
   | { status: 'accepted' }
   | { status: 'confirmation_required'; reason: string }
   | { status: 'rejected'; reason: string }

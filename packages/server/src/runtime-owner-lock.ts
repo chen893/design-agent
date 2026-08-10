@@ -32,7 +32,7 @@ interface LockSnapshot {
 
 type RuntimeOwnerProcessStatus = 'alive' | 'absent' | 'unknown'
 
-export interface RuntimeOwnerLockDependencies {
+interface RuntimeOwnerLockDependencies {
   createToken?: () => string
   hostname?: () => string
   inspectProcess?: (pid: number) => RuntimeOwnerProcessStatus
@@ -40,7 +40,7 @@ export interface RuntimeOwnerLockDependencies {
   pid?: number
 }
 
-export type RuntimeOwnerLockErrorCode =
+type RuntimeOwnerLockErrorCode =
   | 'OWNER_ACTIVE'
   | 'OWNER_UNKNOWN'
   | 'NOT_OWNER'
@@ -55,7 +55,7 @@ export class RuntimeOwnerLockError extends Error {
   }
 }
 
-export class RuntimeOwnerLock {
+class RuntimeOwnerLock {
   private released = false
 
   constructor(

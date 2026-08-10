@@ -4,7 +4,7 @@ import type { ChatSession } from '../../types'
 import { errorToastMessage } from '../lib/errors'
 import { boundedExponentialDelay } from '../lib/retry'
 
-export type SessionRouteFailureAction = 'not_found' | 'retry'
+type SessionRouteFailureAction = 'not_found' | 'retry'
 
 export function sessionRouteFailureAction(error: unknown): SessionRouteFailureAction {
   return error instanceof ApiError && error.status === 404 ? 'not_found' : 'retry'

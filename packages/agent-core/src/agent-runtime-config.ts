@@ -24,7 +24,7 @@ const ALLOWED_ENV_KEYS = [
   'CLAUDE_ASYNC_AGENT_STALL_TIMEOUT_MS',
 ] as const
 
-export interface AgentRuntimeConfig {
+interface AgentRuntimeConfig {
   sdkSettings: Settings
   sdkEnv: Record<string, string>
   model: string

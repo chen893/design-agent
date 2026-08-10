@@ -28,7 +28,7 @@ export function dirname(filePath: string | undefined): string | undefined {
   return short.slice(0, idx)
 }
 
-export interface ToolDisplay {
+interface ToolDisplay {
   title: string
   subtitle?: string
   subtitleFull?: string

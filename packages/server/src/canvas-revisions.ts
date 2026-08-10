@@ -73,7 +73,7 @@ export interface CanvasArtifactSession {
   workspacePath: string
 }
 
-export interface CanvasArtifactCaptureInput {
+interface CanvasArtifactCaptureInput {
   pageId: string
   revision: string
   title: string
@@ -82,14 +82,14 @@ export interface CanvasArtifactCaptureInput {
   previewFrame?: DesignPreviewFrame
 }
 
-export interface MaterializeFrameDraftInput {
+interface MaterializeFrameDraftInput {
   sourcePageId: string
   sourceRevision: string
   targetProjectId: string
   targetTitle: string
 }
 
-export interface CanvasArtifactStoreOptions extends WorkspaceRevisionLimits {
+interface CanvasArtifactStoreOptions extends WorkspaceRevisionLimits {
   maxRevisionsPerPage: number
 }
 

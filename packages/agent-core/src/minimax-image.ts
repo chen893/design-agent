@@ -22,12 +22,12 @@ export type MiniMaxAspectRatio =
   | '9:16'
   | '21:9'
 
-export interface MiniMaxImageCredentials {
+interface MiniMaxImageCredentials {
   apiKey: string
   apiHost: string
 }
 
-export interface GenerateMiniMaxImageArgs {
+interface GenerateMiniMaxImageArgs {
   prompt: string
   outputPath: string
   aspectRatio?: MiniMaxAspectRatio
@@ -35,7 +35,7 @@ export interface GenerateMiniMaxImageArgs {
   signal?: AbortSignal
 }
 
-export interface GenerateMiniMaxImageResult {
+interface GenerateMiniMaxImageResult {
   outputPath: string
   model: typeof MINIMAX_IMAGE_MODEL
   requestId?: string

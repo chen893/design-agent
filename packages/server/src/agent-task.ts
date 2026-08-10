@@ -4,12 +4,11 @@ import {
   type AgentTaskSelection,
 } from './agent-task-selection.js'
 
-export type AgentTask = AgentTaskSelection & {
+type AgentTask = AgentTaskSelection & {
   prompt: string
 }
 
-export type { AgentTaskSelection } from './agent-task-selection.js'
-export interface AgentTaskBuildOptions {
+interface AgentTaskBuildOptions {
   maxRestartContextBytes: number
   sourceTruncated?: boolean
 }

@@ -16,7 +16,7 @@ const DEFAULT_FRAME_SIZE: Record<DesignDeviceType, { width: number; height: numb
   freeSize: { width: 1_440, height: 1_000 },
 }
 
-export interface PlannedCanvasGeneration {
+interface PlannedCanvasGeneration {
   targets: CanvasGenerationTarget[]
   frames: CanvasFrame[]
   sections: CanvasSection[]

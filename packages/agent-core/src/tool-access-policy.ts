@@ -15,7 +15,7 @@ export interface ToolAccessPolicy {
   allowedWriteRoots?: () => readonly string[]
 }
 
-export type ToolAccessDecision =
+type ToolAccessDecision =
   | { action: 'allow'; updatedInput: Record<string, unknown> }
   | { action: 'deny'; code: ToolErrorCode; message: string }
   | { action: 'prompt' }

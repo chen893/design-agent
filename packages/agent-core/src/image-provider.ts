@@ -24,7 +24,7 @@ import {
 
 export type ImageProviderId = 'placeholder' | 'minimax'
 
-export interface GenerateImageRequest {
+interface GenerateImageRequest {
   prompt: string
   outputPath: string
   aspectRatio?: MiniMaxAspectRatio

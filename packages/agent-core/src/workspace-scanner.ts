@@ -59,7 +59,7 @@ export function findHtmlFilesInWorkspace(workspacePath: string): string[] {
     .flatMap((project) => project.pages.map((page) => page.htmlPath))
 }
 
-export interface WorkspaceCanvasEntry {
+interface WorkspaceCanvasEntry {
   relativePath: string
   content: string
   revision: string

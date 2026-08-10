@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 
-export type ToolFailureGuardMode = 'off' | 'observe' | 'enforce'
-export type ToolFailureKind = 'permission' | 'execution'
+type ToolFailureGuardMode = 'off' | 'observe' | 'enforce'
+type ToolFailureKind = 'permission' | 'execution'
 type StableFailureReason =
   | 'path_not_found'
   | 'path_denied'
@@ -26,7 +26,7 @@ interface FailureRecord {
   lastErrorSummary: string
 }
 
-export interface ToolFailureGuardOptions {
+interface ToolFailureGuardOptions {
   mode?: ToolFailureGuardMode
   guideAt?: number
   denyAt?: number

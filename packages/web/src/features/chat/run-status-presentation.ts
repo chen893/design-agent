@@ -3,7 +3,7 @@ import type { RunRetryReason } from '@design-agent/shared'
 
 export type RuntimeConnection = 'connecting' | 'connected' | 'reconnecting' | 'offline'
 
-export interface RunStatusPresentation {
+interface RunStatusPresentation {
   label: string
   detail?: string
   tone: 'neutral' | 'active' | 'warning'
