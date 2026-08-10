@@ -12,6 +12,8 @@ import { EmptyState } from '../shared/ui/EmptyState'
 import { errorToastMessage } from '../shared/lib/errors'
 import { useSessionWorkspace, type SessionAgentApi } from './useSessionWorkspace'
 import { canvasSelectionItems, selectedCanvasAttachments } from './canvas-selection.js'
+import { useColorScheme } from './use-color-scheme.js'
+import { useWorkspaceLayout, WORKSPACE_LAYOUT } from './use-workspace-layout.js'
 import type { Part } from '../types'
 import type {
   CanvasHistoryState,
@@ -37,71 +39,6 @@ const SkillsMarket = lazy(async () => {
   return { default: module.SkillsMarket }
 })
 
-const WORKSPACE_LAYOUT = {
-  desktopBreakpoint: 1_024,
-  sidebarWidth: 272,
-  chatMinWidth: 420,
-  canvasMinWidth: 320,
-  canvasMaxWidth: 840,
-  defaultCanvasRatio: 0.42,
-  resizeStep: 24,
-} as const
-
-const PANEL_STORAGE_KEYS = {
-  leftOpen: 'da.leftPanelOpen',
-  rightOpen: 'da.rightPanelOpen',
-  canvasWidth: 'da.canvasPanelWidth.v3',
-} as const
-
-function maximumCanvasWidth(leftOpen: boolean): number {
-  const sidebarWidth = leftOpen ? WORKSPACE_LAYOUT.sidebarWidth : 0
-  return Math.max(
-    WORKSPACE_LAYOUT.canvasMinWidth,
-    Math.min(
-      WORKSPACE_LAYOUT.canvasMaxWidth,
-      window.innerWidth - sidebarWidth - WORKSPACE_LAYOUT.chatMinWidth,
-    ),
-  )
-}
-
-function clampCanvasWidth(w: number, leftOpen: boolean): number {
-  return Math.min(
-    maximumCanvasWidth(leftOpen),
-    Math.max(WORKSPACE_LAYOUT.canvasMinWidth, w),
-  )
-}
-
-function defaultCanvasWidth(leftOpen = true): number {
-  if (typeof window === 'undefined') return 520
-  return clampCanvasWidth(
-    Math.round(window.innerWidth * WORKSPACE_LAYOUT.defaultCanvasRatio),
-    leftOpen,
-  )
-}
-
-function loadPersisted(key: string, fallback: boolean): boolean {
-  try {
-    const v = localStorage.getItem(key)
-    if (v === '1') return true
-    if (v === '0') return false
-  } catch { /* ignore */ }
-  return fallback
-}
-
-type ColorScheme = 'light' | 'dark'
-
-/** 读取当前主题（与 index.html 防闪烁脚本保持一致）*/
-function getInitialScheme(): ColorScheme {
-  if (typeof window === 'undefined') return 'light'
-  try {
-    const saved = localStorage.getItem('color-scheme')
-    if (saved === 'dark' || saved === 'light') return saved
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-  } catch {
-    return 'light'
-  }
-}
-
 export default function App() {
   // lazy init：URL 参数只需解析一次，避免每次渲染重建 URLSearchParams
   const [isDemo] = useState(
@@ -111,77 +48,42 @@ export default function App() {
     () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('empty'),
   )
 
-  const [scheme, setScheme] = useState<ColorScheme>(getInitialScheme)
+  const { scheme, toggleTheme } = useColorScheme()
   const [toast, setToast] = useState<{ type: 'error' | 'success' | 'info'; message: string; detail?: string } | null>(null)
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
-  const [mobileCanvasOpen, setMobileCanvasOpen] = useState(false)
-  const [canvasFocused, setCanvasFocused] = useState(false)
-  const [desktopLayout, setDesktopLayout] = useState(() => (
-    typeof window === 'undefined'
-      ? true
-      : window.innerWidth >= WORKSPACE_LAYOUT.desktopBreakpoint
-  ))
   const [skillsOpen, setSkillsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [pendingDraftText, setPendingDraftText] = useState<string | null>(null)
   const [pendingTaskKind, setPendingTaskKind] = useState<'skill_authoring' | null>(null)
-
-  // 桌面三栏：左/右栏可收起，右栏宽度可拖拽；状态持久化到 localStorage
-  const [leftPanelOpen, setLeftPanelOpen] = useState(() => loadPersisted(PANEL_STORAGE_KEYS.leftOpen, true))
-  const [rightPanelOpen, setRightPanelOpen] = useState(() => loadPersisted(PANEL_STORAGE_KEYS.rightOpen, false))
-  const [canvasPanelLoaded, setCanvasPanelLoaded] = useState(() => (
-    desktopLayout ? rightPanelOpen : mobileCanvasOpen
-  ))
+  const {
+    mobileSidebarOpen,
+    setMobileSidebarOpen,
+    mobileCanvasOpen,
+    setMobileCanvasOpen,
+    canvasFocused,
+    desktopLayout,
+    leftPanelOpen,
+    rightPanelOpen,
+    canvasPanelLoaded,
+    canvasPanelVisible,
+    rightPanelWidth,
+    rightPanelMaxWidth,
+    setCanvasWidthPreference,
+    startResize,
+    moveResize,
+    endResize,
+    resetResize,
+    handleToggleLeftPanel,
+    handleToggleRightPanel,
+    handleCanvasFocusChange,
+    syncCanvasActivity,
+    resetCanvasPanel,
+  } = useWorkspaceLayout()
   const [selectedFrameIds, setSelectedFrameIds] = useState<ReadonlySet<string>>(() => new Set())
   const [selectedSectionIds, setSelectedSectionIds] = useState<ReadonlySet<string>>(() => new Set())
   const [canvasHistory, setCanvasHistory] = useState<CanvasHistoryState>({
     canUndo: false,
     canRedo: false,
   })
-  const preferredCanvasWidthRef = useRef<number | null>(null)
-  const [rightPanelWidth, setRightPanelWidth] = useState(() => {
-    if (typeof window === 'undefined') return 520
-    try {
-      const leftOpen = loadPersisted(PANEL_STORAGE_KEYS.leftOpen, true)
-      const saved = Number(localStorage.getItem(PANEL_STORAGE_KEYS.canvasWidth))
-      if (Number.isFinite(saved) && saved > 0) {
-        preferredCanvasWidthRef.current = saved
-        return clampCanvasWidth(saved, leftOpen)
-      }
-      return defaultCanvasWidth(leftOpen)
-    } catch { /* ignore */ }
-    return defaultCanvasWidth()
-  })
-  const resizeDrag = useRef<{ startX: number; startWidth: number } | null>(null)
-  // 仅在「无内容 → 有内容」转换时自动展开右栏，避免覆盖用户手动收起
-  const hadCanvasContent = useRef(false)
-  const previousFrameCount = useRef(0)
-  const previousDesktopLayout = useRef(desktopLayout)
-
-  // 主题切换：同步 <html data-color-scheme> + localStorage
-  // data-new-layout：启用 opencode v2 扁平模式（task-tool-card 去边框、工具行 13px 等）
-  useEffect(() => {
-    document.documentElement.setAttribute('data-color-scheme', scheme)
-    document.body.setAttribute('data-new-layout', '')
-    try { localStorage.setItem('color-scheme', scheme) } catch {}
-  }, [scheme])
-
-  useEffect(() => {
-    const media = window.matchMedia(`(min-width: ${WORKSPACE_LAYOUT.desktopBreakpoint}px)`)
-    const update = () => setDesktopLayout(media.matches)
-    update()
-    media.addEventListener('change', update)
-    return () => media.removeEventListener('change', update)
-  }, [])
-
-  const canvasPanelVisible = desktopLayout ? rightPanelOpen : mobileCanvasOpen
-  useEffect(() => {
-    if (canvasPanelVisible) setCanvasPanelLoaded(true)
-  }, [canvasPanelVisible])
-
-  const toggleTheme = useCallback(() => {
-    setScheme(prev => prev === 'dark' ? 'light' : 'dark')
-  }, [])
 
   const showToast = useCallback((type: 'error' | 'success' | 'info', message: string, detail?: string) => {
     setToast({ type, message, detail })
@@ -247,10 +149,7 @@ export default function App() {
     agent: agentApi,
     pushSessionRoute: (id) => pushSessionRouteRef.current(id),
     setMobileSidebarOpen,
-    onResetPanels: () => {
-      hadCanvasContent.current = false
-      setRightPanelOpen(false)
-    },
+    onResetPanels: resetCanvasPanel,
     getCanvasAttachments: () => canvasAttachmentsRef.current,
   })
   const activeSessionId = currentSession?.id
@@ -375,132 +274,12 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // 移动端：新页面生成时自动打开预览抽屉
   useEffect(() => {
-    const count = agent.canvasFrames.length
-    const isRunning = currentSession?.activity === 'running'
-    if (count > previousFrameCount.current && isRunning && !desktopLayout) {
-      setMobileCanvasOpen(true)
-    }
-    previousFrameCount.current = count
-  }, [agent.canvasFrames.length, currentSession?.activity, desktopLayout])
-
-  // 画布出现内容时自动展开右栏（桌面）；移动端保持单表面，由用户点「预览」打开
-  useEffect(() => {
-    const hasContent = agent.canvasFrames.length > 0
-    if (hasContent && !hadCanvasContent.current) {
-      if (desktopLayout) {
-        setRightPanelOpen(true)
-      }
-    }
-    hadCanvasContent.current = hasContent
-  }, [agent.canvasFrames.length, desktopLayout])
-
-  // 断点切换时保留当前可见表面，同时保持桌面尺寸偏好与移动抽屉状态独立。
-  useEffect(() => {
-    const wasDesktop = previousDesktopLayout.current
-    previousDesktopLayout.current = desktopLayout
-    if (wasDesktop === desktopLayout) return
-
-    if (!desktopLayout) {
-      setMobileCanvasOpen(false)
-      setMobileSidebarOpen(false)
-      setCanvasFocused(false)
-      return
-    }
-
-    if (mobileCanvasOpen) setRightPanelOpen(true)
-    if (mobileSidebarOpen) setLeftPanelOpen(true)
-    setMobileCanvasOpen(false)
-    setMobileSidebarOpen(false)
-  }, [desktopLayout, mobileCanvasOpen, mobileSidebarOpen])
-
-  // 面板状态与画布宽度持久化
-  useEffect(() => {
-    try { localStorage.setItem(PANEL_STORAGE_KEYS.leftOpen, leftPanelOpen ? '1' : '0') } catch { /* ignore */ }
-  }, [leftPanelOpen])
-  useEffect(() => {
-    try { localStorage.setItem(PANEL_STORAGE_KEYS.rightOpen, rightPanelOpen ? '1' : '0') } catch { /* ignore */ }
-  }, [rightPanelOpen])
-  // 快捷键：⌘B 任务列表 / ⌘J 预览画布（输入中不触发）
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return
-      const target = e.target as HTMLElement | null
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
-      if (e.key === 'b') {
-        e.preventDefault()
-        if (!desktopLayout) setMobileSidebarOpen(v => !v)
-        else setLeftPanelOpen(v => !v)
-      } else if (e.key === 'j') {
-        e.preventDefault()
-        if (!desktopLayout) setMobileCanvasOpen(v => !v)
-        else {
-          setCanvasFocused(false)
-          setRightPanelOpen(v => !v)
-        }
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [desktopLayout])
-
-  // 桌面宽度是独立偏好；移动端抽屉不应把它压缩并覆盖。
-  useEffect(() => {
-    function clamp() {
-      if (window.innerWidth < WORKSPACE_LAYOUT.desktopBreakpoint) return
-      const preferred = preferredCanvasWidthRef.current ?? defaultCanvasWidth(leftPanelOpen)
-      setRightPanelWidth(clampCanvasWidth(preferred, leftPanelOpen))
-    }
-    clamp()
-    window.addEventListener('resize', clamp)
-    return () => window.removeEventListener('resize', clamp)
-  }, [leftPanelOpen])
-
-  const setCanvasWidthPreference = useCallback((width: number) => {
-    const next = clampCanvasWidth(width, leftPanelOpen)
-    preferredCanvasWidthRef.current = next
-    setRightPanelWidth(next)
-    try { localStorage.setItem(PANEL_STORAGE_KEYS.canvasWidth, String(next)) } catch { /* ignore */ }
-  }, [leftPanelOpen])
-
-  // 右栏拖拽分隔条：向左拖扩大右栏，向右拖缩小；双击复位默认宽度
-  function startResize(e: React.PointerEvent) {
-    e.preventDefault()
-    resizeDrag.current = { startX: e.clientX, startWidth: rightPanelWidth }
-    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-  }
-  function moveResize(e: React.PointerEvent) {
-    if (!resizeDrag.current) return
-    const dx = e.clientX - resizeDrag.current.startX
-    setCanvasWidthPreference(resizeDrag.current.startWidth - dx)
-  }
-  function endResize(e: React.PointerEvent) {
-    resizeDrag.current = null
-    try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId) } catch {}
-  }
-  function resetResize() {
-    setCanvasWidthPreference(defaultCanvasWidth(leftPanelOpen))
-  }
-
-  // 顶栏面板开关：窄屏走抽屉，桌面走收起/展开
-  const handleToggleLeftPanel = useCallback(() => {
-    if (!desktopLayout) setMobileSidebarOpen(v => !v)
-    else setLeftPanelOpen(v => !v)
-  }, [desktopLayout])
-  const handleToggleRightPanel = useCallback(() => {
-    if (!desktopLayout) {
-      setMobileCanvasOpen(v => !v)
-      return
-    }
-    setCanvasFocused(false)
-    setRightPanelOpen(v => !v)
-  }, [desktopLayout])
-
-  const handleCanvasFocusChange = useCallback((focused: boolean) => {
-    setCanvasFocused(focused)
-    if (focused) setRightPanelOpen(true)
-  }, [])
+    syncCanvasActivity(
+      agent.canvasFrames.length,
+      currentSession?.activity === 'running',
+    )
+  }, [agent.canvasFrames.length, currentSession?.activity, syncCanvasActivity])
 
   function handleNewSessionMobile() {
     void handleNewSession()
@@ -659,7 +438,7 @@ export default function App() {
             aria-label="调整画布宽度"
             aria-valuenow={rightPanelWidth}
             aria-valuemin={WORKSPACE_LAYOUT.canvasMinWidth}
-            aria-valuemax={maximumCanvasWidth(leftPanelOpen)}
+            aria-valuemax={rightPanelMaxWidth}
             aria-valuetext={`画布宽度 ${rightPanelWidth} 像素`}
             tabIndex={0}
           />

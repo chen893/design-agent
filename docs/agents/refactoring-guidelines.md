@@ -105,6 +105,16 @@ Knip、TypeScript、ESLint 和文本搜索只能提供候选。最终删除结�
 - 保持 SSE 序列、bootstrap、reset 和恢复逻辑的单一权威路径，不引入第二套客户端事实源。
 - 性能优化必须针对测得的问题；不要为假想性能引入缓存、memo 或复杂状态库。
 
+重构 Web 状态时先按所有权分类，再决定使用组件状态、领域 Hook、reducer 或状态库：
+
+1. **服务器事实投影**：session、message、turn、run status、question 和 Canvas projection 由 SQLite、bootstrap 与有序 SSE 共同定义。只允许在当前会话投影边界中对账，不得复制到全局 Store 形成第二事实源。
+2. **领域命令状态**：sending、stopping、confirming、恢复和准入 fence 由执行该命令的领域 Hook 拥有。相关状态转换应集中，不能分散到视图组件或用多个互相同步的布尔值表达非法组合。
+3. **跨树 UI 状态**：面板开关、布局、Canvas 选择、焦点模式等可由专门 UI Hook 或 reducer 拥有。只有出现已证实的跨树共享、prop drilling 或订阅性能问题时，才考虑 Zustand；Store 只承载这类临时 UI 状态。
+4. **组件局部交互**：hover、菜单、输入草稿、拖拽过程和弹窗内部状态保留在最近组件，不为统一形式上移。
+5. **路由与持久偏好**：当前 session 由 URL 拥有；主题、面板宽度等本地偏好由对应 Hook 负责解析、版本和持久化，不与服务器运行态混存。
+
+当前不引入全局状态库。先通过领域 Hook、纯状态转换和必要的 reducer 收紧边界；若后续引入 Zustand，必须记录具体消费者、订阅粒度和不进入 Store 的服务器事实清单，并用 React Profiler 或可复现的 prop drilling 证据说明收益。
+
 ## 测试策略
 
 - 行为不清但当前可工作的区域，重构前先添加 characterization test，锁定需要保留的外部行为。
