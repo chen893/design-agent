@@ -9,6 +9,7 @@
     "dev:web": "pnpm --filter @design-agent/web dev",
     "dev:server": "pnpm --filter @design-agent/server dev",
     "lint": "eslint . --max-warnings 0",
+    "quality:unused": "knip --reporter compact",
     "typecheck": "pnpm -r --filter './packages/*' run typecheck",
     "test": "pnpm -r --filter @design-agent/agent-core --filter @design-agent/server --filter @design-agent/web run test",
     "observability:check:langfuse": "node observability/check-langfuse.mjs",
@@ -23,9 +24,9 @@
     "eslint": "^10.0.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.9.0",
+    "knip": "^5.67.0",
     "typescript": "^5.6.3",
-    "typescript-eslint": "^8.66.0",
-    "vitest": "^3.0.0"
+    "typescript-eslint": "^8.66.0"
   },
   "engines": {
     "node": ">=22.13.0"
