@@ -23,6 +23,7 @@ pnpm dev
 pnpm dev:web
 pnpm dev:server
 
+pnpm lint
 pnpm typecheck
 pnpm test
 pnpm build

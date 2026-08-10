@@ -279,11 +279,12 @@ export default function App() {
     },
     getCanvasAttachments: () => canvasAttachmentsRef.current,
   })
+  const activeSessionId = currentSession?.id
 
   // Agent 事件流与画布状态（SSE 处理、画布恢复）
   const agent = useAgentEvents({
     isDemo,
-    currentSessionId: currentSession?.id,
+    currentSessionId: activeSessionId,
     showToast,
     onTurnFinish: (event) => {
       handleAgentFinish(event.data.outcome, event.turnId, Boolean(event.data.continued))
@@ -296,8 +297,8 @@ export default function App() {
   useEffect(() => {
     let cancelled = false
     setCanvasHistory({ canUndo: false, canRedo: false })
-    if (isDemo || !currentSession) return () => { cancelled = true }
-    void api.getCanvasHistory(currentSession.id)
+    if (isDemo || !activeSessionId) return () => { cancelled = true }
+    void api.getCanvasHistory(activeSessionId)
       .then((history) => {
         if (!cancelled) setCanvasHistory(history)
       })
@@ -305,7 +306,7 @@ export default function App() {
         if (!cancelled) showToast('error', errorToastMessage(error, '读取画布历史失败'))
       })
     return () => { cancelled = true }
-  }, [currentSession?.id, isDemo, showToast])
+  }, [activeSessionId, isDemo, showToast])
 
   const syncCanvasProjection = useCallback(async (sessionId: string) => {
     const bootstrap = await api.getSessionBootstrap(sessionId)

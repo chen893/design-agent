@@ -4,7 +4,7 @@ import type { SpawnOptions, SpawnedProcess } from '@anthropic-ai/claude-agent-sd
 const MAX_STDERR_BYTES = 64 * 1024
 const URL_QUERY_PATTERN = /(https?:\/\/[^\s"'<>?]+)\?[^\s"'<>]*/gi
 const SECRET_ASSIGNMENT_PATTERN = /((?:"?(?:authorization|x-api-key|api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|password)"?\s*[:=]\s*)"?)(?:Bearer\s+)?[^"',\s}\\]+/gi
-const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+\/=:-]+/gi
+const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=:-]+/gi
 const KNOWN_CREDENTIAL_PATTERN = /\b(?:sk-ant|sk-lf|pk-lf)-[A-Za-z0-9_-]+\b/g
 
 export interface DiagnosticRedaction {

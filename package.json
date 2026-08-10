@@ -8,6 +8,7 @@
     "build": "pnpm -r --filter './packages/*' run build",
     "dev:web": "pnpm --filter @design-agent/web dev",
     "dev:server": "pnpm --filter @design-agent/server dev",
+    "lint": "eslint . --max-warnings 0",
     "typecheck": "pnpm -r --filter './packages/*' run typecheck",
     "test": "pnpm -r --filter @design-agent/agent-core --filter @design-agent/server --filter @design-agent/web run test",
     "observability:check:langfuse": "node observability/check-langfuse.mjs",
@@ -18,7 +19,12 @@
     "observability:down": "docker compose -f observability/docker-compose.yml down"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "eslint": "^10.0.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.9.0",
     "typescript": "^5.6.3",
+    "typescript-eslint": "^8.66.0",
     "vitest": "^3.0.0"
   },
   "engines": {

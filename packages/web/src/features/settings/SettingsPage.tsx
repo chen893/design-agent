@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { X, Loader2, Check, Settings as SettingsIcon, Eye, EyeOff } from 'lucide-react'
 import { api } from '../../shared/api/client'
+import { errorToastMessage } from '../../shared/lib/errors'
 import type { AppSettings } from '../../types'
 
 interface Props {
@@ -40,9 +41,11 @@ export function SettingsPage({ open, onClose, showToast }: Props) {
         setClearApiToken(false)
         setShowToken(false)
       })
-      .catch(err => showToast('error', `加载配置失败: ${err.message}`))
+      .catch((error: unknown) => {
+        showToast('error', errorToastMessage(error, '加载配置失败'))
+      })
       .finally(() => setLoading(false))
-  }, [open])
+  }, [open, showToast])
 
   useEffect(() => {
     if (!open) return

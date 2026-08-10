@@ -296,7 +296,7 @@ describe('image-provider', () => {
       expect(jpgBuf[0]).toBe(0xff)
       expect(jpgBuf[1]).toBe(0xd8)
 
-      const png = await generateDesignImage({ prompt: 'test', outputPath: pngOut }, env)
+      await generateDesignImage({ prompt: 'test', outputPath: pngOut }, env)
       const pngBuf = readFileSync(pngOut)
       expect(pngBuf.length).toBeGreaterThanOrEqual(MIN_ASSET_BYTES)
       expect(pngBuf.slice(0, 4).toString('hex')).toBe('89504e47')

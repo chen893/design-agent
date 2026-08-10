@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { X, Check, Trash2, Loader2, Blocks, Sparkles } from 'lucide-react'
 import { api } from '../../shared/api/client'
 import type { DesignSkillInfo } from '../../types'
 import { ConfirmDialog } from '../../shared/ui/ConfirmDialog'
+import { errorToastMessage } from '../../shared/lib/errors'
 import { resolveActiveDesignSkill, storedDesignSkillId } from './designSkillSelection'
 
 interface Props {
@@ -34,10 +35,21 @@ export function SkillsMarket({
   const dialogRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
 
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      setDesignSkills(await api.listDesignSkills())
+    } catch (error) {
+      showToast('error', errorToastMessage(error, '加载设计 Skill 失败'))
+    } finally {
+      setLoading(false)
+    }
+  }, [showToast])
+
   useEffect(() => {
     if (!open) return
     void load()
-  }, [open])
+  }, [load, open])
 
   useEffect(() => {
     if (!open) return
@@ -81,17 +93,6 @@ export function SkillsMarket({
     }
   }
 
-  async function load() {
-    setLoading(true)
-    try {
-      setDesignSkills(await api.listDesignSkills())
-    } catch (err) {
-      showToast('error', `加载设计 Skill 失败: ${(err as Error).message}`)
-    } finally {
-      setLoading(false)
-    }
-  }
-
   async function confirmUninstall() {
     const skill = pendingUninstall
     if (!skill || skill.source === 'builtin') return
@@ -104,8 +105,8 @@ export function SkillsMarket({
       await load()
       onDesignSkillsChanged?.()
       onChanged()
-    } catch (err) {
-      showToast('error', `卸载失败: ${(err as Error).message}`)
+    } catch (error) {
+      showToast('error', errorToastMessage(error, '卸载失败'))
     } finally {
       setBusyId(null)
     }

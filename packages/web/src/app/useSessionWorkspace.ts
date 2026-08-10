@@ -507,23 +507,19 @@ export function useSessionWorkspace(opts: {
   async function ensureSession(): Promise<ChatSession> {
     if (currentSession) return currentSession
     if (isDemo) throw new Error('Demo mode cannot create sessions')
-    try {
-      // 仅在用户真正发消息时才创建会话并进入列表
-      let session = await api.createSession()
-      const patch: { designLibrary?: string; designSkillId?: string } = {}
-      if (selectedLibrary) patch.designLibrary = selectedLibrary
-      if (selectedDesignSkill) patch.designSkillId = selectedDesignSkill
-      if (Object.keys(patch).length > 0) {
-        session = await api.updateSession(session.id, patch)
-      }
-      setSessions(prev => [session, ...prev])
-      selectCurrentSession(session)
-      setDraftMode(false)
-      pushSessionRouteRef.current(session.id)
-      return session
-    } catch (err) {
-      throw err
+    // 仅在用户真正发消息时才创建会话并进入列表
+    let session = await api.createSession()
+    const patch: { designLibrary?: string; designSkillId?: string } = {}
+    if (selectedLibrary) patch.designLibrary = selectedLibrary
+    if (selectedDesignSkill) patch.designSkillId = selectedDesignSkill
+    if (Object.keys(patch).length > 0) {
+      session = await api.updateSession(session.id, patch)
     }
+    setSessions(prev => [session, ...prev])
+    selectCurrentSession(session)
+    setDraftMode(false)
+    pushSessionRouteRef.current(session.id)
+    return session
   }
 
   /** 进入空白草稿态：不调用 API，列表不新增项；首条消息发出时再 ensureSession */

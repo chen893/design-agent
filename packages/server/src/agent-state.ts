@@ -160,9 +160,9 @@ export class AgentRuntimeState {
       throw new Error(`Question resolver already exists: ${input.questionId}`)
     }
     return new Promise((resolve, reject) => {
-      let pending!: PendingQuestion
       const timer = setTimeout(() => {
-        if (this.questions.get(input.questionId) !== pending) return
+        const pending = this.questions.get(input.questionId)
+        if (pending?.timer !== timer) return
         this.questions.delete(input.questionId)
         try {
           pending.onTimeout?.()
@@ -172,7 +172,7 @@ export class AgentRuntimeState {
           reject(new AppError(appError('ASK_USER_TIMEOUT')))
         }
       }, input.timeoutMs)
-      pending = { ...input, resolve, reject, timer }
+      const pending = { ...input, resolve, reject, timer }
       this.questions.set(input.questionId, pending)
     })
   }

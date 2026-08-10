@@ -306,7 +306,8 @@ function verifyModel(actual) {
 }
 
 function withoutKey(widget) {
-  const { key: _key, ...body } = widget
+  const body = { ...widget }
+  delete body.key
   return body
 }
 

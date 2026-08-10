@@ -663,6 +663,8 @@ function writeImmutableFile(path: string, content: Buffer): void {
   } catch (error) {
     if (!existsSync(path)) throw error
     const existing = readFileSync(path)
-    if (!existing.equals(content)) throw new Error('Immutable canvas revision write conflicted')
+    if (!existing.equals(content)) {
+      throw new Error('Immutable canvas revision write conflicted', { cause: error })
+    }
   }
 }

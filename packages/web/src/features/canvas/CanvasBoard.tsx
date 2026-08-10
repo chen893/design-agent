@@ -115,6 +115,12 @@ export function CanvasBoard({
   onHistory,
 }: Props) {
   const panZoom = usePanZoom()
+  const {
+    containerRef,
+    focusRect,
+    hasUserInteracted,
+    markUserInteraction,
+  } = panZoom
   const rootRef = useRef<HTMLDivElement | null>(null)
   const objectDragRef = useRef<ObjectDrag | null>(null)
   const marqueeRef = useRef<Marquee | null>(null)
@@ -184,15 +190,15 @@ export function CanvasBoard({
     const previous = previousFrameIdsRef.current
     const added = frames.filter((frame) => !previous.has(frame.frameId))
     previousFrameIdsRef.current = new Set(frames.map((frame) => frame.frameId))
-    if (frames.length === 0 || panZoom.hasUserInteracted()) return
+    if (frames.length === 0 || hasUserInteracted()) return
     const candidates = previous.size === 0 ? latestFrameBatch(frames) : added
     const target = candidates.find((frame) => (
       !frame.generationId || !focusedGenerationIdsRef.current.has(frame.generationId)
     ))
     if (!target) return
     if (target.generationId) focusedGenerationIdsRef.current.add(target.generationId)
-    requestAnimationFrame(() => panZoom.focusRect(frameRect(target), NEW_BATCH_FOCUS_MAX_ZOOM))
-  }, [frames, panZoom.focusRect, panZoom.hasUserInteracted])
+    requestAnimationFrame(() => focusRect(frameRect(target), NEW_BATCH_FOCUS_MAX_ZOOM))
+  }, [focusRect, frames, hasUserInteracted])
 
   useEffect(() => {
     if (previousFocusModeRef.current === focusMode) return
@@ -201,8 +207,8 @@ export function CanvasBoard({
       ?? (latestFrameBatch(frames)[0] ? frameRect(latestFrameBatch(frames)[0]!) : null)
       ?? contentBounds
     if (!target) return
-    requestAnimationFrame(() => panZoom.focusRect(target, FOCUS_MODE_MAX_ZOOM))
-  }, [contentBounds, focusMode, frames, panZoom.focusRect, selectedBounds])
+    requestAnimationFrame(() => focusRect(target, FOCUS_MODE_MAX_ZOOM))
+  }, [contentBounds, focusMode, focusRect, frames, selectedBounds])
 
   const performCommand = useCallback(async (command: CanvasMutationCommand) => {
     if (busy) return null
@@ -269,15 +275,15 @@ export function CanvasBoard({
 
   const focusSelection = useCallback(() => {
     if (!selectedBounds) return
-    panZoom.markUserInteraction()
-    panZoom.focusRect(selectedBounds, USER_FOCUS_MAX_ZOOM)
-  }, [panZoom, selectedBounds])
+    markUserInteraction()
+    focusRect(selectedBounds, USER_FOCUS_MAX_ZOOM)
+  }, [focusRect, markUserInteraction, selectedBounds])
 
   const fitAll = useCallback(() => {
     if (!contentBounds) return
-    panZoom.markUserInteraction()
-    panZoom.focusRect(contentBounds, USER_FOCUS_MAX_ZOOM)
-  }, [contentBounds, panZoom])
+    markUserInteraction()
+    focusRect(contentBounds, USER_FOCUS_MAX_ZOOM)
+  }, [contentBounds, focusRect, markUserInteraction])
 
   const startObjectDrag = useCallback((
     kind: 'frame' | 'section',
@@ -287,7 +293,7 @@ export function CanvasBoard({
     if (event.button !== 0 || spacePressed || busy) return
     event.preventDefault()
     event.stopPropagation()
-    panZoom.markUserInteraction()
+    markUserInteraction()
     rootRef.current?.focus({ preventScroll: true })
     setContextMenu(null)
     const modifierAdditive = event.shiftKey || event.metaKey || event.ctrlKey
@@ -342,7 +348,7 @@ export function CanvasBoard({
       )).map(frameObjectRef),
       ...sections.filter((section) => sectionIds.has(section.sectionId)).map(sectionObjectRef),
     ]
-    panZoom.containerRef.current?.setPointerCapture(event.pointerId)
+    containerRef.current?.setPointerCapture(event.pointerId)
     objectDragRef.current = {
       pointerId: event.pointerId,
       startClientX: event.clientX,
@@ -361,8 +367,8 @@ export function CanvasBoard({
     onSectionSelectionChange,
     onSelectionChange,
     multiSelect,
-    panZoom.containerRef,
-    panZoom.markUserInteraction,
+    containerRef,
+    markUserInteraction,
     sections,
     selectedFrameIds,
     selectedSectionIds,
@@ -612,7 +618,7 @@ export function CanvasBoard({
   ])
 
   const selectFrame = useCallback((frameId: string, additive: boolean) => {
-    panZoom.markUserInteraction()
+    markUserInteraction()
     const next = additive ? new Set(selectedFrameIds) : new Set<string>()
     if (additive && next.has(frameId)) next.delete(frameId)
     else next.add(frameId)
@@ -621,7 +627,7 @@ export function CanvasBoard({
   }, [
     onSectionSelectionChange,
     onSelectionChange,
-    panZoom.markUserInteraction,
+    markUserInteraction,
     selectedFrameIds,
   ])
 

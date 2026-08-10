@@ -23,8 +23,8 @@ describe('preview navigation bridge', () => {
     }).toString('utf8')
 
     expect(output).toContain('design-agent.preview-navigation')
-    expect(output).toContain(`\"revision\":\"${REVISION}\"`)
-    expect(output).toContain(`\"frameId\":\"${FRAME_ID}\"`)
+    expect(output).toContain(`"revision":"${REVISION}"`)
+    expect(output).toContain(`"frameId":"${FRAME_ID}"`)
     expect(output).toContain("closest('a[href]')")
     expect(output).toContain('event.preventDefault()')
     expect(output).toContain('event.button!==0')

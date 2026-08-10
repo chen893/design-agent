@@ -22,6 +22,7 @@ pnpm install                 # 安装工作区依赖
 pnpm dev                     # 启动 Web（5180）和 Server（5181）
 pnpm dev:web                 # 仅启动 Vite
 pnpm dev:server              # 仅启动 Express
+pnpm lint                    # 检查 TypeScript、React 和工程脚本
 pnpm typecheck               # 对所有包执行类型检查
 pnpm test                    # 运行 Agent Core、Server 和 Web 的 Vitest 测试套件
 pnpm build                   # 构建所有包

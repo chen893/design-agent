@@ -180,6 +180,10 @@ export function usePanZoom(): PanZoom {
       y: ((clientY - (container?.top ?? 0)) - current.y) / current.zoom,
     }
   }, [])
+  const hasUserInteracted = useCallback(() => interactedRef.current, [])
+  const markUserInteraction = useCallback(() => {
+    interactedRef.current = true
+  }, [])
 
   return {
     containerRef,
@@ -196,8 +200,8 @@ export function usePanZoom(): PanZoom {
     zoomTo,
     focusRect,
     screenToWorld,
-    hasUserInteracted: () => interactedRef.current,
-    markUserInteraction: () => { interactedRef.current = true },
+    hasUserInteracted,
+    markUserInteraction,
     isPanning,
   }
 }

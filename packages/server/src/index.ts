@@ -38,7 +38,7 @@ process.on('SIGPIPE', () => {
 })
 
 let shuttingDown = false
-let server: Server | undefined
+let server: Server | undefined = undefined
 let runtimeResourcesClosed = false
 
 async function gracefulShutdown(signal: string, initialExitCode = 0): Promise<void> {
@@ -91,6 +91,7 @@ function closeRuntimeResources(): void {
       throw new AggregateError(
         [databaseError, lockError],
         'Database close and runtime owner release both failed',
+        { cause: lockError },
       )
     }
     throw lockError
