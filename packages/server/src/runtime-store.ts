@@ -7,8 +7,6 @@ import {
   AgentEventSchema,
   RUNTIME_PROTOCOL_LIMITS,
   RunDiagnosticDataSchema,
-  RuntimeEventSchema,
-  SSEEventSchema,
   TurnIntentSchema,
   type AgentEvent,
   type AskUserQuestionItem,
@@ -65,7 +63,6 @@ import {
 } from './runtime-terminal-projection.js'
 import { migrateRuntimeSchema } from './runtime-schema.js'
 import type {
-  EventRow,
   MessageRow,
   QuestionRow,
   RunDiagnosticRow,
@@ -89,6 +86,12 @@ import { RuntimeMessageStore } from './runtime-message-store.js'
 import { RuntimeCanvasStore } from './runtime-canvas-store.js'
 import { RuntimeCanvasGenerationStore } from './runtime-canvas-generation-store.js'
 import { RuntimeSessionStore } from './runtime-session-store.js'
+import {
+  RuntimeEventStore,
+  type EventCursorStatus,
+} from './runtime-event-store.js'
+
+export type { EventCursorStatus } from './runtime-event-store.js'
 
 const DEFAULT_EVENT_RETENTION_COUNT = 10_000
 const DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 5_000
@@ -119,14 +122,6 @@ export class AgentEventBudgetExceededError extends Error {
 }
 
 type ResolvedRuntimeStoreOptions = Required<RuntimeStoreOptions>
-
-export type EventCursorStatus =
-  | { replayable: true; cursor: number }
-  | {
-      replayable: false
-      cursor: number
-      reason: 'cursor_expired' | 'cursor_ahead'
-    }
 
 export interface RunDiagnosticRecord {
   id: number
@@ -170,6 +165,7 @@ export class RuntimeStore {
   private readonly canvas: RuntimeCanvasStore
   private readonly canvasGenerations: RuntimeCanvasGenerationStore
   private readonly sessions: RuntimeSessionStore
+  private readonly events: RuntimeEventStore
 
   constructor(path: string, options: RuntimeStoreOptions = {}) {
     this.options = {
@@ -201,6 +197,11 @@ export class RuntimeStore {
       throw error
     }
     this.sessions = new RuntimeSessionStore(this.database)
+    this.events = new RuntimeEventStore(
+      this.database,
+      this.sessions,
+      this.options.eventRetentionCount,
+    )
     this.messages = new RuntimeMessageStore(this.database)
     this.canvas = new RuntimeCanvasStore({
       database: this.database,
@@ -773,7 +774,7 @@ export class RuntimeStore {
         canvasFrames,
         canvasSections,
         canvasGenerations,
-        cursor: this.lastSequence(sessionId),
+        cursor: this.events.lastSequence(sessionId),
       }
     })
   }
@@ -820,35 +821,11 @@ export class RuntimeStore {
   }
 
   eventsAfter(sessionId: string, after: number, limit = 1_000): RuntimeEvent[] {
-    const rows = this.database.prepare(`
-      SELECT seq, session_id, turn_id, type, data_json, occurred_at
-      FROM events
-      WHERE session_id = ? AND seq > ?
-      ORDER BY seq
-      LIMIT ?
-    `).all(sessionId, after, limit) as EventRow[]
-    return rows.map((row) => RuntimeEventSchema.parse({
-      seq: row.seq,
-      sessionId: row.session_id,
-      ...(row.turn_id ? { turnId: row.turn_id } : {}),
-      occurredAt: row.occurred_at,
-      type: row.type,
-      data: JSON.parse(row.data_json),
-    }))
+    return this.events.eventsAfter(sessionId, after, limit)
   }
 
   eventCursorStatus(sessionId: string, after: number): EventCursorStatus {
-    const latest = this.lastSequence(sessionId)
-    if (after > latest) {
-      return { replayable: false, cursor: latest, reason: 'cursor_ahead' }
-    }
-    const row = this.database.prepare(`
-      SELECT MIN(seq) AS oldest FROM events WHERE session_id = ?
-    `).get(sessionId) as { oldest: number | null }
-    if (row.oldest !== null && after < row.oldest - 1) {
-      return { replayable: false, cursor: latest, reason: 'cursor_expired' }
-    }
-    return { replayable: true, cursor: after }
+    return this.events.cursorStatus(sessionId, after)
   }
 
   reconcileInterruptedTurns(): RuntimeTurn[] {
@@ -1084,45 +1061,7 @@ export class RuntimeStore {
   }
 
   private appendEvent(sessionId: string, turnId: string | null, event: SSEEvent): RuntimeEvent {
-    const validatedEvent = SSEEventSchema.parse(event)
-    const seq = this.lastSequence(sessionId) + 1
-    const session = this.sessions.getRecord(sessionId)
-    if (!session) throw new Error(`Session not found: ${sessionId}`)
-    const occurredAt = monotonicTimestamp(session.updatedAt)
-    this.database.prepare(`
-      UPDATE sessions
-      SET last_event_seq = ?, updated_at = MAX(updated_at, ?)
-      WHERE id = ?
-    `).run(seq, occurredAt, sessionId)
-    this.database.prepare(`
-      INSERT INTO events (session_id, seq, turn_id, type, data_json, occurred_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(
-      sessionId,
-      seq,
-      turnId,
-      validatedEvent.type,
-      JSON.stringify(validatedEvent.data),
-      occurredAt,
-    )
-    this.database.prepare(`
-      DELETE FROM events WHERE session_id = ? AND seq <= ?
-    `).run(sessionId, seq - this.options.eventRetentionCount)
-    return {
-      ...validatedEvent,
-      seq,
-      sessionId,
-      ...(turnId ? { turnId } : {}),
-      occurredAt,
-    } as RuntimeEvent
-  }
-
-  private lastSequence(sessionId: string): number {
-    const row = this.database.prepare(`
-      SELECT last_event_seq FROM sessions WHERE id = ?
-    `).get(sessionId) as { last_event_seq: number } | undefined
-    if (!row) throw new Error(`Session not found: ${sessionId}`)
-    return row.last_event_seq
+    return this.events.append(sessionId, turnId, event)
   }
 
   private reserveAgentEvent(turn: RuntimeTurn, bytes: number): void {
