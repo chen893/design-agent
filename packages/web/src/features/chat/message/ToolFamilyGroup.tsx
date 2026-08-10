@@ -83,7 +83,7 @@ export function ToolFamilyGroup({
       {expanded && (
         <div data-component="context-tool-group-list">
           {items.map((part) => (
-            <ToolRow key={part.id} part={part} streaming={streaming} compact />
+            <ToolRow key={part.id} part={part} streaming={streaming} />
           ))}
         </div>
       )}

@@ -34,11 +34,9 @@ export function toolResultForDisplay(part: ToolPart, previewMutation = false): u
 export function ToolRow({
   part,
   streaming,
-  compact,
 }: {
   part: ToolPart
   streaming?: boolean
-  compact?: boolean
 }) {
   const [collapsed, setCollapsed] = useState(true)
   const isLight = LIGHT_TOOLS.has(part.name)
@@ -49,7 +47,6 @@ export function ToolRow({
         collapsed={collapsed}
         onToggle={() => setCollapsed((v) => !v)}
         streaming={streaming}
-        compact={compact}
       />
     )
   }
@@ -63,31 +60,12 @@ export function ToolRow({
   )
 }
 
-/** 当前活动行用的紧凑摘要（不展开结果） */
-export function ToolSummaryRow({ part, streaming }: { part: ToolPart; streaming?: boolean }) {
-  const status = displayStatus(part.state, streaming)
-  const display = getToolDisplay(part.name, part.state.input || {})
-  const isPending = status === 'pending' || status === 'running'
-  return (
-    <span
-      data-component="tool-summary-row"
-      className="min-w-0 truncate text-[13px] font-medium text-[var(--color-text-muted)]"
-    >
-      <span data-component="text-shimmer" data-active={isPending ? 'true' : 'false'}>
-        {display.title}
-        {display.subtitle ? ` · ${display.subtitle}` : ''}
-      </span>
-    </span>
-  )
-}
-
 function InlineTool({
   part, collapsed, onToggle, streaming,
 }: {
   part: ToolPart
   collapsed: boolean
   onToggle: () => void
-  compact?: boolean
   streaming?: boolean
 }) {
   const status = displayStatus(part.state, streaming)
