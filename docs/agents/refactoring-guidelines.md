@@ -21,7 +21,7 @@
 
 ## 仓库硬边界
 
-任何重构都必须保持根目录 `AGENTS.md`、`CLAUDE.md` 及其架构文档定义的当前约束，尤其包括：
+任何重构都必须保持根目录 `AGENTS.md` 及当前架构合同定义的约束，尤其包括：
 
 - `web` 和 `server` 可以依赖 `shared`；`agent-core` 不得依赖 Express 或 Web；`web` 不得依赖 Agent Core 或 Node 文件系统 API。
 - 公开 payload 必须由 `shared` 中的 Zod schema 在生产边界解析，不能用 TypeScript 类型断言冒充运行时验证。

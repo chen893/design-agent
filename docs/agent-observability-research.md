@@ -1,6 +1,6 @@
 # Agent 日志与观测方案调研
 
-> 状态：Phase 1 已完成三轮真实验证；Phase 2/3 核心链路已实现，连通验收状态见 [Phase 2/3 验证记录](./agent-observability-phase2-phase3-validation.md)  
+> 状态：方案调研，尚未实施  
 > 日期：2026-08-09  
 > 范围：Web、Server、Agent Core、Claude Agent SDK/CLI、Provider、SQLite、SSE、OpenTelemetry 与 Langfuse
 
@@ -44,7 +44,7 @@
 
 ### 2.1 已经持久化的内容
 
-修复前的 `RuntimeStore` schema v6 包含 `turns`、`messages`、`message_part_chunks`、`tool_errors`、`events` 等表。Agent Event 经 Server 校验、脱敏和投影后写入数据库，再通过带 cursor 的 SSE 重放给 Web。
+`RuntimeStore` 当前 schema v6 包含 `turns`、`messages`、`message_part_chunks`、`tool_errors`、`events` 等表。Agent Event 经 Server 校验、脱敏和投影后写入数据库，再通过带 cursor 的 SSE 重放给 Web。
 
 这条链路适合用户可见状态，但不适合作为内部诊断日志：
 
@@ -74,16 +74,16 @@
 
 所以不能依赖 transcript 解释这类断流。即使将来启用 `SessionStore`，实时 SDK system message 仍必须由宿主单独捕获。
 
-### 2.3 SDK 消息在项目边界被丢弃（修复前基线）
+### 2.3 SDK 消息在项目边界被丢弃
 
-调研时的 `handleSDKMessage()` 只实际处理：
+当前 `handleSDKMessage()` 只实际处理：
 
 - `assistant`
 - `user`
 - `result`
 - `stream_event`
 
-`case 'system'` 直接 `break`，其他顶层类型进入 `default` 后也直接结束。调研基线使用的 SDK 0.3.202 至少定义了以下重要信号：
+`case 'system'` 直接 `break`，其他顶层类型进入 `default` 后也直接结束。已安装的 SDK 0.3.202 至少定义了以下重要信号：
 
 | 信号 | 可解释的问题 | 当前结果 |
 | --- | --- | --- |
@@ -139,14 +139,12 @@ stdio: ['pipe', 'pipe', 'ignore']
 - Exporter 连接失败默认不影响 Agent，也可能静默丢数据。官方要求使用 `CLAUDE_CODE_OTEL_DIAG_STDERR=1` 检查 exporter 自身错误。
 - 原始 prompt、assistant 正文、tool detail、tool content 和 raw API body 默认关闭。
 
-调研基线的 SDK 0.3.202 捆绑 Claude Code 2.1.202。它满足 OTel stderr diagnostics 所需的最低版本 2.1.179，但低于多个后续修复版本：
+当前 SDK 0.3.202 捆绑 Claude Code 2.1.202。它满足 OTel stderr diagnostics 所需的最低版本 2.1.179，但低于多个后续修复版本：
 
 - 2.1.212 改进 trace/event context 关联和 OTLP HTTP 兼容性；
 - 2.1.214 改进第三方 gateway usage 计数、client request ID 和 content limit。
 
 正式启用前应先固定升级目标版本并跑完整 SDK 回归，不能把当前 beta trace schema 当成永久公共契约。
-
-实施阶段已固定升级到 Agent SDK 0.3.226，并完成 Agent Core、Server 的聚焦回归和类型检查。CLI enhanced telemetry 仍属于 beta，因此 Collector 和测试只依赖稳定的关联字段，不把完整 span schema 暴露为应用公共协议。
 
 ## 4. Langfuse 适配判断
 
@@ -238,7 +236,7 @@ metrics -> Prometheus/Grafana，或现有指标后端
 
 ### 5.1 独立 internal diagnostics
 
-Phase 1 以 schema v7 新增内部表，而不是把原始系统消息塞进公开 `events`：
+建议 schema v7 新增内部表，而不是把原始系统消息塞进公开 `events`：
 
 ```text
 run_diagnostics
@@ -285,7 +283,7 @@ run_status_snapshots
 
 公开 `run.status` 只由 snapshot 脱敏产生，进入现有 bootstrap/SSE。Web 不读取 `run_diagnostics.payload_json`。
 
-Phase 2 随后直接升级到 schema v8，在 `turns` 增加 `trace_id/root_span_id`，在 `run_diagnostics` 增加 `trace_id/span_id`。不兼容 v6/v7，也不删除旧库。Server 遇到非当前 schema 会明确拒绝启动；验证和后续使用应切换到新的 `DESIGN_AGENT_DATA_ROOT`。
+现有 runtime 只接受全新数据库或完全匹配 schema。实施 v7 时必须增加经过测试的 v6 -> v7 事务迁移，不能让已有本地 session 因版本不匹配全部不可用。
 
 ### 5.2 每个 SDK message 都留 occurrence，内容按风险分级
 
@@ -384,7 +382,7 @@ stderr 不能直接无界写进 SQLite，也不能原样转给浏览器。
 
 ```text
 name: execute-design-turn
-trace id: 由 OTel 生成，并与 root span id 一起持久化到 turn
+trace id: 由 turn UUID 生成或持久化映射
 session id: Design session UUID
 attributes:
   design.turn_id
@@ -455,7 +453,7 @@ Langfuse Monitor 可以覆盖 generation latency、cost、count 和 NO_DATA，�
 
 ## 10. 分阶段实施
 
-### Phase 0：锁定失败测试（已完成核心项）
+### Phase 0：锁定失败测试
 
 - 用 fake clock 驱动 `api_retry -> soft stall -> progress -> terminal`。
 - 验证 retry 只更新 transport，不伪装成业务 progress。
@@ -463,18 +461,18 @@ Langfuse Monitor 可以覆盖 generation latency、cost、count 和 NO_DATA，�
 - fake child process 覆盖 stderr、spawn error、exit code/signal、buffer 截断。
 - 验证 unknown SDK type 至少形成 envelope diagnostic。
 
-### Phase 1：本地诊断和真实状态（核心链路已完成）
+### Phase 1：本地诊断和真实状态
 
-- 直接启用 schema v7、`run_diagnostics` 和 turn status snapshot；不兼容旧数据。
+- 增加 v6 -> v7 数据库迁移、`run_diagnostics` 和 status snapshot。
 - 处理 SDK system、assistant error 和目前忽略的顶层消息。
 - 修复 CLI stderr/exit 捕获。
 - 把 scattered console 逐步替换为带 context 的结构化 logger。
 - 增加公开 `run.status`、bootstrap snapshot 和 Web 三轴状态展示。
 - 完成断流、retry、hard failure 和恢复状态机。
 
-已完成 retry、双时钟 watchdog、assistant error、CLI stderr/exit、状态 snapshot、bootstrap/SSE 和 Web 展示。尚待把其余低优先级 SDK system envelope 与 scattered console 统一为结构化 logger。
+这一阶段不依赖 Langfuse，完成后即使离线也能解释事故。
 
-### Phase 2：OTel pilot（实现与在线连通验收完成）
+### Phase 2：OTel pilot
 
 - 评估并固定较新的 Agent SDK/Claude CLI 版本。
 - 部署本地 OTel Collector。
@@ -483,23 +481,13 @@ Langfuse Monitor 可以覆盖 generation latency、cost、count 和 NO_DATA，�
 - 用 fake Provider retry 验证 `gen_ai.request.attempt` 和本地 `api_retry` 能按 turn 对齐。
 - 验证 Collector/Langfuse 不可用不会影响 Agent，且 export error 可见。
 
-已完成 SDK 0.3.226 升级、Server root span、SDK W3C context 注入、CLI 原生 traces/logs/metrics 环境、本地 Collector 配置、内容采集强制关闭、trace 字段持久化和 exporter failure diagnostics。真实 Agent Turn 已验证 Collector 不可用时仍成功，并能用同一 trace ID 关联 Turn、CLI exit/stderr 与 Server export error。Docker 恢复后的在线 Turn 进一步确认 Server root span 与 CLI interaction 的 W3C parent-child、本地三类信号落盘和 Collector 健康状态。
-
-### Phase 3：Langfuse 与运维后端（数据面与自动化运营基线完成）
+### Phase 3：Langfuse 与运维后端
 
 - traces 接 Langfuse，配置 Design session/turn metadata。
 - 为 MiniMax 模型配置 token/cost 映射并与 Provider 账单抽样对账。
 - logs/metrics 接选定后端或稳定的本地轮转方案。
 - 建 dashboard、saved views、monitor 和 trace link。
 - 设置采样、保留和删除策略。
-
-已完成 Langfuse OTLP HTTP/protobuf exporter、Basic Auth、ingestion v4、持久队列/retry、Collector 侧敏感属性删除，以及 traces/logs/metrics 的本地轮转文件。应用子进程不接触 Langfuse 凭据。Langfuse Public API 已确认干净 trace 入站，CLI interaction 的父节点与 Server root span 一致。
-
-Phase 3 后续已把 Claude CLI 的 `input_tokens/output_tokens/cache_*` 规范化为 Langfuse 能识别的 GenAI usage，并在 Langfuse 创建 MiniMax-M3 Standard/Large Context 两档价格模型。新的真实 trace 有 4 个 generation、22581 tokens 和 `$0.006298079999` calculated cost。`Design Agent Operations` dashboard 及 6 个 widget 通过 `/api/public/unstable` 以幂等脚本管理，Metrics API v2 门禁覆盖 Turn 数量、p95 时延、token 与窗口成本。采样在当前本地/pilot 环境保持 100%，本地信号按 14 天有界轮转。
-
-Langfuse Monitor 和表格 saved view 尚无 Public API；Cloud retention 需要项目 UI 或组织管理 API，现有 project API key 不能修改。仓库用可执行 Metrics API 门禁覆盖自动监测，并记录 UI 配置规范，不能把尚未在平台 UI 创建的对象伪记为完成。
-
-在线 canary 同时暴露并修复了一处隐私缺口：Claude CLI 的实际内容属性为 `user_prompt`、`prompt`、`response`、`llm_request.context` 和 `user.id` 等，而不是只有初版规则覆盖的 `claude_code.*` 名称。当前实现会从 Agent 子进程环境中删除内容采集变量，并在 Collector 对实际字段和保守 tool/raw 字段做第二层删除。受影响的远端 trace、本地 telemetry 文件和 exporter 队列已清理；新的 canary trace 未发现内容属性或正文 marker。Langfuse 凭据的历史暴露风险已记录；项目所有者决定继续使用现有密钥，因此轮换不作为本次验收阻塞项。
 
 ### Phase 4：质量闭环
 
@@ -561,6 +549,4 @@ Langfuse：
 
 
 
-LANGFUSE_SECRET_KEY="sk-lf-..."
-LANGFUSE_PUBLIC_KEY="pk-lf-..."
-LANGFUSE_BASE_URL="https://us.cloud.langfuse.com"
+

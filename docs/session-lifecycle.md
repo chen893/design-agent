@@ -1,284 +1,214 @@
-# Session、Turn 与 Canvas Generation 生命周期
+# Session、Turn 与 Canvas 生命周期合同
 
-> 状态：当前运行时合同，2026-08-05
+本文定义当前运行时的顺序、状态和恢复语义。公开类型以 `packages/shared/src/runtime.ts`、`session.ts`、`canvas.ts` 和 `sse.ts` 为准；持久化约束以 Server 的 RuntimeStore 模块和测试为准。
 
-## 1. 三个不同生命周期
+## 1. 身份与职责
 
-系统不再用“用户消息时间点”同时代表执行、页面版本和 Canvas 状态。三类身份分别负责：
-
-| 身份 | 含义 | 典型字段 |
+| 身份 | 含义 | 生命周期所有者 |
 | --- | --- | --- |
-| Session | 用户持续对话与 Provider continuation 容器 | `sessionId` |
-| Turn | 一次被接纳、排队、执行和终止的命令 | `turnId`, `requestId`, `predecessorTurnId` |
-| GenerationBatch | design turn 对 Canvas 产生结果的计划与 targets | `generationId`, `intent`, `targets` |
+| `sessionId` | 用户持续对话、设置和 Provider continuation 容器 | RuntimeStore |
+| `turnId` | 一次被接纳、排队、执行和终止的命令 | RuntimeStore + RunCoordinator |
+| `requestId` | session 内的 turn 幂等键 | RuntimeStore |
+| `generationId` | 一个 design turn 的 Canvas 输出计划和 targets | RuntimeStore + CanvasGenerationService |
+| `frameId` | 一张独立 Canvas 设计稿 | RuntimeStore |
+| `snapshotRevision` | Frame 对应的不可变内容版本 | CanvasArtifactStore |
+| `questionId` / `itemId` | 一次问题及其精确回答项 | RuntimeStore + 当前 resolver |
 
-Frame 是独立 Canvas 对象，拥有自己的 `frameId + snapshotRevision`。A、B、C 页面可以各自派生，不存在“一个用户消息时间点决定全项目当前版本”的隐式状态。
+这些身份不能互换。用户消息不是运行锁，generation 不是 session 版本，Frame 也不是 workspace path。
 
 ## 2. Turn 状态机
 
 ```text
 queued -> starting -> running <-> waiting_for_user -> stopping
-                         |                 |
-                         +-----------------+
-                                  v
-              succeeded | cancelled | failed | interrupted
+                         |                |              |
+                         +----------------+--------------+
+                                          v
+                    succeeded | cancelled | failed | interrupted
 ```
 
-active states 为 `starting | running | waiting_for_user | stopping`。SQLite partial unique index 与 RunCoordinator 的 per-session slot 共同保证每个 session 最多一个 active turn。
+`starting | running | waiting_for_user | stopping` 是 active states。SQLite partial unique index、claim transaction 和 RunCoordinator 的内存 slot 共同保证一个 session 最多一个 active turn。
 
-公开 Session 只投影：
+终态语义：
 
-- `activity`：是否有 active turn；
-- `activeTurnId` / `latestTurnId`；
-- `lastResult`：最近终态；
-- `recovery`：可恢复 source turn 与模式。
+| 状态 | 典型原因 | 恢复 |
+| --- | --- | --- |
+| `succeeded` | 正常完成并通过 completion fence | `none` |
+| `cancelled` | 用户停止或取消问题 | `none` |
+| `failed` | typed runtime failure，包括 question timeout | `resume`、`restart_with_context`、`requires_user_input` 或 `none` |
+| `interrupted` | shutdown、supersede、Provider 中断或启动对账 | `resume` 或 `restart_with_context` |
 
-SDK handle、Question resolver 和 SSE listener 只在内存，不能成为刷新或重启后的业务事实。
+失败类型和用户可见文案是结构化映射。不得解析英文错误文本推导生命周期。
 
-## 3. 接纳事务
+## 3. Turn 接纳
 
-`POST /sessions/:id/turns` 接收 `{ requestId, intent }`。RuntimeStore 在一个 transaction 中：
-
-1. 校验 session、strict schema 与资源选择；
-2. 验证 `(sessionId, requestId)` 幂等；
-3. 验证 steer/recover 上下文与 Canvas attachments；
-4. 检查 intent bytes、queue count 和 queued bytes；
-5. 分配 admission sequence，创建 queued turn；
-6. 为 prompt/steer 创建 user message；
-7. 将 Canvas attachments 同时写进 user message；
-8. design task 创建 `planning` GenerationBatch；
-9. 写 replayable events 并推进 cursor。
-
-HTTP 只有在事务成功后返回。同 requestId + 同 intent 幂等返回；同 requestId + 不同 intent 返回冲突。recover 是控制命令，不伪造 user message。
-
-## 4. Canvas Attachment
-
-选择只在发送瞬间成为本轮输入。Web 的临时选择状态不影响已接纳 turn。
-
-### Done Frame
+`POST /api/sessions/:id/turns` 接收：
 
 ```ts
-{
-  kind: 'canvas_frame'
-  frameId: string
-  snapshotRevision: string
-  sectionId?: string
-}
+type TurnIntent =
+  | { type: 'prompt'; task: TaskSpec }
+  | { type: 'steer'; text: string; canvasAttachments?: CanvasAttachment[] }
+  | { type: 'recover'; sourceTurnId: string }
 ```
 
-### Generating Frame
+一次接纳 transaction 完成：
 
-```ts
-{
-  kind: 'canvas_frame'
-  frameId: string
-  producingGenerationId: string
-  sectionId?: string
-}
-```
+1. 解析 strict schema 并验证 session。
+2. 对 `(sessionId, requestId)` 做幂等检查；同 ID 不同 intent 返回冲突。
+3. 验证 steer 前置 prompt、recover 来源和 Canvas attachments。
+4. 检查单 intent bytes、queued count 和 queued bytes 上限。
+5. 分配单调 `admissionSeq`，创建 queued turn。
+6. 为 prompt/steer 创建 user message；recover 不伪造用户消息。
+7. 固定 user message 中的 Canvas attachment。
+8. 非 recover 的 design task 创建一个 `planning` GenerationBatch。
+9. 写公开事件并推进 session cursor。
 
-### Section
+HTTP 只有 transaction 成功后才返回。幂等重试返回既有 turn，并标记 `admitted: false`。
 
-```ts
-{
-  kind: 'canvas_section'
-  sectionId: string
-  members: Array<{ frameId: string; snapshotRevision: string }>
-}
-```
-
-Admission 验证 attachment 属于当前 session。Section 必须精确包含该 Section 当前所有未归档 done members；重复、缺失、旧 revision 或跨 Section member 均拒绝。
-
-Web 在输入框上方显示待发送选择，并允许单项移除。发送后 user message 回显持久化 attachment。旧的“把路径写进 contenteditable chip、实际 attachment 读取另一套 Canvas selection”机制已删除。
-
-## 5. GenerationBatch 状态机
-
-```text
-planning
-  -> awaiting_confirmation
-  -> accepted
-  -> generating
-  -> publishing
-  -> succeeded
-
-terminal alternatives: failed | interrupted | blocked
-```
-
-### planning
-
-Turn admission 只创建 batch，不创建 Frame，不用关键词或魔法页数预判输出。
-
-### awaiting_confirmation
-
-Agent intent 引用了未选择且无法从用户原文唯一定位的 source，或扩大了 Section 范围。RunCoordinator 生成明确的“参考/基于/新增数量”问题。回答属于同一 turn 的 durable Question control response，不创建第二条设计指令。
-
-### accepted / generating
-
-平台原子保存 intent digest、targets、generating Frames 与 Sections。文件物化完成后进入 generating，Agent 写权限才绑定到 manifest target。
-
-### succeeded / failed / interrupted
-
-只有所有 target Frame 都 done 且 turn succeeded 时 batch succeeded。未完成 target 在失败时变为 error，在取消/中断时变为 incomplete。已经 done 的 Frame 保留。
-
-## 6. Claim 与依赖解析
-
-Coordinator claim 最早 admission sequence 的 queued turn 前，会解析 generating Frame attachments：
-
-- producer Frame 已 done 且 generationId 匹配：attachment 转为固定 snapshotRevision；
-- producer 仍未成功：dependent GenerationBatch 标记 blocked；
-- blocked turn 不启动模型，直接以明确失败终止；
-- 不回退到 source 的其它 revision，也不读取半成品 sandbox。
-
-这保证“基于正在生成的 B 再修改”不会与 B 并发写，也不会在 B 失败后悄悄改成基于 A。
-
-## 7. Provider Continuation 与 Skill
-
-Provider continuation 只从直接 predecessor 继承，并受 task kind 边界约束：
-
-| 变化 | Provider conversation |
-| --- | --- |
-| design 内切换 Skill | resume 同一 conversation，注入新 user-turn Skill context |
-| design 内切换设计库 | resume，同上 |
-| design 与 skill_authoring 切换 | 新 conversation |
-| `restart_with_context` | 新 conversation + durable context |
-
-Skill 不进入 system prompt。RunCoordinator 以 `sessionId + providerSessionId` 关联最近成功应用的动态 context digest；内容没变时不重复注入，Server 重启后的首次 resume 保守补发。
-
-新建 Provider session 的决策来源是职责/权限边界或明确恢复模式，不是“切换了设计方法”。
-
-## 8. Prompt、Steer 与 Recover
+## 4. Prompt、Steer 与 Recover
 
 ### Prompt
 
-携带完整 TaskSpec：design 包含 prompt、Skill ID、可选设计库和 attachments；skill_authoring 只包含 authoring prompt。
+`design` prompt 固定 prompt、Skill ID、可选设计库和 Canvas attachments；`skill_authoring` prompt 不继承 design 选择。首次 prompt 可以更新自动生成的 session 标题。
 
 ### Steer
 
-Steer 是 durable FIFO successor，不向可能关闭的 SDK stream 临时注入。当前 run 完成 fenced finalization 后 successor 才启动。若有 Canvas selection，attachment 固定在 steer admission。
+Steer 是 durable successor，不向可能关闭的 SDK stream 临时写入。通常在接纳成功后 supersede 当前 active turn，随后按 FIFO claim。
+
+若 steer attachment 指向当前仍在 generating 的 Frame，它依赖 producer 先发布不可变 snapshot，因此不会 supersede producer。该 steer 保持 queued，等 producer 终止后再解析依赖。
 
 ### Recover
 
-Recover 只能引用同 session 最新可恢复 turn：
+Recover 只允许引用同 session 的最新 turn，且来源必须是可恢复的 failed/interrupted turn。恢复模式由来源终态决定：
 
-- `resume`：继续 Provider conversation；
-- `restart_with_context`：从 durable messages/questions/failure summary 构建新 Provider context。
+- `resume`：继续已持久化的 Provider conversation。
+- `restart_with_context`：启动新 Provider conversation，并从有界 durable task chain 构建上下文。
+- `requires_user_input` 和 `none`：不能直接提交 recover。
 
-若 source turn 已接受 Canvas intent，recover 解析回原 GenerationBatch，复用原 Frame IDs 和 paths。它不会创建第二批视觉上一样的“重试版本”。
+若来源 design turn 已有 GenerationBatch，recover 复用该 batch、intent digest、Frame IDs 和 target paths。技术恢复不是新的设计版本。
 
-## 9. Canvas 技术重试
+## 5. Provider Continuation
 
-CanvasGenerationService 在 retry declaration 时：
+Provider session ID 在 runner 报告后立即持久化，不等待 turn 结束。claim 后只从直接 predecessor 和兼容的 task selection 继承 continuation：
 
-1. 复用已保存 intent digest 和 manifest；
-2. 检查每个 target project 的目录、`.design` 和 manifest HTML；
-3. 完整 target 保留，包括失败前有价值的草稿；
-4. 缺失 target 自动重建；
-5. 符号链接、非目录、缺合同文件等冲突状态拒绝并保留现场；
-6. 非 done/error Frame 重置为 generating；
-7. 清除 batch `completedAt`，继续原 generation。
+- design 到 design 可以继续 conversation，包括切换 Skill 或设计库；最新动态 context 会替代旧选择。
+- design 与 skill authoring 之间切换必须新建 conversation。
+- 用户停止形成 continuation barrier，后续 prompt 不继承被取消 run。
+- `restart_with_context` 明确新建 conversation。
 
-新用户修改指令与技术 retry 不同：前者创建新 GenerationBatch 和新 Frame。
+当前 Skill 的内容 digest 只用于避免在同一 Provider conversation 中重复注入完全相同的动态 context；Server 重启后的首次 resume 会保守补发。
 
-## 10. CanvasOperation 生命周期
+## 6. Canvas Attachment 与依赖
 
-Canvas selection 在浏览器中是临时 UI 状态；移动、复制、归档、编组、取消编组和 Section 重命名是独立的 durable CanvasOperation，不创建 user message、turn 或 GenerationBatch，也不修改 Provider conversation。
+Attachment 在接纳时冻结：
+
+- done Frame：`frameId + snapshotRevision`，revision 必须精确匹配。
+- generating Frame：`frameId + producingGenerationId`，只能作为后继依赖。
+- Section：`sectionId +` 当前全部未归档 done members 的 `frameId + snapshotRevision`。
+
+claim queued turn 前解析 generating Frame 依赖：
+
+- producer 成功且身份匹配：替换为固定 snapshot revision。
+- producer failed/interrupted/blocked：dependent GenerationBatch 标记 `blocked`，turn 不启动模型并以明确 failure 终止。
+- producer 仍未终止：turn 保持等待，不读取半成品 workspace。
+
+系统不从标题、时间戳或旧 revision 猜测替代来源。
+
+## 7. GenerationBatch 状态机
 
 ```text
-Web command + requestId + object updatedAt
-  -> RuntimeStore transaction validates ownership/freshness
-  -> computes before/after projection patch
-  -> applies patch + appends Frame/Section events
-  -> records applied operation and idempotent result
+planning -> awaiting_confirmation -> accepted -> generating -> publishing -> succeeded
+   |                |                    |             |
+   +----------------+--------------------+-------------+
+                         -> failed | interrupted | blocked
 ```
 
-新 mutation 会把 redo 分支标记为 discarded。Undo 取最后一个 applied operation，Redo 取最早一个 undone operation；二者都先比较当前 projection 与 expected patch。比较失败说明对象已被后续操作更新，Server 返回冲突而不是强行覆盖。
+- `planning`：turn 已接纳，但尚未分配 target 或 Frame。
+- `awaiting_confirmation`：intent 的 source/scope 需要 Host 生成的确认问题。
+- `accepted`：intent digest、targets、generating Frames 和新 Section 已在 transaction 中固定。
+- `generating`：target 已物化，写根开放。
+- `publishing`：已有 target evidence，等待 turn 终态和 publication 提交。
+- `succeeded`：turn succeeded，且全部 target Frame 都是 done。
+- `failed`：生成或 turn 失败；未完成 target 进入 error。
+- `interrupted`：用户取消、supersede 或 shutdown；未完成 target 进入 incomplete。
+- `blocked`：依赖的 generating Frame 未产生可用 snapshot。
 
-## 11. Stop、Supersede 与 Shutdown
+首个 accepted intent 不可替换。相同 digest 的重复声明返回相同 manifest；恢复流程可重建缺失 target，但不会分配新身份。
+
+## 8. Question 生命周期
+
+Agent 打开问题时，RuntimeStore 分配 question/item UUID、写 pending row、把 turn 置为 `waiting_for_user`，并发出 `ask_user_question`。
+
+回答必须同时满足：
+
+- question 仍 pending 且未过期；
+- session、turn 和当前进程 resolver 一致；
+- 每个 item ID 精确出现一次；
+- 每项值非空、唯一，并满足单选/多选基数。
+
+成功回答在 transaction 中关闭 question、恢复 turn 为 `running` 并发出 closed event，然后 resolver 才收到按 item 顺序排列的答案。
+
+取消、timeout、supersede 和 shutdown 都关闭 durable question 并推动 turn 进入 stopping。迟到回答返回失败，不能唤醒后继 run。
+
+Canvas scope confirmation 由 Host 生成固定选项；approval 是 Server 内部状态，不出现在 Agent tool schema，也不能由模型伪造。
+
+## 9. Stop、Supersede 与 Shutdown
 
 ### 用户停止
 
-Server 先把当前 turn 写为 stopping，再 interrupt SDK 并关闭 pending Question。终态是 `cancelled/aborted/user_stop`，不是 failure。planning batch 不创建 Frame；generating batch 保留 done target，其余变 incomplete。
+Server 先以 compare-and-set 把指定 active turn 写为 `stopping/user`，关闭 pending question，再 interrupt SDK 并等待清理。确认终止后写 `cancelled/user_stop`。
 
 ### Supersede
 
-新 steer 先 durable admission，再 interrupt 旧 turn。旧 finalizer 携带自己的 turn/run ID，不能释放或覆盖 successor。
+新 steer 必须先 durable admission，才允许旧 run 进入 `stopping/superseded`。旧 finalizer 始终携带原 turn/run ownership，不能释放或覆盖 successor。
 
 ### Shutdown
 
-1. 禁止 submit/pump；
-2. 停止 HTTP/SSE 接纳；
-3. interrupt active handles；
-4. reconcile active turns/questions；
-5. 关闭 SQLite并释放 owner lock。
+1. 禁止新的 submit 和 pump。
+2. 停止 HTTP 接纳并关闭 SSE listener。
+3. interrupt 所有 active handles，等待每个 termination。
+4. 对账遗留 active turn/question/publication。
+5. 关闭 telemetry 和 SQLite，再释放 owner lock。
 
-## 12. Question 生命周期
+## 10. Terminal 与 Publication Fence
 
-Question identity 为：
-
-```text
-sessionId + turnId + questionId + itemId
-```
-
-问题打开、回答、取消、timeout、supersede 和 shutdown 都写入 SQLite 与 cursor event。回答必须匹配 session、pending state、所有 item IDs 和当前进程 resolver。
-
-Canvas scope confirmation 不是模型自造的自由问题：RunCoordinator 根据 intent 生成固定选项“按此范围生成/取消”，只有 Host 收到前者才以内部 `scopeExpansionApproved=true` 继续；该字段不出现在 Agent tool schema。
-
-## 13. Terminal 与 Publication Fence
-
-Agent Core 每个 SDK query 只接受第一个 terminal decision，并等待 iterator、MCP mutation 和 CLI cleanup 完成。Server finalizer 再校验 session/turn/run ownership。
+Agent Core 对一个 SDK query 只接受第一个 terminal decision，并等待 stream、MCP mutation 和 CLI cleanup 收敛。Server finalizer 再校验 session、turn 和 run ownership。
 
 成功路径：
 
 ```text
-Artifact Store prepare publication
-  -> SQLite transaction finishes turn/message/generation
+capture immutable target bytes
+  -> prepare publication markers
+  -> atomically finish turn/message/generation/events
   -> commit publication markers
   -> release run slot
   -> pump successor
 ```
 
-若 SQLite finalization 暂时失败，run slot 保留并重试；不能把同一 SDK result改判成 startup failure，也不能提前启动 successor。
+finalization 暂时失败时保留 run slot 和原 terminal result并重试。不能将同一结果改写成 `start_failed`，也不能提前启动后继。迟到 finalizer 只允许成为 no-op。
 
-## 14. Bootstrap 与 SSE
+## 11. Bootstrap、SSE 与启动对账
 
-Bootstrap 返回：
+Bootstrap 返回当前完整投影和 cursor。SSE event 具有 session-local 单调 `seq`，Web 只应用当前 session 且连续的事件。cursor 过期或超前时，Server 发送 `stream.reset`，Web 丢弃旧投影并重新 bootstrap。
 
-```text
-session
-turns
-messages (including Canvas attachments)
-pendingQuestion
-canvasFrames
-canvasSections
-canvasGenerations
-cursor
-```
+Server 启动顺序：
 
-Web 只连续应用 cursor SSE：message/part/turn/Question/Frame/Section/Generation/error。`stream.reset` 触发完整 bootstrap。切换 session 后，旧 bootstrap、SSE reconnect、send/stop finally 都不能写入新 session 状态。
+1. 获取 data-root owner lock。
+2. 打开且只接受当前 SQLite schema。
+3. 将遗留 active turn 对账为 interrupted，关闭 pending question；queued turn 保留。
+4. 根据 succeeded turn 恢复或丢弃 Canvas publication marker。
+5. 启动 HTTP 后 pump 各 session 的 queued work。
 
-## 15. 启动 Reconciliation
+Canvas 投影来自 SQLite，不在启动时通过扫描 workspace 猜测 Frame。Scanner 只为当前 owned generation targets 提供内部完成证据。
 
-Server 获取 owner lock 并打开 schema v6 后：
+## 12. 必须保持的不变量
 
-1. 将遗留 active turn 转为 interrupted；
-2. 按 Provider ID 选择 resume 或 restart_with_context；
-3. 关闭 durable pending Question；
-4. 恢复/丢弃 publication manifests；
-5. pump queued turns。
-
-Canvas 当前投影来自 SQLite，不再启动时扫描 workspace 并凭文件猜测新增/删除 Canvas 对象。Scanner 只为当前 owned targets 提供生成证据。
-
-## 16. 不变量
-
-1. 每 session 最多一个 active turn。
-2. 每 design turn 最多一个 GenerationBatch。
-3. intent 未接受前不创建 target、不开放写权限。
-4. Agent 内容变更只写新 target Frame。
-5. source snapshotRevision 在 admission/intent/materialization/preview 四处保持一致。
-6. user message attachment 与 Agent 实际 Canvas context 来自同一 durable GenerationBatch。
-7. technical retry 不创建新 generation/Frame/path。
-8. dependent turn 不消费 producer 半成品。
-9. 迟到 event/result 不跨 turn/generation/frame ownership。
-10. 浏览器不通过时间戳、文本或文件列表猜测版本。
-11. Canvas metadata 操作不伪造 user message，也不改变 Provider continuation。
-12. Undo/Redo 不覆盖与历史 expected projection 不一致的新状态。
+1. 每个 session 最多一个 active turn。
+2. FIFO 由 admission sequence 决定，不依赖 wall-clock timestamp。
+3. 每个非 recover design turn 最多一个 GenerationBatch。
+4. intent accepted 前不分配 target、不开放写根。
+5. source Frame、revision、target 和 generation identity 全链路一致。
+6. 技术恢复复用原 generation；新用户修改创建新 generation。
+7. dependent turn 不消费 producer 半成品。
+8. question、Agent event、terminal result 和 finalizer 都受 turn ownership fence 保护。
+9. 用户停止不是 failure，diagnostic 也不是公开生命周期事实。
+10. Web 只通过 bootstrap + cursor SSE 对账，不维护第二事实源。

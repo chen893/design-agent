@@ -1,277 +1,161 @@
-# Design Agent 当前架构
+# Design Agent 当前架构合同
 
-> 状态：Canvas Frame 非破坏性生成架构，2026-08-05
->
-> 运行时复盘：[`agent-runtime-technical-design.md`](./agent-runtime-technical-design.md)
->
-> Canvas 决策与范围：[`canvas-frame-editing-refactor-plan.md`](./canvas-frame-editing-refactor-plan.md)
+本文只描述当前实现必须保持的所有权、依赖方向和端到端数据流。具体 schema 以 `packages/shared/src` 和 `packages/server/src/runtime-schema.ts` 为实现事实；状态转换见 [`session-lifecycle.md`](./session-lifecycle.md)，生成与落盘边界见 [`host-contract.md`](./host-contract.md)。
 
-## 1. 架构结论
+## 1. 系统边界
 
-Design Agent 是本地、单 Server 进程的设计生成应用。当前架构有四个权威边界：
-
-| 权威 | 负责 | 不负责 |
-| --- | --- | --- |
-| SQLite `RuntimeStore` | session、turn、message、Question、Canvas metadata、event cursor、恢复状态 | HTML/CSS/图片 bytes、Provider transcript |
-| Canvas Artifact Store | 不可变项目快照、内容寻址 blob、发布与 draft 物化 | 用户命令、运行调度、UI 选择 |
-| Claude Agent SDK | 推理、Provider conversation、工具循环 | 平台授权、target 分配、turn 最终提交 |
-| Web projection | bootstrap + SSE 渲染、Canvas 选择、用户命令 | 猜测后端状态、直接修改 workspace |
-
-关键产品规则是：
-
-> Agent 解释用户语义并声明结果；平台验证范围、分配隔离 target 并物化源快照。Agent 发起的内容变更永远新增 Frame，不覆盖源 Frame。
-
-当前没有生产用户和历史数据兼容要求。RuntimeStore 只接受 schema v6，不保留旧 `CanvasPage`、项目版本菜单、restore API 或 `create_design_project` Agent tool。
-
-## 2. 模块与依赖
+Design Agent 是一个本地、单 Server 进程的设计生成应用：
 
 ```text
-packages/web
-  | typed HTTP + cursor SSE
-  v
-packages/server
-  | RuntimeStore / RunCoordinator / CanvasGenerationService
-  | CanvasArtifactStore / routes / EventHub
-  v
-packages/agent-core -----------------> Claude Agent SDK
-  | stable prompt / tools / permission policy / scanner
-  v
-packages/shared
-
-skills/                     bundled Design Skills
-assets/design-libraries/    bundled read-only design libraries
-.data/                      SQLite, workspaces, snapshots, user Skills
+React Web
+  -> typed HTTP commands
+  -> bootstrap + cursor SSE
+Express Server
+  -> RuntimeStore / RunCoordinator / CanvasGenerationService
+  -> CanvasArtifactStore / EventHub
+Agent Core
+  -> Claude Agent SDK
+  -> Host tools / permission policy / workspace scanner
+Filesystem
+  -> session workspace / immutable Canvas artifacts / Design Skills
 ```
 
-依赖约束：
+四个包的依赖方向固定为：
 
-- `web -> shared`；浏览器不导入 SDK、SQLite 或 Node 文件 API；
-- `server -> agent-core + shared`；持久化、调度、Canvas 物化只在 Server；
-- `agent-core -> shared + Claude Agent SDK`；Agent Core 不依赖 Express/RuntimeStore；
-- `shared` 只提供跨边界 schema、类型和纯函数。
+```text
+web        -> shared
+server     -> agent-core + shared
+agent-core -> shared + Claude Agent SDK
+shared     -> Zod and pure TypeScript only
+```
 
-## 3. 持久化与数据布局
+- `shared` 拥有浏览器安全的公开 schema、DTO 和纯协议函数。
+- `agent-core` 拥有 SDK 执行、工具暴露、逐调用权限检查、Host 能力、Skill 隔离和 workspace 扫描；它不依赖 Express 或 RuntimeStore。
+- `server` 拥有 HTTP/SSE、SQLite 事实、准入、调度、Canvas 物化和公开投影。
+- `web` 只消费公开协议；它不导入 Agent Core、SQLite 或 Node 文件系统 API。
 
-RuntimeStore 使用 Node 内置 `node:sqlite`，启用 WAL、外键、短事务和单 data-root owner lock。schema v6 包含：
+## 2. 权威与所有权
+
+| 权威 | 拥有 | 不拥有 |
+| --- | --- | --- |
+| SQLite `RuntimeStore` | session、turn、message projection、question、Canvas metadata、generation、Canvas operation、event cursor、diagnostic | HTML/CSS/图片 bytes、Provider transcript |
+| Session workspace | 当前生成 target 的可编辑页面与 assets | 浏览器状态、历史版本选择、运行调度 |
+| `CanvasArtifactStore` | 内容寻址 blob、不可变 project/page snapshot、publication marker | turn 状态、用户命令 |
+| Claude Agent SDK | 推理、工具循环、Provider conversation | 平台授权、target 分配、持久化终态 |
+| Web projection | 当前 session 的 bootstrap + SSE 投影、临时选择和布局状态 | 猜测后端事实、直接修改 workspace |
+
+`RuntimeStore` 负责持久化事实和事务不变量；`RunCoordinator` 只负责编排 SDK run、问题 resolver、终止和后继调度。不可序列化的 SDK handle、question resolver 和 SSE listener 只存在内存。
+
+## 3. 持久化合同
+
+Server 使用 Node `node:sqlite` 打开 `$DATA_ROOT/runtime.sqlite`，启用 WAL、外键、busy timeout 和短事务。当前 schema 版本由 `packages/server/src/runtime-schema.ts` 的 `RUNTIME_SCHEMA_VERSION` 定义；本文重写时为 v8。
+
+主要表及所有权：
 
 | 表 | 职责 |
 | --- | --- |
-| `sessions` | 会话设置与公开投影来源 |
-| `turns` | typed intent、FIFO、Provider identity、终态、恢复策略 |
-| `messages` | 浏览器 user/assistant message projection |
-| `message_part_chunks` | 流式 text/reasoning 追加片段 |
-| `tool_errors` | 稳定、脱敏的工具错误投影 |
+| `sessions` | 会话设置、单调 admission/event 序号、公开投影来源 |
+| `turns` | typed intent、FIFO、Provider identity、run status、终态和恢复模式 |
+| `messages` / `message_part_chunks` / `tool_errors` | 浏览器消息、流式分片和脱敏工具错误 |
 | `questions` | durable AskUserQuestion 生命周期 |
-| `canvas_sections` | Canvas 空间分组 metadata |
-| `generation_batches` | planning、intent、targets、依赖与终态 |
-| `canvas_frames` | Frame 身份、lineage、坐标、状态与 snapshot URL |
-| `canvas_operations` | 可逆 Canvas projection patch、顺序与 applied/undone 状态 |
-| `canvas_operation_requests` | mutation/history request 幂等结果 |
-| `events` | session-local 单调序号与 SSE replay |
+| `canvas_frames` / `canvas_sections` | 当前 Canvas 投影 |
+| `generation_batches` | design turn 的 intent、targets 与 generation 状态 |
+| `canvas_operations` / `canvas_operation_requests` | Canvas mutation、undo/redo 和幂等结果 |
+| `events` | session-local 单调 cursor 与有限保留的 SSE replay |
+| `run_diagnostics` | 仅内部可见的运行和 telemetry 诊断 |
 
-文件布局：
+数据库只接受空库或当前 schema，不执行旧 schema 迁移，也不猜测兼容关系。一个 data root 由 `runtime-owner.lock` 独占；本地 SQLite 不是多 Server 协调方案。
+
+文件系统与 SQLite 不能组成一个原子事务，因此跨存储流程使用 staging、原子 rename、publication marker 和启动 reconciliation。失败必须保留可诊断现场或执行明确补偿，不能依赖“最终应该一致”。
+
+## 4. Design Turn 主链路
 
 ```text
-$DATA_ROOT/
-├── runtime.sqlite
-├── runtime-owner.lock
-├── sessions/{session-id}/
-│   ├── workspace/
-│   │   └── draft-{generation-key}-{output-index}/
-│   │       ├── {project-id}.design
-│   │       ├── assets/
-│   │       └── pages/{slug}.html
-│   └── canvas-revisions/
-│       ├── blobs/{sha256}
-│       ├── projects/{project-key}/{revision}.json
-│       ├── pages/{page-key}/{revision}.json
-│       ├── publications/{turn-id}.json
-│       └── published/{project-key}/{revision}
-├── design-skills/{skill-id}/
-└── runtime-skill-contexts/{skill-id}-{sha256}/
+Web submits { requestId, typed intent }
+  -> RuntimeStore transaction validates and persists turn/message/events
+  -> design task creates one planning GenerationBatch
+  -> RunCoordinator claims the earliest queued turn
+  -> current Skill, design library and frozen Canvas context join this user turn
+  -> Agent declares CanvasGenerationIntent
+  -> Server validates scope and allocates isolated targets
+  -> CanvasGenerationService materializes blank or basedOn drafts
+  -> accepted targets become the only write roots
+  -> Agent edits target HTML/assets and validates Host Contract
+  -> scanner emits bounded internal completion evidence
+  -> CanvasArtifactStore captures immutable bytes
+  -> RuntimeStore atomically finalizes turn/message/generation/events
+  -> publication markers commit, run ownership releases, successor pumps
 ```
 
-SQLite 是 durable control plane；HTML、CSS、JS、图片、字体和 `.design` 仍是文件。不可变 snapshot bytes 由内容寻址文件仓保存，不能进入 event、SSE 或 message JSON。
+Design intent 未接受前不创建 target Frame，也不开放页面写权限。每个内容修改都生成新 Frame；源 Frame snapshot 不被覆盖。
 
-## 4. Canvas 领域模型
+## 5. Canvas 模型
 
-### 4.1 Frame
+### Frame
 
-`CanvasFrame` 是一张具体设计稿，不是“业务页面当前版本”。核心字段：
-
-- `frameId`：Canvas 对象 UUID；
-- `logicalPageId`：业务页面身份，例如 `home`；
-- `parentFrameId` + `baseSnapshotRevision`：派生来源；
-- `generationId`：所属生成批次；
-- `projectId/path`：隔离 target 的内部文件位置；
-- `x/y/width/height`：统一 Canvas 空间坐标；
-- `status`：`generating | done | incomplete | error | archived`；
-- done Frame 固定 `snapshotRevision + contentUrl`。
-
-同一 `logicalPageId` 可以同时存在多个 Frame。UI 不维护隐藏的“当前版本”，也不通过下拉菜单切换 v1/v2/v3。
-
-### 4.2 Section
-
-`CanvasSection` 只保存空间边界和标题。成员关系由 Frame 的 `sectionId` 表达。Section attachment 在发送时冻结完整 done 成员的 `frameId + snapshotRevision`；平台同时验证成员数量、身份、revision 与 Section 归属，不能用同一 sectionId 替换为子集。
-
-### 4.3 GenerationBatch
-
-一次 design turn admission 会创建一个 `planning` GenerationBatch，但不会预猜输出数量或创建 Frame。Agent 调用 `declare_canvas_generation_intent` 后，平台才原子分配 targets、Frames 和 Sections。
+`CanvasFrame` 是一张具体设计稿。它包含业务身份 `logicalPageId`、可选 lineage、generation、Section、坐标和设备信息。
 
 状态：
 
 ```text
-planning -> awaiting_confirmation -> accepted -> generating -> publishing
-   |                                      |                         |
-   +--------------------------------------+-------------------------+
-                                          v
-                         succeeded | failed | interrupted | blocked
+generating -> done
+           -> incomplete
+           -> error
+done/incomplete/error -> archived
 ```
 
-技术重试复用原 `generationId`、target Frame ID、project path 和已有草稿。完整 target 保留，缺失 target 自动重建；符号链接、非普通目录或与 manifest 冲突的 target fail closed，平台不删除可疑路径。
+只有 `done` Frame 具有固定的 `snapshotRevision + contentUrl`。`generating` 可以携带只读的 `baseContentUrl`；`incomplete` 可以携带 checkpoint。公开 URL 必须绑定 `sessionId + frameId + revision`，不能变成任意 artifact 浏览器。
 
-## 5. 用户指令主链路
+### Section 与 GenerationBatch
 
-```text
-Web sends { requestId, typed intent, Canvas attachments }
-  -> RuntimeStore transaction persists turn + user message + planning batch + events
-  -> RunCoordinator claims the FIFO turn
-  -> dynamic Canvas context is appended to this user turn
-  -> Agent declares CanvasGenerationIntent
-  -> CanvasGenerationService validates scope and immutable source revisions
-  -> ambiguous expansion opens a Host-generated confirmation question
-  -> platform allocates isolated targets and materializes blank/basedOn drafts
-  -> accepted target paths become the only Write/Edit roots
-  -> Agent reads sources, edits targets, validates Host Contract
-  -> scanner emits internal canvas.page_generated evidence
-  -> Artifact Store captures immutable project bytes
-  -> RuntimeStore maps the event only to an owned target Frame
-  -> Frame becomes done with snapshot-pinned contentUrl
-  -> turn finalization settles remaining targets and the GenerationBatch
-  -> Web applies cursor-ordered Frame/Section/Generation events
-```
+`CanvasSection` 只拥有标题和空间边界，成员关系由 Frame 的 `sectionId` 表达。Section attachment 冻结全部未归档 done members 及其 revision。
 
-`canvas.page_generating/generated` 只存在于 Agent scanner -> Server 内部边界。浏览器合同只包含：
+每个 design turn 最多一个 `CanvasGenerationBatch`。它记录 admission 时的 Canvas revision 和 attachments、Agent 声明的 intent、intent digest、平台分配的 targets 与生命周期状态。Recover 可以复用来源 turn 的 generation，不创建视觉重复的第二批 target。
 
-- `canvas.frame.upsert/remove`；
-- `canvas.section.upsert/remove`；
-- `canvas.generation.upsert`。
+### CanvasOperation
 
-## 6. Intent 与授权
+移动、复制、归档、编组、取消编组和 Section 重命名不创建 turn，也不改变 Provider conversation。Web 提交 `requestId` 和包含 `updatedAt` 的对象引用；Server 在事务内验证 session ownership、新鲜度和命令语义，保存 before/after patch 并发出 Frame/Section event。
 
-`CanvasGenerationIntent` 描述期望结果，而不是文件操作命令：
+Undo/Redo 只在当前投影仍匹配操作预期时执行。新 mutation 丢弃 redo 分支；冲突返回 409，不强行覆盖 Agent 或另一个浏览器操作产生的新状态。
 
-```ts
-interface CanvasGenerationIntent {
-  references: Array<{ frameId: string; snapshotRevision: string }>
-  outputs: Array<{
-    key: string
-    basedOn?: { frameId: string; snapshotRevision: string }
-    logicalPageId: string
-    title: string
-    groupKey?: string
-    deviceType?: 'desktop' | 'tablet' | 'mobile' | 'freeSize'
-    previewFrame?: 'host' | 'none'
-  }>
-  groups?: Array<{
-    key: string
-    title: string
-    basedOnSection?: { sectionId: string; members: FrameRef[] }
-  }>
-}
-```
+## 6. 公开协议
 
-平台验证：
+所有 HTTP body、HTTP response、SSE payload 和运行时配置都在生产边界解析。公开 schema 无法表示 workspace 绝对路径、Provider session ID、原始工具输出、凭据和内部 diagnostic。
 
-- key 唯一、group 引用有效；
-- reference 与 basedOn 角色不重叠；
-- Frame 必须 done，revision 必须精确匹配；
-- Section derivation 必须完整且恰好覆盖每个冻结成员一次；
-- selected attachment 是中性上下文，不自动变为 edit target；
-- 未选择且无法从用户原文唯一定位的 source 需要确认；
-- 多个内部隔离 project 可以在同一 batch 中派生，因为每个 output 有独立写根。
-
-示例“参考 A 修改 C”：A 进入 `references`，C 进入 output 的 `basedOn`，平台只为 C 创建 child Frame。
-
-## 7. Prompt、Skill 与 Provider Cache
-
-稳定 system prompt 只包含跨任务不变的运行规则、工具顺序、权限和完成条件。它不包含：
-
-- 当前 Skill 正文或安装路径；
-- 当前设计库；
-- Canvas Frame 列表；
-- workspace 绝对路径；
-- 要求 Agent 搜索仓库文档的指令。
-
-Skill 主指令由 Host 直接加入当前用户轮次的 `<platform_task_context>`；Canvas selection 也作为当前轮次动态 context 注入。相同 Provider conversation 内使用内容 SHA-256 identity 去重 Skill context，切换 Skill 不改 system prompt。`design -> design` 继续 session；只有 `design <-> skill_authoring` 或明确 `restart_with_context` 才新建 Provider conversation。
-
-## 8. 权限边界
-
-工具暴露与每次调用授权是两个层次：
-
-| 能力 | 当前策略 |
-| --- | --- |
-| Read/Grep/Glob | workspace、selected Skill view、显式设计库内自动批准，仍做 lexical/realpath/symlink 检查 |
-| Write/Edit | intent 接受前无 workspace 写根；接受后只允许 target HTML 和 target `assets/` |
-| source Frame | 可读，不可写；basedOn 从不可变 Artifact Store 物化 |
-| `.design` / Host assets | Host-owned，Agent 不可修改 |
-| Bash/进程执行 | 不暴露 |
-| AskUserQuestion | 进入 durable Host question lifecycle |
-| Host tools | design: intent + validation；skill authoring: install |
-
-mandatory `PreToolUse` 对所有工具调用执行同一纯策略；`canUseTool` 复用该策略完成合法调用的无交互批准。不能用 SDK `allowedTools` 绕过这一授权路径。
-
-## 9. 快照、预览与不可变性
-
-项目 revision 是排序后的 `relativePath + fileDigest` 集合 SHA-256。Artifact Store 首次看到某项目 revision 时保存 project metadata 和去重 blobs；同 revision 的后续页面只补 page metadata。
-
-成功 turn 使用 publication manifest 跨越 SQLite 与文件仓：
-
-```text
-capture immutable bytes
-  -> prepare publications/{turn-id}.json
-  -> commit succeeded turn in SQLite
-  -> publish markers and GC
-```
-
-预览 route 必须同时匹配 `sessionId + frameId + snapshotRevision`，并确认 Frame 当前为 done 且拥有该 revision。浏览器不能用任意 project/revision 读取历史 bytes。iframe 使用 sandbox；Canvas thumbnail 不绘制设备壳，全屏预览按 `deviceType + previewFrame` 由 Host 绘制一次。
-
-## 10. 会话、依赖与恢复
-
-Frame/Section 选择在发送瞬间冻结为 user message attachment。输入框上方显示将要发送的选择，发送后 message projection 回显 attachment；不再把路径序列化进富文本 chip。
-
-若用户选择仍在 generating 的 Frame，attachment 保存 `producingGenerationId`，后继 turn 排队。claim 前：
-
-- producer 成功：替换为固定 `snapshotRevision`；
-- producer 失败/中断：GenerationBatch 进入 `blocked`，不启动模型；
-- 不允许读取前序 sandbox 的半成品作为隐式 source。
-
-Provider failure 的 typed recover turn 复用原 GenerationBatch；新用户设计指令才创建新批次和新 Frame。
-
-## 11. Web 投影
-
-Bootstrap：
+Web 初始化固定为：
 
 ```text
 GET /api/sessions/:id/bootstrap
-  -> session, turns, messages, pendingQuestion,
-     canvasFrames, canvasSections, canvasGenerations, cursor
+GET /api/sessions/:id/events?after={cursor}
 ```
 
-Web 从 cursor 订阅 SSE，只应用当前 session 且连续的 event。cursor 过期、超前或非法时通过 `stream.reset` 完整 bootstrap，不合并猜测状态。
+Bootstrap 返回 session、turns、messages、pending question、active run status、Canvas Frames/Sections/Generations 和 cursor。SSE 只承载 `shared` 中的封闭事件联合；`stream.reset` 表示 cursor 已过期、超前或非法，Web 必须重新 bootstrap，不能合并猜测状态。
 
-Canvas 当前支持：单选、Shift/Cmd/Ctrl 多选、移动端显式多选、框选、Section 选择、平移、2% 到 400% 缩放、fit/聚焦选择、Frame/Section 拖拽、键盘微调、复制、归档、编组/取消编组、Section 重命名、右键菜单和对象级 Undo/Redo。每个 Frame 使用实际设计尺寸和 live iframe；双击/Enter 打开的交互预览保留 desktop/tablet/mobile 切换、源码、下载、刷新与新窗口能力。
+Workspace HTML 和 artifact bytes 通过受控 HTTP route 提供，不进入 message JSON 或 SSE。运行诊断只写内部存储和日志。
 
-Canvas mutation 由 Server 拥有。Web 提交带 `updatedAt` 的对象引用和 UUID request ID；RuntimeStore 在同一事务中校验 session ownership、对象新鲜度和命令语义，保存 before/after patch 并发出 Frame/Section event。Undo/Redo 只有在当前投影仍匹配预期 patch 时才执行，避免覆盖后续 Agent 或浏览器操作。
+## 7. Agent 与权限边界
 
-## 12. 已知边界
+- Design task 暴露 `Read`、`Grep`、`Glob`、`Write`、`Edit`、`AskUserQuestion`、生图工具，以及 design Host tools。
+- Skill authoring 只暴露读取用户资料、提问和 `mcp__host__install_design_skill` 所需能力。
+- Bash、SDK Skill discovery、脚本和任意进程执行不暴露。
+- `allowedTools` 只决定自动批准候选；`PreToolUse` 和 `canUseTool` 复用同一访问策略逐次校验工具、路径、realpath、symlink 和当前 write roots。
+- `.design`、源 Frame 和 Host-owned project assets 不可由 Agent 修改。
+- 当前 Skill 以不可变只读 snapshot 注入最新用户轮次，不成为 SDK plugin 或全局发现源。
 
-已实现的第一阶段不等于完整 Figma。以下仍是后续工作：
+未知工具、越权路径、失效 target 或无法证明 containment 的访问都必须失败关闭。
 
-- `PrototypeEdge` 和演示模式；
-- 自动对齐/整理、Section 折叠和独立归档箱；
-- 大规模 Canvas iframe 虚拟化或截图缩略图；
-- 多 Server、多租户、远程对象存储；
-- Artifact Store 文件名 `canvas-revisions.ts` 的纯命名迁移。
+## 8. 运行与恢复边界
 
-这些能力不能通过恢复旧 Page/version/restore 模型实现。
+- 每个 session 最多一个 active turn；queued turn 使用持久化 admission sequence 保证 FIFO。
+- `requestId` 在 session 内幂等；相同 ID 配不同 intent 必须冲突。
+- 用户停止是 `cancelled/user_stop`，不是 failure。
+- 迟到 Agent event、SDK result、question callback 和 finalizer 必须携带原 turn/run ownership，不能修改后继。
+- Server 启动在获得 owner lock 后将遗留 active turn 对账为 interrupted，关闭 pending question，恢复 publication，再 pump 保留的 queued work。
+- Collector/Langfuse 不可用只形成内部 diagnostic，不得阻止 turn 完成。
+
+## 9. 合同导航
+
+- [`session-lifecycle.md`](./session-lifecycle.md)：turn、question、generation、stop、recover、SSE 的顺序语义。
+- [`host-contract.md`](./host-contract.md)：intent、target 物化、`.design`、scanner 和 artifact 合同。
+- [`design-skill-authoring.md`](./design-skill-authoring.md)：Skill manifest、bundle、安装和运行时隔离。
+- [`agent-runtime-technical-design.md`](./agent-runtime-technical-design.md)：当前技术决策、取舍和代码/测试证据入口。

@@ -2,7 +2,7 @@
 
 基于 Claude Agent SDK 的本地设计生成应用。用户选择一个 Design Skill 后提交任务，Agent 在隔离的 session workspace 中生成 HTML/CSS/资源；Host 负责创建和校验 `.design` 项目，Web 通过可恢复的运行时事件流展示对话与 Canvas。
 
-当前运行时是非兼容重构后的单进程版本。总体设计见 [docs/architecture.md](./docs/architecture.md)，完整技术决策与验收记录见 [docs/agent-runtime-technical-design.md](./docs/agent-runtime-technical-design.md)。
+当前运行时是单 Server 进程、本地数据根独占的 schema v8 实现。总体设计见 [docs/architecture.md](./docs/architecture.md)，当前技术决策与证据入口见 [docs/agent-runtime-technical-design.md](./docs/agent-runtime-technical-design.md)。
 
 ## 环境要求
 
@@ -100,7 +100,8 @@ Server 对一个 data root 使用独占 owner lock。多个 Server 进程不能�
 ├── runtime-owner.lock
 ├── sessions/
 │   └── {session-id}/
-│       └── workspace/
+│       ├── workspace/
+│       └── canvas-revisions/
 ├── design-skills/
 │   └── {skill-id}/
 ├── telemetry/
@@ -130,7 +131,7 @@ SQLite schema 不做旧版本迁移；schema 不匹配时 Server 会拒绝启动
 
 - `allowedTools` 只表示 SDK 自动批准集合；每次调用仍必须通过 `PreToolUse`。
 - `Read`、`Grep`、`Glob` 在 workspace、当前隔离 Skill 和显式设计库根内自动批准，并逐次检查路径、穿越和 symlink escape。
-- `Write`、`Edit` 只允许 design task 的 workspace；`.design` 和 Host 安装的 project assets 不可由 Agent 修改。
+- `Write`、`Edit` 在 intent accepted 后只允许 manifest target 中的 HTML 和 `assets/`；`.design`、源 Frame 和 Host 安装的 project assets 不可由 Agent 修改。
 - Bash、Skill 脚本和任意进程执行不暴露。
 - 项目创建是 Host capability，不是 Skill。每轮只加载 session 选中的一个隔离 Skill。
 - 系统必需规则直接进入 runtime system prompt，Agent 不需要搜索产品仓库文档。
@@ -166,7 +167,7 @@ pnpm --filter @design-agent/agent-core test:watch
 - [Session 与 Turn 生命周期](./docs/session-lifecycle.md)
 - [Host Contract](./docs/host-contract.md)
 - [自定义 Design Skill](./docs/design-skill-authoring.md)
-- [非兼容运行时技术方案与 STAR 复盘](./docs/agent-runtime-technical-design.md)
+- [运行时技术决策与证据入口](./docs/agent-runtime-technical-design.md)
 - [Agent 日志与观测方案](./docs/agent-observability-research.md)
 - [Phase 2/3 观测验收记录](./docs/agent-observability-phase2-phase3-validation.md)
 - [Phase 3 观测运维记录](./docs/agent-observability-phase3-operations.md)

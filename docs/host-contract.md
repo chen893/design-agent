@@ -1,250 +1,216 @@
-# Host Contract：Canvas 生成与项目交付合同
+# Host Contract：Canvas 生成与项目交付
 
-> 状态：当前合同，2026-08-05
->
-> Canvas 方案：[`canvas-frame-editing-refactor-plan.md`](./canvas-frame-editing-refactor-plan.md)
+本文定义平台、Agent、Design Skill 和产物之间的当前合同。公开 schema 以 `packages/shared/src/host-contract.ts` 与 `canvas.ts` 为准；确定性校验和物化实现位于 `packages/agent-core` 与 `packages/server`。
 
 ## 1. 责任边界
 
 | 层 | 拥有 | 不拥有 |
 | --- | --- | --- |
-| Server / Runtime | intent admission、scope policy、target 分配、快照物化、GenerationBatch | 视觉判断、页面内容 |
-| Host | `.design`、项目骨架、Skill project assets、结构校验 | 用户语义、风格选择 |
-| Agent | references/basedOn/output 语义，授权 target 内 HTML/CSS/JS | target ID、复制命令、源 Frame 写入 |
-| Design Skill | 设计方法、references、质量标准、声明式 project assets | 平台目录、权限、事件和版本策略 |
+| Server Runtime | intent admission、scope policy、target/Frame/Section 分配、snapshot 物化、GenerationBatch | 视觉判断、页面内容 |
+| Host | `.design`、project scaffold、Skill project assets、结构校验、completion evidence | 用户语义、风格选择 |
+| Agent | references/basedOn/output 语义、授权 target 中的 HTML 和 assets | target ID、源稿复制、`.design`、权限策略 |
+| Design Skill | 设计方法、领域资料、质量标准、声明式 project assets | 平台目录、工具协议、事件和恢复 |
 
-项目创建和源稿复制是平台行为。Agent 不调用 Bash，不调用 `create_design_project`，也不通过整文件 Write 自行模拟复制。
+项目创建和 basedOn 复制是平台内部能力，不是 Agent tool。Agent 不调用 Bash，也不通过整文件 Write 模拟复制或修改源 Frame。
 
 ## 2. Host Tools
 
-| 工具 | task kind | 作用 |
+| Agent task kind | 工具 | 作用 |
 | --- | --- | --- |
-| `mcp__host__declare_canvas_generation_intent` | `design` | 声明 references/outputs/groups；平台校验并返回唯一可写 manifest |
-| `mcp__host__validate_host_contract` | `design` | 校验 target project、`.design`、页面登记和 HTML readiness |
-| `mcp__host__install_design_skill` | `skill_authoring` | 原子安装声明式用户 Skill bundle |
+| `design` | `mcp__host__declare_canvas_generation_intent` | 声明 references、outputs 和 groups；平台校验并返回唯一可写 manifest |
+| `design` | `mcp__host__validate_host_contract` | 一次校验本轮全部 target project 的结构和 readiness |
+| `skill_authoring` | `mcp__host__install_design_skill` | 原子安装声明式用户 Skill bundle |
 
-Host tools 使用 Claude Agent SDK `tool()` 与进程内 `createSdkMcpServer()` 注册。task kind 决定工具是否存在，未知或越权工具由统一权限策略拒绝。
+工具通过进程内 SDK MCP server 注册，但仍受统一 tool allowlist、`PreToolUse` 和 `canUseTool` 策略约束。task kind 未暴露的工具、未知工具和越权调用必须拒绝。
 
-## 3. Intent 协议
+## 3. CanvasGenerationIntent
 
-Agent 在任何 design Write/Edit 前调用一次 intent tool：
+Agent 在任何 design Write/Edit 或生图前声明一次 intent：
 
-```json
-{
-  "references": [
-    { "frameId": "...", "snapshotRevision": "sha256" }
-  ],
-  "outputs": [
-    {
-      "key": "search-variant",
-      "basedOn": { "frameId": "...", "snapshotRevision": "sha256" },
-      "logicalPageId": "search",
-      "title": "搜索页新版",
-      "deviceType": "mobile",
-      "previewFrame": "host"
+```ts
+interface CanvasGenerationIntent {
+  references: Array<{ frameId: string; snapshotRevision: string }>
+  outputs: Array<{
+    key: string
+    basedOn?: { frameId: string; snapshotRevision: string }
+    logicalPageId: string
+    title: string
+    groupKey?: string
+    deviceType?: 'desktop' | 'tablet' | 'mobile' | 'freeSize'
+    previewFrame?: 'host' | 'none'
+  }>
+  groups?: Array<{
+    key: string
+    title?: string
+    basedOnSection?: {
+      sectionId: string
+      members: Array<{ frameId: string; snapshotRevision: string }>
     }
-  ],
-  "groups": []
+    targetSectionId?: string
+  }>
 }
 ```
 
-Agent 声明期望结果，不提交：
+角色语义：
 
-- workspace 绝对路径；
-- target project/frame ID；
-- `duplicate/copy/move/delete` 操作符；
-- shell 命令；
-- 模型自评 confidence 或“已获授权”布尔值。
+- `references`：只读灵感或内容参考，不产生 child Frame。
+- `outputs[].basedOn`：必须派生的源 snapshot；修改、优化、变体和新版本都使用它，并保留源 `logicalPageId`。
+- 无 `basedOn` output：真正新增的业务页面。
+- `basedOnSection`：冻结完整 Section 并为每个 member 生成对应 child。
+- `targetSectionId`：仅把新 outputs 加入现有 Section，不复制或移动已有成员，且不能与 `basedOnSection` 同时使用。
+- `group.title`：创建新 Section 时必需；写入现有 target Section 时省略。
 
-返回值：
+Agent 不提交 workspace 绝对路径、target project/frame ID、复制/移动操作、shell 命令或 approval 布尔值。
+
+## 4. Intent 校验与确认
+
+平台在 accepted 前验证：
+
+- output/group key 唯一，groupKey 引用有效，空 group 不允许；
+- Frame 属于当前 session、状态为 done，revision 精确匹配；
+- basedOn 的 `logicalPageId` 与 source 一致；
+- Section snapshot 完整覆盖全部未归档 done members，且每个成员恰好派生一次；
+- `targetSectionId` 属于当前 session，且用户已选择该 Section 或原文能唯一表达范围；
+- selected Canvas attachment 只是中性上下文，不自动升级为 edit target；
+- 未选择且无法从用户原文唯一定位的 source/scope 进入确认，而不是猜测扩大授权。
+
+Agent 重复把 byte-identical basedOn source 放入 references 时，Server 会移除该冗余 reference；revision 冲突仍拒绝。
+
+结果联合：
 
 ```ts
-type Result =
-  | { status: 'accepted'; manifest: { generationId: string; targets: Target[] } }
+type CanvasGenerationDeclarationResult =
+  | { status: 'accepted'; manifest: CanvasGenerationManifest }
   | { status: 'confirmation_required'; reason: string }
   | { status: 'rejected'; reason: string }
 ```
 
-`confirmation_required` 由 RunCoordinator 打开 Host 生成的范围问题。用户确认后，Server 以内部参数重放同一 intent；Agent 不能自行伪造 approval。
+`confirmation_required` 由 RunCoordinator 打开 Host 生成的问题。用户确认后，Server 以内部 approval 重放同一 intent；该能力不出现在 Agent schema。首个 accepted intent 的 digest 和 identities 不可替换。
 
-## 4. Target 分配与物化
+## 5. Target 分配与物化
 
-intent 接受时，RuntimeStore 在一个 SQLite transaction 中：
-
-1. 固定 intent digest；
-2. 分配 target Frame UUID 和隔离 project ID；
-3. 创建 `generating` Frame；
-4. 计算新 Frame/Section 坐标；
-5. 保存 manifest 并发出 Frame/Section/Generation events。
-
-每个 output 当前分配独立 target project：
+intent accepted 的 transaction 固定 generation、targets、新 Frame、新 Section 和公开事件。每个 output 当前使用独立 target project：
 
 ```text
 workspace/
-└── draft-{generation-key}-{index}/
-    ├── draft-{generation-key}-{index}.design
+└── draft-{generation-key}-{output-index}/
+    ├── draft-{generation-key}-{output-index}.design
     ├── assets/
     └── pages/{logical-page-slug}.html
 ```
 
-该 project 是内部写隔离单元，不是用户版本或 Canvas 页面身份。同一 GenerationBatch 可以包含来自不同内部 project 的 source Frame；各 output 的写根互不重叠。
+这个 project 是内部写隔离单元，不是用户版本概念。
 
 ### Blank output
 
-平台通过 `createDesignProject()` 内部 API 原子创建 `.design`、空 HTML skeleton 和当前 Skill 声明的 project assets。Agent 只收到生成后的 target path，并遵守 read-before-write。
+Host 在 staging 中创建 `.design`、HTML skeleton、assets 目录和当前 Skill 声明的 project assets，再原子 rename 到 manifest target。
 
 ### basedOn output
 
-平台从 `sourcePageId + sourceRevision` 指向的 Artifact Store snapshot 创建 staging：
+Host 从 Artifact Store 的 `frameId + snapshotRevision` 物化：
 
-1. 验证 revision、project/page metadata 和 blob digest；
-2. 复制该页面与非页面依赖，不复制其它 HTML 页面；
-3. 重写 target `.design` 的 project name、page node title 与 basename；
-4. 原子 rename 为 target project；
-5. 安装当前 Skill 的 Host-owned project assets；
-6. 验证 materialized path 与 manifest 完全一致。
+1. 验证 source Frame、page/project metadata 和 blob digest。
+2. 复制该页面和项目非页面依赖，不复制其它 HTML 页面。
+3. 重写 target project name、page ID/title/htmlSrc 与 basename。
+4. 原子 rename 为 target project。
+5. 安装当前 Skill 的 Host-owned project assets。
+6. 确认实际目录、`.design` 和 HTML 与 manifest 完全一致。
 
-源 workspace 不参与复制，源 Frame bytes 和 projection 始终不变。
+源 workspace 不参与复制；源 Frame projection 和 snapshot bytes 始终不变。
 
-## 5. `.design` 合同
+## 6. `.design` 最小合同
 
-`.design` 由 Host 创建和维护，Agent Write/Edit 永远拒绝。最小 schema：
+一个 target project 必须满足：
+
+```text
+{projectId}/
+├── {projectId}.design
+├── assets/
+└── pages/
+    └── {slug}.html
+```
+
+`.design` 是 JSON，Host 消费的最小字段：
 
 | 字段 | 规则 |
 | --- | --- |
-| `config.deviceType` | `desktop | tablet | mobile | freeSize` |
-| `config.projectName` | target 显示标题 |
-| `data[]` node | `type === "page"` |
-| page.`id` | 等于 `pageIdFromSlug(slug)` |
+| `data[]` | 至少包含一个 `type: page` 节点 |
+| page.`id` | 等于 `page-{slug}` |
 | page.`devMetadata.htmlSrc` | `pages/{slug}.html` |
-| page.`devMetadata.preview.deviceType` | 可覆盖项目设备 |
-| page.`devMetadata.preview.frame` | `host | none` |
+| page.`devMetadata.preview.deviceType` | 可覆盖 project device |
+| page.`devMetadata.preview.frame` | `host` 或 `none` |
+| `config.deviceType` | `desktop | tablet | mobile | freeSize` |
+| `config.projectName` | 可选显示名 |
 
-示例：
+Host schema 对 Skill 扩展字段 passthrough，但要求项目目录、`.design` 和 htmlSrc 都是 project 内的普通文件；绝对路径、遍历和 symlink escape 必须拒绝。
 
-```json
-{
-  "data": [{
-    "id": "page-home",
-    "type": "page",
-    "title": "首页",
-    "devMetadata": {
-      "htmlSrc": "pages/home.html",
-      "preview": { "deviceType": "mobile", "frame": "host" },
-      "interactions": []
-    }
-  }],
-  "config": {
-    "autoLayout": true,
-    "deviceType": "mobile",
-    "projectName": "首页"
-  }
-}
-```
+`.design` 由 Host 拥有。Agent 在首次修改前读取精确 target HTML，且只能修改 manifest 授权的 HTML 与 `assets/`；不能修改 `.design`、源 project 或 project assets。
 
-产品页 HTML 只实现视口内容。`preview.frame=host` 时设备壳只由 Host 绘制一次；方向板、展示板或自带 mockup 的内容使用 `freeSize + none`。
+## 7. Readiness 与 Completion Gate
 
-## 6. Agent 写权限
+`validate_host_contract` 对本轮全部 projects 检查：
 
-intent 接受前，design task 对 workspace 没有 Write/Edit 根。接受后，权限层只打开：
+- project、`pages/` 和正确 basename 的 `.design` 存在；
+- `.design` JSON 和最小 Host shape 有效；
+- page ID、htmlSrc 和文件 containment 一致；
+- page ID 无重复；
+- HTML 有可展示正文或有效内容/交互节点。
 
-```text
-{target.path}
-{target.projectId}/assets/
-```
+结构错误使 tool 失败；empty/skeleton HTML 在 report 中是 warning，便于 Agent 继续修改。但 SDK 报告成功前，`HostCompletionGate` 要求最新 workspace mutation 之后的每个 target 都已通过结构校验，且所有 page 都 ready。否则平台把 run 终止为 `completion_incomplete`，不能接受模型的口头“完成”。
 
-对所有 source project、其它 target、`.design`、Host-owned project assets、runtime metadata 和仓库文件的写入均拒绝。Read/Grep/Glob 仍可在授权 read roots 内无人工确认执行，但每次调用都检查真实路径、符号链接和 containment。
+Skill authoring 的 completion gate 则要求安装工具实际成功。
 
-## 7. HTML readiness 与完成证据
+## 8. Scanner 与生成证据
 
-注册页面必须是 bounded regular file。空文件、空 `<main>` 和明显 skeleton 不能作为最终交付。
+Workspace scanner 只扫描 Host 可发现的 project 和当前 manifest 的 publishable paths，并应用文件数量、单文件、项目和 HTML 总量限制。
 
-`validate_host_contract` 一次接收本轮全部 target `projectId`：
+它根据落盘 bytes 产生内部 Agent event：
 
-- 结构错误：`ok=false`，MCP tool `isError=true`；
-- 迭代中的 `HTML_NOT_READY` 可作为 warning；
-- target path、page node、device/frame metadata 与资源路径必须一致。
+- `canvas.page_generating`：结构存在但 HTML 尚未 ready。
+- `canvas.page_generated`：HTML ready，携带 project content revision。
 
-HostCompletionGate 记录：
+basedOn target 的初始物化 revision 会被记录为 baseline，不算 Agent 新输出。只有后续 project revision 才能产生完成证据。
 
-- accepted intent 后的平台 project mutation；
-- Agent 的最新 workspace mutation；
-- 每个 target project 的最新 Host validation；
-- scanner 提供的 ready HTML evidence。
+这些事件只存在于 Agent Core 到 Server 的内部边界。Server 只把事件映射到当前 generation manifest 中拥有的 Frame；未分配 discovery 不得创建公开 Canvas 对象。
 
-SDK 返回 success 但最新 mutation 后没有有效交付证据时，平台将本轮归为 `completion_incomplete`，不能仅凭 Agent 文本宣布成功。
+## 9. Artifact Store 与预览
 
-## 8. Scanner 与内部事件
+Project revision 是有界、排序后的项目文件及 digest 计算出的 SHA-256。Artifact Store 保存内容寻址 blobs、project/page metadata 和 publication marker，并在读取时重新校验 digest。
 
-Workspace scanner 只读取 `.design` 注册页面，并受项目数、文件数、单文件 bytes、总 bytes、路径与 symlink 限制。它发出内部事件：
+成功 turn 的跨存储顺序：
 
 ```text
-canvas.page_generating
-canvas.page_generated { pageId, path, title, revision, deviceType, previewFrame }
+capture immutable bytes
+  -> prepare publication manifest
+  -> finalize SQLite turn/generation/Frame
+  -> commit published markers
 ```
 
-Server 只接受命中本轮 manifest target path 的事件，并映射到对应 Frame。未分配页面不会凭 scanner discovery 创建 Canvas 对象。迟到事件必须同时通过 session、turn、generation、frame/path ownership。
+启动 reconciliation 根据 turn 是否 succeeded 决定提交或丢弃遗留 publication。预览 route 只允许读取当前 session 中 `done` Frame 精确匹配的 `snapshotRevision`，并继续应用 path、文件类型和 HTML navigation policy。
 
-## 9. Artifact Store
+`previewFrame: host` 表示 Host 绘制设备/浏览器外壳，页面 HTML 只实现 viewport 内容；`none` 表示页面自己拥有展示外壳。两者不能重复绘制。
 
-Artifact Store 使用完整项目 SHA-256 snapshot 与内容寻址 blobs：
+## 10. 技术恢复与失败
 
-```text
-blobs/{digest}
-projects/{project}/{revision}.json
-pages/{page}/{revision}.json
-publications/{turn}.json
-published/{project}/{revision}
-```
+同一 generation 的 recover 会复用 intent digest、manifest、Frame IDs 和 paths：
 
-Frame `contentUrl` 绑定 `frameId + snapshotRevision + project-relative path`。HTTP route 先读取 RuntimeStore 中的 done Frame，再访问 Artifact Store；任意 revision 枚举、历史列表和 restore API 均不存在。
+- 完整 target 保留。
+- 缺失 target 可按原 manifest 重建。
+- symlink、非目录、合同文件缺失或 manifest 冲突时失败关闭并保留现场。
+- 未完成 Frame 重新进入 generating；done Frame 不回退。
 
-## 10. 重试与故障
+用户提出新的设计修改不是技术恢复，必须创建新 GenerationBatch 和新 Frame。
 
-- Provider/工具技术失败：typed recover turn 复用原 GenerationBatch 与 targets；
-- 已存在且结构完整的 target project 保留，不覆盖草稿；
-- 缺失 target project 从 manifest 重新物化；
-- project 为 symlink、普通文件、缺 `.design` 或缺 manifest HTML 时拒绝，不自动删除；
-- 物化失败时内部日志记录具体原因，用户只看到“设计稿准备失败，请重试当前任务”；
-- 新用户设计指令始终创建新的 GenerationBatch 和 Frame。
+## 11. Canvas 对象操作不属于 Host 生成
 
-## 11. Canvas 对象命令
+移动、复制、归档、编组、取消编组、Section 重命名和 undo/redo 是 Server 拥有的 `CanvasOperation`。它们不调用 Agent、不修改 HTML、不创建 GenerationBatch，也不改变 Provider continuation。其并发与历史语义见 [`session-lifecycle.md`](./session-lifecycle.md)。
 
-Frame/Section 的空间和组织操作不经过 Agent，也不伪造成 user message。Web 只提交结构化 `move | duplicate | archive | group | ungroup | rename_section` command；Server 校验 session ownership、对象 `updatedAt` 与命令范围，再原子写入 Canvas projection 和 durable before/after patch。
+## 12. 必须保持的不变量
 
-每个 mutation 和 undo/redo request 使用 UUID request ID 幂等。Undo/Redo 在应用前比较当前对象与历史 patch 的 expected projection；若对象已被后续操作或 Agent event 更新，返回冲突，不覆盖新状态。Section move 同步移动成员，Section duplicate 保留成员相对布局，archive 保留 snapshot bytes 并可由 undo 恢复。
-
-## 12. 预览内页面导航
-
-多 Frame 原型可以继续使用普通相对 `<a href>`。Server 只在 `Sec-Fetch-Dest: iframe` 的 HTML
-响应中注入导航桥接，源码查看、下载和普通 document 请求保持作者原文。桥接只拦截未被处理的主键、
-无修饰键、`target=_self` 的 workspace-relative link；hash、query-only、download、外部 scheme 和
-新窗口链接保留浏览器默认语义。
-
-iframe 向父窗口发送 bounded message：
-
-```json
-{
-  "type": "design-agent.preview-navigation",
-  "requestId": "...",
-  "frameId": "...",
-  "revision": "sha256",
-  "href": "../../draft-target/pages/detail.html"
-}
-```
-
-Web 必须同时验证 `event.source`、strict schema、当前 source Frame ID 和 snapshot revision；随后用
-synthetic workspace origin 解析路径，只在当前 session 的 done Frames 中选择目标。若存在相同 path，
-选择最新 projection。Host 返回带同一 request ID 的 ACK；未找到目标或 ACK 超时，iframe 恢复原生
-navigation。协议超时使用 shared 命名常量，不从页面、Skill 或文件名推导。
-
-这个桥接解决“作者 HTML 相对链接如何切换 Canvas Frame”，不等于 durable PrototypeEdge。
-PrototypeEdge 仍负责未来的可视化连线、复制重映射和演示流程编辑。
-
-## 13. 当前非目标
-
-- Agent 可调用的 copy/duplicate 文件工具；
-- 项目级破坏性 restore；
-- PrototypeEdge 写入 `.design`；
-- 自动对齐、Section 折叠与独立归档箱；
-- 多 Server 共享 workspace。
+1. intent accepted 前不存在 design 写根。
+2. Agent 只修改平台分配的新 target，不原地覆盖 source Frame。
+3. source revision 在 intent、物化、capture 和预览中完全一致。
+4. `.design`、project assets、target identity 和复制流程由 Host 拥有。
+5. Scanner evidence 不能越过 generation/target ownership 创建 Frame。
+6. 模型成功文本不能替代 deterministic Host validation。
+7. 所有路径在词法和 realpath 层都必须 containment，symlink 视为逃逸边界。
